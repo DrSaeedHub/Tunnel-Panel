@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"time"
 
@@ -13,6 +14,10 @@ import (
 	"github.com/drs/gre-panel/internal/exec"
 	"github.com/drs/gre-panel/internal/i18n"
 )
+
+// renameFile is os.Rename, named so a test can exercise the failure path that
+// must clean up the temporary file.
+var renameFile = os.Rename
 
 // UnitFileMode is the permission mask for a generated unit file. systemd units
 // are ordinarily world-readable and carry no secrets.
@@ -123,20 +128,60 @@ func (s *Store) Write(ctx context.Context, path, content string, takeover bool) 
 		return backupPath, i18n.Errorf(ctx, "creating %s: %w", filepath.Dir(path), err)
 	}
 	// Write to a sibling and rename, so a crash mid-write cannot leave systemd
-	// reading half a unit file.
-	temp := path + ".tmp"
-	if err := os.WriteFile(temp, []byte(content), UnitFileMode); err != nil {
-		return backupPath, i18n.Errorf(ctx, "writing %s: %w", temp, err)
+	// reading half a unit file. The temporary name is unique, so two writers
+	// cannot overwrite each other's partial file, and the file is synced before
+	// the rename so the installed unit is whole after a power loss.
+	dir := filepath.Dir(path)
+	temp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return backupPath, i18n.Errorf(ctx, "creating a temporary file beside %s: %w", path, err)
 	}
-	if err := os.Rename(temp, path); err != nil {
-		_ = os.Remove(temp)
+	tempPath := temp.Name()
+	installed := false
+	defer func() {
+		if installed {
+			return
+		}
+		_ = temp.Close()
+		_ = os.Remove(tempPath)
+	}()
+
+	if _, err := temp.WriteString(content); err != nil {
+		return backupPath, i18n.Errorf(ctx, "writing %s: %w", tempPath, err)
+	}
+	if err := temp.Chmod(UnitFileMode); err != nil {
+		return backupPath, i18n.Errorf(ctx, "setting permissions on %s: %w", tempPath, err)
+	}
+	if err := temp.Sync(); err != nil {
+		return backupPath, i18n.Errorf(ctx, "syncing %s: %w", tempPath, err)
+	}
+	if err := temp.Close(); err != nil {
+		return backupPath, i18n.Errorf(ctx, "closing %s: %w", tempPath, err)
+	}
+	if err := renameFile(tempPath, path); err != nil {
 		return backupPath, i18n.Errorf(ctx, "installing %s: %w", path, err)
 	}
-	if err := os.Chmod(path, UnitFileMode); err != nil {
-		return backupPath, i18n.Errorf(ctx, "setting permissions on %s: %w", path, err)
+	installed = true
+	if err := syncDir(dir); err != nil {
+		return backupPath, i18n.Errorf(ctx, "syncing %s: %w", dir, err)
 	}
 	s.trace(ctx, "write "+path, nil)
 	return backupPath, nil
+}
+
+// syncDir flushes the directory entry that names the renamed file, so the
+// rename itself survives a crash. Windows has no equivalent operation; the
+// rename is atomic there without it.
+func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close() //nolint:errcheck // read-only directory handle
+	return d.Sync()
 }
 
 // Backup copies a file aside before the panel takes it over (§17.3).

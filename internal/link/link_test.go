@@ -95,8 +95,39 @@ func TestCreateArgsForNewTunnelKinds(t *testing.T) {
 			Ttl: 64, Tos: "inherit",
 		}
 		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
+		// iproute2 refuses "ttl N" together with "nopmtudisc" for IPIP/SIT,
+		// so the keyword is dropped when a non-zero TTL is requested and PMTUD
+		// is off; the configured TTL is preserved.
 		want := "/sbin/ip link add name ipip-a-1 type ipip local 203.0.113.10 remote 198.51.100.20 " +
-			"ttl 64 tos inherit nopmtudisc"
+			"ttl 64 tos inherit"
+		if got != want {
+			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
+		}
+	})
+
+	t.Run("ipip inherit ttl keeps nopmtudisc", func(t *testing.T) {
+		spec := TunnelSpec{
+			Name: "ipip-a-2", Kind: KindIPIP, Local: "203.0.113.10", Remote: "198.51.100.20",
+			Ttl: 0, Tos: "inherit",
+		}
+		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
+		// With an inherited TTL there is no conflict, so PMTUD can be turned
+		// off explicitly.
+		want := "/sbin/ip link add name ipip-a-2 type ipip local 203.0.113.10 remote 198.51.100.20 " +
+			"ttl inherit tos inherit nopmtudisc"
+		if got != want {
+			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
+		}
+	})
+
+	t.Run("sit non-zero ttl omits nopmtudisc", func(t *testing.T) {
+		spec := TunnelSpec{
+			Name: "sit-a-2", Kind: KindSIT, Local: "203.0.113.10", Remote: "198.51.100.20",
+			Ttl: 64, Tos: "inherit",
+		}
+		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
+		want := "/sbin/ip link add name sit-a-2 type sit local 203.0.113.10 remote 198.51.100.20 " +
+			"ttl 64 tos inherit"
 		if got != want {
 			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
 		}
@@ -115,7 +146,7 @@ func TestCreateArgsForNewTunnelKinds(t *testing.T) {
 		}
 	})
 
-	t.Run("erspan", func(t *testing.T) {
+	t.Run("erspan v2", func(t *testing.T) {
 		version, index, hardware := 2, 7, 3
 		direction := "egress"
 		spec := TunnelSpec{
@@ -124,8 +155,25 @@ func TestCreateArgsForNewTunnelKinds(t *testing.T) {
 			ErspanDirection: direction, ErspanHardwareID: &hardware,
 		}
 		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
-		want := "/sbin/ip link add name erspan-a-1 type erspan erspan-version 2 index 7 direction egress " +
-			"hardware-id 3 local 203.0.113.10 remote 198.51.100.20 ttl 255 tos inherit nopmtudisc"
+		// iproute2 accepts erspan_ver/erspan_dir/erspan_hwid; the v2 index is
+		// not a create-time parameter and must not be sent.
+		want := "/sbin/ip link add name erspan-a-1 type erspan erspan_ver 2 erspan_dir egress erspan_hwid 3 " +
+			"local 203.0.113.10 remote 198.51.100.20 ttl 255 tos inherit nopmtudisc"
+		if got != want {
+			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
+		}
+	})
+
+	t.Run("erspan v1", func(t *testing.T) {
+		version, index := 1, 1048575
+		spec := TunnelSpec{
+			Name: "erspan-a-2", Kind: KindERSPAN, Local: "203.0.113.10", Remote: "198.51.100.20",
+			Ttl: 255, Tos: "inherit", ErspanVersion: &version, ErspanIndex: &index,
+		}
+		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
+		// Only v1 takes the session index, under the `erspan` keyword.
+		want := "/sbin/ip link add name erspan-a-2 type erspan erspan_ver 1 erspan 1048575 " +
+			"local 203.0.113.10 remote 198.51.100.20 ttl 255 tos inherit nopmtudisc"
 		if got != want {
 			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
 		}
@@ -139,8 +187,22 @@ func TestCreateArgsForNewTunnelKinds(t *testing.T) {
 			BareUDPEtherType: "0x88be",
 		}
 		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
-		want := "/sbin/ip link add name bareudp-a-1 type bareudp port 4556 src-port 4557 ethertype 0x88be " +
-			"local 203.0.113.10 remote 198.51.100.20 ttl 255 tos inherit nopmtudisc"
+		// BareUDP has no endpoints, TTL, TOS or PMTUD; its model source port is
+		// the minimum of the range, which iproute2 spells srcportmin.
+		want := "/sbin/ip link add name bareudp-a-1 type bareudp dstport 4556 ethertype 0x88be srcportmin 4557"
+		if got != want {
+			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
+		}
+	})
+
+	t.Run("bareudp without source port", func(t *testing.T) {
+		port := 4556
+		spec := TunnelSpec{
+			Name: "bareudp-a-2", Kind: KindBareUDP, BareUDPPort: &port,
+			BareUDPEtherType: "0x8847",
+		}
+		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
+		want := "/sbin/ip link add name bareudp-a-2 type bareudp dstport 4556 ethertype 0x8847"
 		if got != want {
 			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
 		}

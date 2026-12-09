@@ -260,20 +260,59 @@ func parameterChecks(ctx context.Context, desired link.TunnelSpec, observed link
 		}
 	}
 
-	comparisons := []comparison{
-		{paramLocal, desired.Local, actual.Local},
-		{paramRemote, desired.Remote, actual.Remote},
-		{ttlParam, itoa(int64(expectedTtl)), itoa(int64(actual.Ttl))},
-		{paramMtu, itoa(int64(desired.Mtu)), itoa(int64(observed.MTU))},
-		{paramIKey, keyText(desired.IKey), keyText(actual.IKey)},
-		{paramOKey, keyText(desired.OKey), keyText(actual.OKey)},
-		{paramErspanVersion, optText(desired.ErspanVersion), optText(actual.ErspanVersion)},
-		{paramErspanIndex, optText(desired.ErspanIndex), optText(actual.ErspanIndex)},
-		{paramErspanDirection, orNone(ctx, desired.ErspanDirection), orNone(ctx, actual.ErspanDirection)},
-		{paramErspanHardwareID, optText(desired.ErspanHardwareID), optText(actual.ErspanHardwareID)},
-		{paramBareUDPPort, optText(desired.BareUDPPort), optText(actual.BareUDPPort)},
-		{paramBareUDPSrcPort, optText(desired.BareUDPSrcPort), optText(actual.BareUDPSrcPort)},
-		{paramBareUDPEtherType, orNone(ctx, desired.BareUDPEtherType), orNone(ctx, actual.BareUDPEtherType)},
+	// BareUDP has no local/remote pair and no TTL octet: link.CreateArgs never
+	// writes them, so comparing the requested values against the empty kernel
+	// attributes failed every BareUDP tunnel and rolled the apply back. Its own
+	// port attributes are compared below.
+	var comparisons []comparison
+	if !link.IsBareUDPKind(desired.Kind) {
+		comparisons = append(comparisons,
+			comparison{paramLocal, desired.Local, actual.Local},
+			comparison{paramRemote, desired.Remote, actual.Remote},
+			comparison{ttlParam, itoa(int64(expectedTtl)), itoa(int64(actual.Ttl))},
+		)
+	}
+	comparisons = append(comparisons,
+		comparison{paramMtu, itoa(int64(desired.Mtu)), itoa(int64(observed.MTU))},
+	)
+	// Only the GRE family carries a GRE key. IPIP, SIT, ERSPAN and BareUDP have
+	// no key in the kernel, so comparing the requested one against the empty
+	// attribute made every such tunnel fail verification and roll back.
+	if link.IsGREFamilyKind(desired.Kind) {
+		comparisons = append(comparisons,
+			comparison{paramIKey, keyText(desired.IKey), keyText(actual.IKey)},
+			comparison{paramOKey, keyText(desired.OKey), keyText(actual.OKey)},
+		)
+	}
+	// ERSPAN's own fields depend on the version. The v2 format has no session
+	// index, and the v1 format has no direction or hardware identifier, so
+	// comparing the attributes a version does not carry reports a mismatch for
+	// a tunnel that is exactly as configured.
+	if link.IsERSPANKind(desired.Kind) {
+		version := 0
+		if desired.ErspanVersion != nil {
+			version = *desired.ErspanVersion
+		}
+		comparisons = append(comparisons,
+			comparison{paramErspanVersion, optText(desired.ErspanVersion), optText(actual.ErspanVersion)},
+		)
+		if version == 2 {
+			comparisons = append(comparisons,
+				comparison{paramErspanDirection, orNone(ctx, desired.ErspanDirection), orNone(ctx, actual.ErspanDirection)},
+				comparison{paramErspanHardwareID, optText(desired.ErspanHardwareID), optText(actual.ErspanHardwareID)},
+			)
+		} else {
+			comparisons = append(comparisons,
+				comparison{paramErspanIndex, optText(desired.ErspanIndex), optText(actual.ErspanIndex)},
+			)
+		}
+	}
+	if link.IsBareUDPKind(desired.Kind) {
+		comparisons = append(comparisons,
+			comparison{paramBareUDPPort, optText(desired.BareUDPPort), optText(actual.BareUDPPort)},
+			comparison{paramBareUDPSrcPort, optText(desired.BareUDPSrcPort), optText(actual.BareUDPSrcPort)},
+			comparison{paramBareUDPEtherType, orNone(ctx, desired.BareUDPEtherType), orNone(ctx, actual.BareUDPEtherType)},
+		)
 	}
 
 	var mismatches []string

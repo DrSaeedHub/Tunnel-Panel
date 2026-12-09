@@ -336,6 +336,57 @@ func TestNumericBounds(t *testing.T) {
 // The legacy script could not exceed 255 tunnels because it welded the number
 // to the third octet. That is a property of an addressing scheme, not of
 // tunnels, so the general rule accepts the full range.
+// flow_label and traffic_class are handed to iproute2 as bare argv words and
+// then joined into the root systemd unit's ExecStart line. A space splits the
+// command; a newline starts a new directive. Both fields therefore accept only
+// "inherit", a decimal number or a 0x hexadecimal number, with nothing else —
+// no surrounding spaces and no control characters.
+func TestFlowLabelAndTrafficClassAreValidatedStrictly(t *testing.T) {
+	valid := []string{"inherit", "0", "16", "255", "0x10", "0xff", "0x0"}
+	for _, field := range []string{"flow_label", "traffic_class"} {
+		for _, value := range valid {
+			in := validInput()
+			if field == "flow_label" {
+				in.FlowLabel = value
+			} else {
+				in.TrafficClass = value
+			}
+			if errs := ValidateStatic(in); errs.Has(field) {
+				t.Errorf("%s %q was refused: %+v", field, value, errs.Fields)
+			}
+		}
+	}
+
+	invalid := []string{
+		"inherit\nExecStart=/bin/sh -c id",
+		"0x10\n",
+		"0x10\r",
+		"1 2",
+		" 0x10",
+		"0x10 ",
+		"\t16",
+		"0x",
+		"0xZZ",
+		"banana",
+		"#1",
+		"-1",
+	}
+	for _, field := range []string{"flow_label", "traffic_class"} {
+		for _, value := range invalid {
+			in := validInput()
+			if field == "flow_label" {
+				in.FlowLabel = value
+			} else {
+				in.TrafficClass = value
+			}
+			errs := ValidateStatic(in)
+			if !errs.Has(field) {
+				t.Errorf("%s %q was accepted: %+v", field, value, errs.Fields)
+			}
+		}
+	}
+}
+
 func TestTunnelNumberIsNotCappedAt255(t *testing.T) {
 	in := validInput()
 	in.TunnelNumber = i64(4000)

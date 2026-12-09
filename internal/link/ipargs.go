@@ -68,41 +68,78 @@ func appendCommonTunnelArgs(argv []string, spec TunnelSpec) []string {
 }
 
 // appendPlainTunnelArgs builds the `ip link add` form for IPIP and SIT.
+//
+// iproute2's link_iptnl.c rejects a non-zero TTL combined with nopmtudisc
+// ("ttl != 0 and nopmtudisc are incompatible"). Those kinds therefore state
+// nopmtudisc only when the TTL is inherited (zero); a configured TTL is kept
+// and PMTUD is left to its default. GRE has no such restriction, which is why
+// this is not shared with appendCommonTunnelArgs.
 func appendPlainTunnelArgs(argv []string, spec TunnelSpec) []string {
-	return appendCommonTunnelArgs(argv, spec)
+	if spec.Local != "" {
+		argv = append(argv, "local", spec.Local)
+	}
+	if spec.Remote != "" {
+		argv = append(argv, "remote", spec.Remote)
+	}
+	argv = append(argv, "ttl", ttlWord(spec.Ttl))
+	argv = append(argv, "tos", tosWord(spec.Tos))
+	if spec.IsPathMtuDiscovery {
+		argv = append(argv, "pmtudisc")
+	} else if spec.Ttl <= 0 {
+		argv = append(argv, "nopmtudisc")
+	}
+	if spec.BindDevice != "" {
+		argv = append(argv, "dev", spec.BindDevice)
+	}
+	return argv
 }
 
 // appendErspanArgs builds the `ip link add` form for ERSPAN, a GRE variant that
 // carries its own version, index, direction and hardware identifier.
+//
+// The keywords are the ones iproute2's link_gre.c actually accepts:
+// erspan_ver, erspan (v1 session index), erspan_dir and erspan_hwid. The v2
+// format has no session index, so a configured index is not sent for it.
 func appendErspanArgs(argv []string, spec TunnelSpec) []string {
+	version := 0
 	if spec.ErspanVersion != nil {
-		argv = append(argv, "erspan-version", strconv.Itoa(*spec.ErspanVersion))
+		version = *spec.ErspanVersion
+		argv = append(argv, "erspan_ver", strconv.Itoa(version))
 	}
-	if spec.ErspanIndex != nil {
-		argv = append(argv, "index", strconv.Itoa(*spec.ErspanIndex))
-	}
-	if spec.ErspanDirection != "" {
-		argv = append(argv, "direction", spec.ErspanDirection)
-	}
-	if spec.ErspanHardwareID != nil {
-		argv = append(argv, "hardware-id", strconv.Itoa(*spec.ErspanHardwareID))
+	switch version {
+	case 2:
+		if spec.ErspanDirection != "" {
+			argv = append(argv, "erspan_dir", spec.ErspanDirection)
+		}
+		if spec.ErspanHardwareID != nil {
+			argv = append(argv, "erspan_hwid", strconv.Itoa(*spec.ErspanHardwareID))
+		}
+	default:
+		// v1 (and the implicit default) takes the 20-bit session index.
+		if spec.ErspanIndex != nil && *spec.ErspanIndex >= 1 && *spec.ErspanIndex <= 1048575 {
+			argv = append(argv, "erspan", strconv.Itoa(*spec.ErspanIndex))
+		}
 	}
 	return appendCommonTunnelArgs(argv, spec)
 }
 
-// appendBareUDPArgs builds the `ip link add` form for BareUDP, which carries a
-// destination port, source port and ethertype.
+// appendBareUDPArgs builds the `ip link add` form for BareUDP.
+//
+// iproute2's iplink_bareudp.c accepts only dstport, ethertype, srcportmin and
+// [no]multiproto. BareUDP has no local/remote pair, TTL, TOS or PMTUD, so the
+// common tunnel attributes must not be appended. The model's source port is the
+// minimum of the permitted range, which is what srcportmin means.
 func appendBareUDPArgs(argv []string, spec TunnelSpec) []string {
 	if spec.BareUDPPort != nil {
-		argv = append(argv, "port", strconv.Itoa(*spec.BareUDPPort))
-	}
-	if spec.BareUDPSrcPort != nil {
-		argv = append(argv, "src-port", strconv.Itoa(*spec.BareUDPSrcPort))
+		argv = append(argv, "dstport", strconv.Itoa(*spec.BareUDPPort))
 	}
 	if spec.BareUDPEtherType != "" {
 		argv = append(argv, "ethertype", spec.BareUDPEtherType)
 	}
-	return appendCommonTunnelArgs(argv, spec)
+	if spec.BareUDPSrcPort != nil {
+		argv = append(argv, "srcportmin", strconv.Itoa(*spec.BareUDPSrcPort))
+	}
+	return argv
 }
 
 // appendGREArgs builds the `ip link add` form for the GRE family, which carries

@@ -27,6 +27,13 @@ const (
 
 var tosRe = regexp.MustCompile(`^(inherit|0x[0-9a-fA-F]{1,2}|[0-9]{1,3})$`)
 
+// inheritNumberRe accepts the vocabulary of the IPv6 outer-header fields that
+// iproute2 takes as a bare word: "inherit", a decimal number, or a 0x
+// hexadecimal number. Anchoring it to the whole value is what refuses a space
+// that would split the argv and a newline that would start a new systemd
+// directive when the same argv is rendered into a unit file.
+var inheritNumberRe = regexp.MustCompile(`^(inherit|[0-9]+|0[xX][0-9a-fA-F]+)$`)
+
 // etherTypeRe accepts the hexadecimal ethertype iproute2 expects, such as
 // 0x88be or 0x0800.
 var etherTypeRe = regexp.MustCompile(`^0[xX][0-9a-fA-F]{1,4}$`)
@@ -252,6 +259,19 @@ func validateNumbers(ctx context.Context, in TunnelInput, errs *Errors, partial 
 	if in.Tos != "" && !tosRe.MatchString(in.Tos) {
 		errs.Add("tos", CodeInvalidTos,
 			i18n.T(ctx, `The type of service must be "inherit" or a value such as 0x10 or 16.`), nil)
+	}
+	// The IPv6 outer-header fields are written into the ip argv and then into a
+	// root-owned unit file, so their whole accepted vocabulary is checked here:
+	// a space would split the command and a newline would add a directive.
+	if in.TrafficClass != "" && !inheritNumberRe.MatchString(in.TrafficClass) {
+		errs.Add("traffic_class", CodeInvalidTrafficClass,
+			i18n.T(ctx, `The traffic class must be "inherit", a number, or a hexadecimal value such `+
+				`as 0x10, with no spaces or control characters.`), nil)
+	}
+	if in.FlowLabel != "" && !inheritNumberRe.MatchString(in.FlowLabel) {
+		errs.Add("flow_label", CodeInvalidFlowLabel,
+			i18n.T(ctx, `The flow label must be "inherit", a number, or a hexadecimal value such `+
+				`as 0x1f, with no spaces or control characters.`), nil)
 	}
 	if in.IKey != nil && (*in.IKey < 0 || *in.IKey > MaxGreKey) {
 		errs.Add("ikey", CodeInvalidKey, i18n.T(ctx, "A GRE key must be between 0 and %d.", int64(MaxGreKey)), nil)

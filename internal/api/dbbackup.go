@@ -222,11 +222,41 @@ func (rs *restoreState) snapshot(ctx context.Context) map[string]any {
 // when the answer mattered. A poll simply fails and is retried, and the client
 // then watches for the panel to answer again.
 func (s *Server) handleRestoreStatus(w http.ResponseWriter, r *http.Request) {
-	if s.restoreState == nil {
-		writeJSON(w, http.StatusOK, map[string]any{"stage": "idle"})
-		return
+	writeJSON(w, http.StatusOK, s.restoreStatus(r.Context()))
+}
+
+// beginRestore claims the single restore slot. A second request is refused
+// rather than allowed to write a different upload over the database the first
+// one is installing.
+func (s *Server) beginRestore() (*restoreState, bool) {
+	s.restoreMu.Lock()
+	defer s.restoreMu.Unlock()
+	if s.restoreActive {
+		return nil, false
 	}
-	writeJSON(w, http.StatusOK, s.restoreState.snapshot(r.Context()))
+	state := &restoreState{Stage: stageVerifying, Started: time.Now(),
+		Message: i18n.N("Checking the uploaded file.")}
+	s.restoreState = state
+	s.restoreActive = true
+	return state, true
+}
+
+func (s *Server) endRestore() {
+	s.restoreMu.Lock()
+	s.restoreActive = false
+	s.restoreMu.Unlock()
+}
+
+// restoreStatus reads the pointer under the same lock that the upload handler
+// writes it with, so a poll cannot race a restore starting or finishing.
+func (s *Server) restoreStatus(ctx context.Context) map[string]any {
+	s.restoreMu.Lock()
+	state := s.restoreState
+	s.restoreMu.Unlock()
+	if state == nil {
+		return map[string]any{"stage": "idle"}
+	}
+	return state.snapshot(ctx)
 }
 
 // handleRestoreUpload takes a .db file and puts it in place of the live one.
@@ -236,37 +266,51 @@ func (s *Server) handleRestoreStatus(w http.ResponseWriter, r *http.Request) {
 // call it unauthenticated could take the panel over by uploading a database
 // with their own account in it.
 func (s *Server) handleRestoreUpload(w http.ResponseWriter, r *http.Request) {
+	state, ok := s.beginRestore()
+	if !ok {
+		writeError(w, http.StatusConflict, CodeConflict,
+			i18n.T(r.Context(), "A database restore is already in progress."), "file", nil)
+		return
+	}
+	defer s.endRestore()
+
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
+		state.set(stageFailed, i18n.N("The upload could not be read; it may be larger than the limit."))
 		writeError(w, http.StatusRequestEntityTooLarge, CodeValidationFailed,
 			i18n.T(r.Context(), "The upload could not be read; it may be larger than the limit."), "file", nil)
 		return
 	}
 	file, header, err := r.FormFile("file")
 	if err != nil {
+		state.set(stageFailed, i18n.N("The upload named no database file."))
 		writeError(w, http.StatusUnprocessableEntity, CodeValidationFailed,
 			i18n.T(r.Context(), "Attach the database file as the field named 'file'."), "file", nil)
 		return
 	}
 	defer file.Close() //nolint:errcheck // read-only
 
-	state := &restoreState{Stage: stageVerifying, Started: time.Now(),
-		Message: i18n.N("Checking the uploaded file.")}
-	s.restoreState = state
-
 	// The upload lands beside the live database rather than in /tmp, so the
-	// install is a rename within one filesystem and cannot half-copy.
+	// install is a rename within one filesystem and cannot half-copy. The
+	// temporary name is unique, so a second upload can never mix its bytes
+	// into the file the first one is verifying even if it slips past the slot.
 	dir := filepath.Dir(s.db.Path)
-	staged := filepath.Join(dir, "restore-upload.db")
-	dst, err := os.OpenFile(staged, os.O_CREATE|os.O_WRONLY|os.O_TRUNC, 0o600)
+	dst, err := os.CreateTemp(dir, "restore-upload-*.db")
 	if err != nil {
 		state.fail(w, r, s, i18n.T(r.Context(), "The upload could not be written: %v", err))
 		return
 	}
+	staged := dst.Name()
 	if _, err := copyInto(dst, file); err != nil {
 		dst.Close() //nolint:errcheck // the write already failed
 		os.Remove(staged)
 		state.fail(w, r, s, i18n.T(r.Context(), "The upload did not finish: %v", err))
+		return
+	}
+	if err := dst.Sync(); err != nil {
+		dst.Close() //nolint:errcheck // the write already failed
+		os.Remove(staged)
+		state.fail(w, r, s, i18n.T(r.Context(), "The upload could not be completed: %v", err))
 		return
 	}
 	if err := dst.Close(); err != nil {
@@ -292,6 +336,7 @@ func (s *Server) handleRestoreUpload(w http.ResponseWriter, r *http.Request) {
 
 	state.set(stageInstalling, i18n.N("Putting the database in place."))
 	if err := backup.Install(s.db.Path, staged); err != nil {
+		os.Remove(staged)
 		state.fail(w, r, s, err.Error())
 		return
 	}

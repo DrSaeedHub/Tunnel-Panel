@@ -403,6 +403,11 @@ func tunnelInputOf(rec tunnel.Record) validate.TunnelInput {
 		TxQueueLength:      rec.TxQueueLength,
 		HopLimit:           rec.HopLimit,
 		EncapLimit:         rec.EncapLimit,
+		ErspanVersion:      rec.ErspanVersion,
+		ErspanIndex:        rec.ErspanIndex,
+		ErspanHardwareID:   rec.ErspanHardwareID,
+		BareUDPPort:        rec.BareUDPPort,
+		BareUDPSrcPort:     rec.BareUDPSrcPort,
 		AddressPoolID:      rec.AddressPoolID,
 		IsEnabled:          rec.IsEnabled,
 
@@ -429,6 +434,12 @@ func tunnelInputOf(rec tunnel.Record) validate.TunnelInput {
 	}
 	if rec.FlowLabel != nil {
 		in.FlowLabel = *rec.FlowLabel
+	}
+	if rec.ErspanDirection != nil {
+		in.ErspanDirection = *rec.ErspanDirection
+	}
+	if rec.BareUDPEtherType != nil {
+		in.BareUDPEtherType = *rec.BareUDPEtherType
 	}
 	for _, a := range rec.Addresses {
 		address := validate.AddressInput{

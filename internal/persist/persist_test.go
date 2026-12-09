@@ -270,6 +270,50 @@ func TestWriteAndRemoveAPanelOwnedFile(t *testing.T) {
 	}
 }
 
+// TestWriteCleansUpItsTemporaryFileWhenInstallingFails covers CR-010: the
+// destination is only ever replaced by a rename of a fully written sibling, and
+// a failed install must leave neither a half-written unit nor a temporary file.
+func TestWriteCleansUpItsTemporaryFileWhenInstallingFails(t *testing.T) {
+	store, _, _ := newStore(t)
+	ctx := context.Background()
+	path := store.UnitPath("gre-a-7")
+
+	original := OwnershipMarker + "\n# original\n"
+	replacement := OwnershipMarker + "\n# replacement\n"
+	if _, err := store.Write(ctx, path, original, false); err != nil {
+		t.Fatalf("writing the original unit failed: %v", err)
+	}
+
+	originalRename := renameFile
+	renameFile = func(_, _ string) error { return errors.New("the rename failed") }
+	t.Cleanup(func() { renameFile = originalRename })
+
+	if _, err := store.Write(ctx, path, replacement, false); err == nil {
+		t.Fatal("a failed rename was reported as a successful write")
+	}
+	if current, err := Read(path); err != nil || current != original {
+		t.Fatalf("the failed install changed the destination: %q, %v", current, err)
+	}
+
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatalf("listing the unit directory failed: %v", err)
+	}
+	for _, entry := range entries {
+		if strings.Contains(entry.Name(), ".tmp") {
+			t.Errorf("a temporary file was left behind after a failed install: %s", entry.Name())
+		}
+	}
+
+	renameFile = originalRename
+	if _, err := store.Write(ctx, path, replacement, false); err != nil {
+		t.Fatalf("writing after the failure failed: %v", err)
+	}
+	if current, _ := Read(path); current != replacement {
+		t.Fatalf("the destination is %q, want the replacement", current)
+	}
+}
+
 // §17.3: never delete or overwrite a unit file the panel did not write, unless
 // it was explicitly taken over, and only after a backup.
 func TestForeignFileIsRefusedUnlessTakenOver(t *testing.T) {

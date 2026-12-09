@@ -57,6 +57,13 @@ func TestEveryValidatedTunnelFieldHasAControl(t *testing.T) {
 		// Derived from the naming template and the side, and settable through
 		// the interface name override.
 		"tunnel_number": "derived from the naming template",
+		// The IPv6 outer-header fields are accepted by the API and validated
+		// strictly, but the dialog has no control for them yet. This is a known
+		// gap, not a reason to leave them unvalidated: they are rendered into a
+		// root systemd unit, so a malformed value is refused at the boundary
+		// even though the operator cannot type it there.
+		"traffic_class": "the dialog does not render an IPv6 traffic-class control yet",
+		"flow_label":    "the dialog does not render an IPv6 flow-label control yet",
 	}
 
 	// encap_limit and hop_limit were exempt here on the reasoning that no IPv6

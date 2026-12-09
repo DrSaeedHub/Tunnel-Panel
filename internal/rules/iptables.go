@@ -154,13 +154,18 @@ func (t *Iptables) Render(rs Ruleset) (Payload, error) {
 		return Payload{}, err
 	}
 
+	sets := make(map[string]SourceSet, len(rs.SourceSets))
+	for _, set := range rs.SourceSets {
+		sets[set.Name] = set
+	}
+
 	var v4, v6 iptSections
 	for _, route := range rs.Sorted() {
 		target := &v4
 		if route.IsIPv6() {
 			target = &v6
 		}
-		if err := t.renderRoute(route, target); err != nil {
+		if err := t.renderRoute(route, target, sets); err != nil {
 			return Payload{}, err
 		}
 	}
@@ -308,7 +313,11 @@ func writeIptTable(b *strings.Builder, table string, chains []tableChain) {
 }
 
 // renderRoute appends one rule's iptables rules to the sections.
-func (t *Iptables) renderRoute(s RouteSpec, out *iptSections) error {
+func (t *Iptables) renderRoute(s RouteSpec, out *iptSections, sets map[string]SourceSet) error {
+	sources, err := iptSources(s, sets)
+	if err != nil {
+		return err
+	}
 	comment := []string{"-m", "comment", "--comment", quote(s.Identity())}
 	head := "# " + describe(s)
 
@@ -338,7 +347,7 @@ func (t *Iptables) renderRoute(s RouteSpec, out *iptSections) error {
 		// than relying on the comma form iptables expands for itself keeps the
 		// rendered payload identical to what the kernel ends up holding, which is
 		// what verification compares against.
-		for _, source := range allowedSourcesOrAny(s) {
+		for _, source := range sources {
 			bind := iptBindMatch(s, proto, source)
 			for _, d := range dnat {
 				out.pre = append(out.pre, iptRule(ChainPre, bind, d.match, comment, d.target))
@@ -379,7 +388,7 @@ func (t *Iptables) renderRoute(s RouteSpec, out *iptSections) error {
 					"-m", "limit", "--limit", LogRateLimit,
 				}, comment, []string{"-j", "LOG", "--log-prefix", quote(iptLogPrefix(s))}))
 			}
-			for _, source := range allowedSourcesOrAny(s) {
+			for _, source := range sources {
 				out.fwd = append(out.fwd, iptRule(ChainFwd, dest, sourceMatch(source), comment,
 					[]string{"-j", "ACCEPT"}))
 			}
@@ -465,6 +474,29 @@ func allowedSourcesOrAny(s RouteSpec) []string {
 		return []string{""}
 	}
 	return s.AllowedSources
+}
+
+// iptSources expands the source restriction a rule carries. iptables cannot
+// match a named set, so a rule that allows one is rendered once per CIDR the
+// set holds. A set the ruleset does not declare is refused rather than quietly
+// turned into "any source", which is how an allowlist becomes an open relay.
+func iptSources(s RouteSpec, sets map[string]SourceSet) ([]string, error) {
+	name := strings.TrimSpace(s.SourceSet)
+	if name == "" {
+		return allowedSourcesOrAny(s), nil
+	}
+	set, ok := sets[name]
+	if !ok {
+		return nil, &saidError{i18n.P("rules: unsupported by this backend: the rule matches "+
+			"the source set %q, which the ruleset does not declare", name), ErrUnsupported}
+	}
+	sources := make([]string, 0, len(set.Prefixes))
+	for _, prefix := range set.Prefixes {
+		if prefix = strings.TrimSpace(prefix); prefix != "" {
+			sources = append(sources, prefix)
+		}
+	}
+	return sources, nil
 }
 
 // sourceMatch renders one source match, or nothing for "any source".

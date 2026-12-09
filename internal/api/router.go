@@ -132,33 +132,33 @@ type Deps struct {
 
 // Server owns the router and the handler dependencies.
 type Server struct {
-	cfg          *config.Config
-	db           *db.DB
-	settings     *settings.Store
-	auth         *auth.Service
-	audit        *audit.Writer
-	cookies      *auth.CookieWriter
-	log          *slog.Logger
-	build        BuildInfo
-	health       *HealthRegistry
-	static       *StaticHandler
-	tunnels      *tunnel.Service
-	reconcile    *reconcile.Service
-	routes       *route.Service
-	accounting   *route.Accounting
-	routeDiag    *route.Diagnostics
-	routeMonitor *route.Monitor
-	sourceLists  *sourcelist.Repo
-	tuning       *tuning.Manager
-	quota        *quota.Checker
-	monitor      *monitor.Supervisor
-	metrics      *metrics.Sampler
-	diag         *diag.Service
-	persist      *persist.Store
-	updates      *Updates
+	cfg           *config.Config
+	db            *db.DB
+	settings      *settings.Store
+	auth          *auth.Service
+	audit         *audit.Writer
+	cookies       *auth.CookieWriter
+	log           *slog.Logger
+	build         BuildInfo
+	health        *HealthRegistry
+	static        *StaticHandler
+	tunnels       *tunnel.Service
+	reconcile     *reconcile.Service
+	routes        *route.Service
+	accounting    *route.Accounting
+	routeDiag     *route.Diagnostics
+	routeMonitor  *route.Monitor
+	sourceLists   *sourcelist.Repo
+	tuning        *tuning.Manager
+	quota         *quota.Checker
+	monitor       *monitor.Supervisor
+	metrics       *metrics.Sampler
+	diag          *diag.Service
+	persist       *persist.Store
+	updates       *Updates
 	notifications *telegram.Notifier
-	ruleBackend  rules.Detection
-	started      time.Time
+	ruleBackend   rules.Detection
+	started       time.Time
 
 	// notifyMu guards notifyLast, the per-account test-message timestamps.
 	notifyMu   sync.Mutex
@@ -176,7 +176,13 @@ type Server struct {
 	// ends by restarting the process, so this is gone by the time the panel
 	// answers again, and the client stops asking here and starts watching
 	// health instead.
-	restoreState *restoreState
+	//
+	// restoreMu guards the pointer and restoreActive: status polls run
+	// concurrently with the upload handler, and two restores must never write
+	// the database at once.
+	restoreMu     sync.Mutex
+	restoreState  *restoreState
+	restoreActive bool
 
 	// router is the application router, kept so the API description can be
 	// walked off what is actually served rather than maintained by hand.
@@ -214,34 +220,34 @@ func New(d Deps) (*Server, error) {
 	}
 
 	s := &Server{
-		cfg:          d.Config,
-		db:           d.DB,
-		settings:     d.Settings,
-		auth:         d.Auth,
-		audit:        d.Audit,
-		cookies:      auth.NewCookieWriter(d.Config.BasePath()),
-		log:          log,
-		build:        d.Build,
-		health:       health,
-		static:       static,
-		tunnels:      d.Tunnels,
-		reconcile:    d.Reconcile,
-		routes:       d.Routes,
-		accounting:   d.RouteAccounting,
-		routeDiag:    d.RouteDiag,
-		routeMonitor: d.RouteMonitor,
-		sourceLists:  d.SourceLists,
-		tuning:       d.Tuning,
-		quota:        d.Quota,
-		monitor:      d.Monitor,
-		metrics:      d.Metrics,
-		diag:         d.Diag,
-		persist:      d.Persist,
-		updates:      d.Updates,
+		cfg:           d.Config,
+		db:            d.DB,
+		settings:      d.Settings,
+		auth:          d.Auth,
+		audit:         d.Audit,
+		cookies:       auth.NewCookieWriter(d.Config.BasePath()),
+		log:           log,
+		build:         d.Build,
+		health:        health,
+		static:        static,
+		tunnels:       d.Tunnels,
+		reconcile:     d.Reconcile,
+		routes:        d.Routes,
+		accounting:    d.RouteAccounting,
+		routeDiag:     d.RouteDiag,
+		routeMonitor:  d.RouteMonitor,
+		sourceLists:   d.SourceLists,
+		tuning:        d.Tuning,
+		quota:         d.Quota,
+		monitor:       d.Monitor,
+		metrics:       d.Metrics,
+		diag:          d.Diag,
+		persist:       d.Persist,
+		updates:       d.Updates,
 		notifications: d.Notifications,
-		ruleBackend:  d.RuleBackend,
-		started:      time.Now(),
-		notifyLast:   map[int64]time.Time{},
+		ruleBackend:   d.RuleBackend,
+		started:       time.Now(),
+		notifyLast:    map[int64]time.Time{},
 
 		routeGuard:      d.RouteGuard,
 		addressFallback: d.AddressFallback,

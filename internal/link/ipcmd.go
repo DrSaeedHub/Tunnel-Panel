@@ -251,8 +251,10 @@ func (f *flexInt) UnmarshalJSON(raw []byte) error {
 			return err
 		}
 		f.Word = s
-		if n, err := strconv.Atoi(s); err == nil {
-			f.Value = n
+		// iproute2 prints some attributes as hexadecimal words ("0x3"), so
+		// parse with base detection rather than decimal-only.
+		if n, err := strconv.ParseInt(s, 0, 64); err == nil {
+			f.Value = int(n)
 		}
 		return nil
 	}
@@ -319,14 +321,14 @@ type ipTunnelData struct {
 	FlowLabel  string   `json:"flowlabel"`
 
 	// ERSPAN only.
-	ErspanVersion    *flexInt `json:"erspan-version"`
-	ErspanIndex      *flexInt `json:"index"`
-	ErspanDirection  string   `json:"direction"`
-	ErspanHardwareID *flexInt `json:"hardware-id"`
+	ErspanVersion    *flexInt `json:"erspan_ver"`
+	ErspanIndex      *flexInt `json:"erspan_index"`
+	ErspanDirection  string   `json:"erspan_dir"`
+	ErspanHardwareID *flexInt `json:"erspan_hwid"`
 
 	// BareUDP only.
-	Port      *flexInt `json:"port"`
-	SrcPort   *flexInt `json:"src-port"`
+	Port      *flexInt `json:"dstport"`
+	SrcPort   *flexInt `json:"srcportmin"`
 	EtherType string   `json:"ethertype"`
 }
 

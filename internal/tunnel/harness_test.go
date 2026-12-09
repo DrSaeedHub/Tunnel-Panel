@@ -335,26 +335,26 @@ func parseCreate(argv []string) (link.TunnelSpec, error) {
 		case "flowlabel":
 			i++
 			spec.FlowLabel = argv[i]
-		case "erspan-version":
+		case "erspan_ver":
 			i++
 			n, _ := strconv.Atoi(argv[i])
 			spec.ErspanVersion = &n
-		case "index":
+		case "erspan":
 			i++
 			n, _ := strconv.Atoi(argv[i])
 			spec.ErspanIndex = &n
-		case "direction":
+		case "erspan_dir":
 			i++
 			spec.ErspanDirection = argv[i]
-		case "hardware-id":
+		case "erspan_hwid":
 			i++
 			n, _ := strconv.Atoi(argv[i])
 			spec.ErspanHardwareID = &n
-		case "port":
+		case "dstport":
 			i++
 			n, _ := strconv.Atoi(argv[i])
 			spec.BareUDPPort = &n
-		case "src-port":
+		case "srcportmin":
 			i++
 			n, _ := strconv.Atoi(argv[i])
 			spec.BareUDPSrcPort = &n

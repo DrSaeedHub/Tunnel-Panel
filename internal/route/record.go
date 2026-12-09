@@ -180,6 +180,12 @@ func Input(r Record) validate.RouteInput {
 			Description:          s.Description,
 		})
 	}
+	for _, list := range r.SourceLists {
+		in.SourceListIDs = append(in.SourceListIDs, list.SourceListID)
+	}
+	if len(in.SourceListIDs) == 0 && len(r.SourceListIDs) > 0 {
+		in.SourceListIDs = append(in.SourceListIDs, r.SourceListIDs...)
+	}
 	return in
 }
 

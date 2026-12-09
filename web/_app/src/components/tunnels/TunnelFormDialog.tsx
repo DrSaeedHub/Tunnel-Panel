@@ -76,6 +76,25 @@ const ERSPAN_TUNNEL_TYPES: number[] = [TunnelType.ERSPAN]
 /** The tunnel types that carry BareUDP-specific fields. */
 const BAREUDP_TUNNEL_TYPES: number[] = [TunnelType.BAREUDP]
 
+/**
+ * The tunnel types that carry a GRE key.
+ *
+ * A key is part of the GRE header itself. IPIP, SIT, ERSPAN and BareUDP have no
+ * such header (ERSPAN is a GRE variant, but this panel creates it keyless), so a
+ * key sent for them reaches neither the kernel nor verification.
+ */
+const GRE_TUNNEL_TYPES: number[] = [
+  TunnelType.GRE,
+  TunnelType.GRETAP,
+  TunnelType.IP6GRE,
+  TunnelType.IP6GRETAP,
+]
+
+/** Whether a tunnel type carries a GRE key the operator can set. */
+function carriesGreKey(typeID: number): boolean {
+  return GRE_TUNNEL_TYPES.includes(typeID)
+}
+
 /** The fields that only appear for one tunnel type, and so are placed conditionally. */
 const TYPE_SPECIFIC_FIELDS = new Set([
   'hop_limit',
@@ -561,59 +580,61 @@ export function TunnelFormDialog({
             onOpenChange={setAdvancedOpen}
           >
             <div className="grid gap-3 sm:grid-cols-2">
-              <Field
-                label={t('tunnel.fields.key')}
-                description={t('tunnel.help.key')}
-                error={fieldErrors['ikey'] ?? fieldErrors['okey']}
-              >
-                {(props) => (
-                  <div className="space-y-1.5">
-                    <div className="flex items-center gap-2">
-                      <TechnicalInput
-                        {...props}
-                        className="flex-1"
-                        inputMode="numeric"
-                        value={form.ikey ?? ''}
-                        onChange={(event) => {
-                          const value = event.target.value === '' ? null : Number(event.target.value)
-                          // The two keys move together unless they are already
-                          // different, which is the case the advanced pair covers.
-                          setForm((current) =>
-                            current ? { ...current, ikey: value, okey: value } : current,
-                          )
-                        }}
-                        placeholder="2749365187"
-                      />
-                      <Button
-                        type="button"
-                        variant="secondary"
-                        size="icon"
-                        aria-label={t('tunnelForm.randomKey')}
-                        title={t('tunnelForm.randomKey')}
-                        onClick={() => {
-                          const value = randomGreKey(usedKeys)
-                          setForm((current) =>
-                            current ? { ...current, ikey: value, okey: value } : current,
-                          )
-                        }}
-                      >
-                        <Dices className="size-4" aria-hidden="true" />
-                      </Button>
+              {carriesGreKey(form.tunnel_type_id) ? (
+                <Field
+                  label={t('tunnel.fields.key')}
+                  description={t('tunnel.help.key')}
+                  error={fieldErrors['ikey'] ?? fieldErrors['okey']}
+                >
+                  {(props) => (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center gap-2">
+                        <TechnicalInput
+                          {...props}
+                          className="flex-1"
+                          inputMode="numeric"
+                          value={form.ikey ?? ''}
+                          onChange={(event) => {
+                            const value = event.target.value === '' ? null : Number(event.target.value)
+                            // The two keys move together unless they are already
+                            // different, which is the case the advanced pair covers.
+                            setForm((current) =>
+                              current ? { ...current, ikey: value, okey: value } : current,
+                            )
+                          }}
+                          placeholder="2749365187"
+                        />
+                        <Button
+                          type="button"
+                          variant="secondary"
+                          size="icon"
+                          aria-label={t('tunnelForm.randomKey')}
+                          title={t('tunnelForm.randomKey')}
+                          onClick={() => {
+                            const value = randomGreKey(usedKeys)
+                            setForm((current) =>
+                              current ? { ...current, ikey: value, okey: value } : current,
+                            )
+                          }}
+                        >
+                          <Dices className="size-4" aria-hidden="true" />
+                        </Button>
+                      </div>
+                      {/* Not an error: the kernel identifies a tunnel by its
+                          endpoints and its keys together, so the same key on a
+                          different pair of endpoints is legal. It is still almost
+                          always a mistake, and the tunnel that has it is the thing
+                          worth naming. */}
+                      {keyOwner ? (
+                        <p className="flex items-start gap-1.5 text-2xs text-warn">
+                          <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
+                          {t('tunnelForm.keyInUse', { name: tunnelLabel(keyOwner) })}
+                        </p>
+                      ) : null}
                     </div>
-                    {/* Not an error: the kernel identifies a tunnel by its
-                        endpoints and its keys together, so the same key on a
-                        different pair of endpoints is legal. It is still almost
-                        always a mistake, and the tunnel that has it is the thing
-                        worth naming. */}
-                    {keyOwner ? (
-                      <p className="flex items-start gap-1.5 text-2xs text-warn">
-                        <AlertTriangle className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
-                        {t('tunnelForm.keyInUse', { name: tunnelLabel(keyOwner) })}
-                      </p>
-                    ) : null}
-                  </div>
-                )}
-              </Field>
+                  )}
+                </Field>
+              ) : null}
 
               <MtuField
                 value={form.mtu}
@@ -1634,11 +1655,12 @@ function defaultsFrom(settings: Record<string, unknown>, used?: Set<number>): Fo
   const text = (key: string, fallback: string) =>
     typeof settings[key] === 'string' ? (settings[key] as string) : fallback
 
-  const key = randomGreKey(used)
+  const defaultType = number('tunnel.default_type', TunnelType.GRE)
+  const key = carriesGreKey(defaultType) ? randomGreKey(used) : null
 
   return {
     ...blankOverrides(),
-    tunnel_type_id: number('tunnel.default_type', TunnelType.GRE),
+    tunnel_type_id: defaultType,
     tunnel_side_id: TunnelSide.A,
     persistence_type_id: number('tunnel.default_persistence', PersistenceType.Systemd),
     interface_name: '',
@@ -1737,6 +1759,11 @@ function formFromTunnel(tunnel: Tunnel): FormState {
  * string".
  */
 export function toPatch(form: FormState, manual: boolean): Record<string, unknown> {
+  // A key belongs to the GRE header. Sending one for the other types made the
+  // backend store and verify a value the kernel never carries, so every such
+  // tunnel failed its post-apply check and was rolled back.
+  const greKey = carriesGreKey(form.tunnel_type_id)
+
   const patch: Record<string, unknown> = {
     tunnel_type_id: form.tunnel_type_id,
     tunnel_side_id: form.tunnel_side_id,
@@ -1746,8 +1773,8 @@ export function toPatch(form: FormState, manual: boolean): Record<string, unknow
     ttl: form.ttl,
     tos: form.tos,
     mtu: form.mtu,
-    ikey: form.ikey,
-    okey: form.okey,
+    ikey: greKey ? form.ikey : null,
+    okey: greKey ? form.okey : null,
     has_input_checksum: form.has_input_checksum,
     has_output_checksum: form.has_output_checksum,
     has_input_sequence: form.has_input_sequence,

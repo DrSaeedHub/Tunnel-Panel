@@ -1115,6 +1115,57 @@ func contains(argv []string, want string) bool {
 	return false
 }
 
+// TestIptablesExpandsASourceSetIntoOneRulePerPrefix covers CR-006: a rule that
+// allows a shared list must match the set's CIDRs on the iptables backend too.
+// Leaving the allowlist as "any source" turns a restriction into an open relay.
+func TestIptablesExpandsASourceSetIntoOneRulePerPrefix(t *testing.T) {
+	spec := baseSpec()
+	spec.SourceSet = "route_1"
+	spec.AllowedSources = nil
+	rs := Ruleset{
+		Routes: []RouteSpec{spec},
+		SourceSets: []SourceSet{{
+			Name: "route_1", Family: FamilyIPv4,
+			Prefixes: []string{"10.0.0.0/8", "192.168.0.0/16"},
+		}},
+	}
+
+	payload, err := iptBackend().Render(rs)
+	if err != nil {
+		t.Fatalf("rendering failed: %v", err)
+	}
+	text := payload.Parts[0].Text
+
+	var dnat int
+	for _, rule := range iptTableRules(text, "nat") {
+		if !strings.HasPrefix(rule, "-A "+ChainPre+" ") || !strings.Contains(rule, "-j DNAT") {
+			continue
+		}
+		dnat++
+		if !strings.Contains(rule, "-s 10.0.0.0/8") && !strings.Contains(rule, "-s 192.168.0.0/16") {
+			t.Errorf("the DNAT rule has no source restriction: %s", rule)
+		}
+	}
+	if dnat != 2 {
+		t.Errorf("rendered %d DNAT rule(s), want one per set prefix (2)", dnat)
+	}
+
+	var accepts int
+	for _, rule := range iptTableRules(text, "filter") {
+		if !strings.HasPrefix(rule, "-A "+ChainFwd+" ") || !strings.Contains(rule, "-j ACCEPT") ||
+			strings.Contains(rule, StructuralComment) {
+			continue
+		}
+		accepts++
+		if !strings.Contains(rule, "-s 10.0.0.0/8") && !strings.Contains(rule, "-s 192.168.0.0/16") {
+			t.Errorf("the forward accept has no source restriction: %s", rule)
+		}
+	}
+	if accepts != 2 {
+		t.Errorf("rendered %d forward accept rule(s), want one per set prefix (2)", accepts)
+	}
+}
+
 // A retired rule's counters are deleted in the same transaction that drops its
 // rules. That deletion has to be idempotent for the same reason the chain
 // removal does: this file is what gre-panel-rules.service replays at boot,

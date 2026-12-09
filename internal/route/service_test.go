@@ -270,7 +270,7 @@ func TestCreateAppliesVerifiesAndPersists(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the restore unit was not written: %v", err)
 	}
-	for _, want := range []string{"After=network-online.target", "Before=docker.service", payloadPath} {
+	for _, want := range []string{"After=network-online.target", "Before=docker.service", persist.UnitArg(payloadPath)} {
 		if !strings.Contains(string(unit), want) {
 			t.Errorf("the restore unit does not contain %q:\n%s", want, unit)
 		}
