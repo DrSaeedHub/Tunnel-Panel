@@ -82,3 +82,82 @@ func countedUnder(text, hook, counter string) bool {
 	}
 	return false
 }
+
+// TestIptablesCountsLocallyOriginatedTraffic is CR-014. On iptables the DNS
+// rewrite was the only local rule; nothing counted the traffic, while
+// verification requires a RoleLocalAccounting rule carrying a counter. The
+// result was a fatal failure after every apply and a rollback.
+func TestIptablesCountsLocallyOriginatedTraffic(t *testing.T) {
+	spec := baseSpec()
+	spec.IncludeLocalOriginated = true
+
+	payload, err := iptBackend().Render(Ruleset{Routes: []RouteSpec{spec}})
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	text := payload.Parts[0].Text
+
+	if iptChainRoles[ChainLocalOut] != RoleLocalAccounting ||
+		iptChainRoles[ChainLocalIn] != RoleLocalAccounting {
+		t.Fatalf("the local chains are not attributed to %s: %q, %q",
+			RoleLocalAccounting, iptChainRoles[ChainLocalOut], iptChainRoles[ChainLocalIn])
+	}
+
+	for _, chain := range []string{ChainLocalOut, ChainLocalIn} {
+		found := false
+		for _, rule := range iptTableRules(text, "filter") {
+			if strings.HasPrefix(rule, "-A "+chain+" ") {
+				found = true
+				if strings.Contains(rule, " -j ") {
+					t.Errorf("a local accounting rule carries a target: %s", rule)
+				}
+				if _, ok := ParseIdentity(rule); !ok {
+					t.Errorf("a local accounting rule carries no identity: %s", rule)
+				}
+			}
+		}
+		if !found {
+			t.Errorf("the payload has no counting rule in %s", chain)
+		}
+	}
+
+	// Verification identifies the role by the word "counter" in the live rule
+	// text, which is why the chain names carry it.
+	live := Live{Backend: BackendIptablesNft}
+	for _, line := range strings.Split(text, "\n") {
+		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "-A "+ChainLocalOut+" ") ||
+			strings.HasPrefix(line, "-A "+ChainLocalIn+" ") {
+			live.Rules = append(live.Rules, ParseIptablesRules(line)...)
+		}
+	}
+	if len(live.Rules) == 0 {
+		t.Fatal("no local accounting rule could be read back from the payload")
+	}
+	for _, rule := range live.Rules {
+		if rule.Role != RoleLocalAccounting {
+			t.Errorf("a local accounting rule was read back with role %q", rule.Role)
+		}
+		if !strings.Contains(strings.ToLower(rule.Text), "counter") {
+			t.Errorf("the live rule text does not identify the accounting role: %s", rule.Text)
+		}
+	}
+}
+
+// TestAnOrdinaryIptablesRuleGrowsNoLocalAccountingRules is the counterpart:
+// declaring the chains is harmless, but a rule that does not relay local
+// traffic must not put anything in them.
+func TestAnOrdinaryIptablesRuleGrowsNoLocalAccountingRules(t *testing.T) {
+	payload, err := iptBackend().Render(Ruleset{Routes: []RouteSpec{baseSpec()}})
+	if err != nil {
+		t.Fatalf("render: %v", err)
+	}
+	for _, chain := range []string{ChainLocalOut, ChainLocalIn} {
+		for _, rule := range iptTableRules(payload.Parts[0].Text, "filter") {
+			if strings.HasPrefix(rule, "-A "+chain+" ") {
+				t.Errorf("a rule that does not relay local traffic has a counting rule in %s: %s",
+					chain, rule)
+			}
+		}
+	}
+}

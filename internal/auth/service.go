@@ -60,6 +60,7 @@ type Service struct {
 	settings *settings.Store
 	signer   *Signer
 	limiter  *RateLimiter
+	sessions *sessionStore
 
 	// userExists caches the "has any user been created" answer. It only ever
 	// flips false to true, so the SETUP_REQUIRED gate costs one atomic load per
@@ -75,6 +76,7 @@ func NewService(ctx context.Context, database *db.DB, store *settings.Store, sig
 		settings: store,
 		signer:   signer,
 		limiter:  NewRateLimiter(),
+		sessions: newSessionStore(),
 	}
 	if _, err := s.HasUser(ctx); err != nil {
 		return nil, err
@@ -251,12 +253,22 @@ func (s *Service) Authenticate(ctx context.Context, username, password, clientIP
 }
 
 // recordFailure increments the failure counter and locks the account once it
-// reaches the configured threshold.
+// reaches the configured threshold. The only active account is never locked:
+// doing so would let anyone who can reach the login endpoint shut the sole
+// administrator out (CR-049).
 func (s *Service) recordFailure(ctx context.Context, user *model.AppUser, threshold int) error {
 	now := model.NowUTC()
 	failures := user.FailedLoginCount + 1
 
-	if threshold > 0 && failures >= threshold {
+	lock := threshold > 0 && failures >= threshold
+	if lock {
+		active, err := s.activeAccountCount(ctx)
+		if err != nil {
+			return i18n.Errorf(ctx, "counting active accounts: %w", err)
+		}
+		lock = active > 1
+	}
+	if lock {
 		until := model.FormatTime(time.Now().Add(s.lockoutDuration()))
 		_, err := s.database.Write.ExecContext(ctx,
 			`UPDATE AppUser SET FailedLoginCount = 0, LockedUntilDate = ?, UpdatedDate = ?
@@ -266,6 +278,9 @@ func (s *Service) recordFailure(ctx context.Context, user *model.AppUser, thresh
 		}
 		return nil
 	}
+	if failures > threshold && threshold > 0 {
+		failures = threshold
+	}
 	_, err := s.database.Write.ExecContext(ctx,
 		`UPDATE AppUser SET FailedLoginCount = ?, UpdatedDate = ? WHERE UserID = ?`,
 		failures, now, user.UserID)
@@ -273,6 +288,17 @@ func (s *Service) recordFailure(ctx context.Context, user *model.AppUser, thresh
 		return i18n.Errorf(ctx, "recording failed login: %w", err)
 	}
 	return nil
+}
+
+// activeAccountCount reports how many undeleted active accounts exist.
+func (s *Service) activeAccountCount(ctx context.Context) (int, error) {
+	var count int
+	err := s.database.Read.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM AppUser WHERE IsDeleted = 0 AND IsActive = 1`).Scan(&count)
+	if err != nil {
+		return 0, err
+	}
+	return count, nil
 }
 
 func (s *Service) recordSuccess(ctx context.Context, user *model.AppUser) error {
@@ -288,17 +314,45 @@ func (s *Service) recordSuccess(ctx context.Context, user *model.AppUser) error 
 	return nil
 }
 
-// IssueSession mints an access and a refresh token for a user.
+// IssueSession mints an access and a refresh token for a user. The refresh
+// token starts a new rotation family with an absolute lifetime.
 func (s *Service) IssueSession(user *model.AppUser) (access string, accessExpiry time.Time, refresh string, refreshExpiry time.Time, err error) {
+	ref, err := s.sessions.create(s.absoluteSessionTTL())
+	if err != nil {
+		return "", time.Time{}, "", time.Time{}, err
+	}
 	access, accessExpiry, err = s.signer.Issue(user.UserID, user.Username, user.TokenVersion, UseAccess, s.AccessTTL())
 	if err != nil {
 		return "", time.Time{}, "", time.Time{}, err
 	}
-	refresh, refreshExpiry, err = s.signer.Issue(user.UserID, user.Username, user.TokenVersion, UseRefresh, s.RefreshTTL())
+	refresh, refreshExpiry, err = s.signer.IssueInSession(user.UserID, user.Username, user.TokenVersion,
+		UseRefresh, s.refreshTTLWithin(ref.AbsoluteExpiry), ref)
 	if err != nil {
 		return "", time.Time{}, "", time.Time{}, err
 	}
 	return access, accessExpiry, refresh, refreshExpiry, nil
+}
+
+// absoluteSessionTTL bounds how long a refresh family may live, however often
+// it is refreshed. Two refresh lifetimes keeps the bound generous enough that
+// the ordinary thirty-day refresh TTL is not shortened in practice, while a
+// stolen family still stops eventually.
+func (s *Service) absoluteSessionTTL() time.Duration {
+	ttl := 2 * s.RefreshTTL()
+	if ttl <= 0 {
+		ttl = 2 * time.Hour
+	}
+	return ttl
+}
+
+// refreshTTLWithin caps a refresh token's own lifetime at the family's
+// absolute expiry.
+func (s *Service) refreshTTLWithin(absolute time.Time) time.Duration {
+	ttl := s.RefreshTTL()
+	if until := time.Until(absolute); until < ttl {
+		ttl = until
+	}
+	return ttl
 }
 
 // ResolveToken verifies a token and returns the user it belongs to, rejecting
@@ -372,6 +426,81 @@ func (s *Service) ChangeUsername(ctx context.Context, userID int64, username str
 		`UPDATE AppUser SET Username = ?, UpdatedDate = ? WHERE UserID = ?`,
 		username, model.NowUTC(), userID); err != nil {
 		return nil, fmt.Errorf("changing username: %w", err)
+	}
+	return s.UserByID(ctx, userID)
+}
+
+// UpdateAccount applies a username change, a password change, or both as one
+// transaction. The new password is validated before anything is written, so a
+// rejected password cannot leave a renamed account behind (CR-025).
+func (s *Service) UpdateAccount(ctx context.Context, userID int64, currentPassword string,
+	newUsername, newPassword *string) (*model.AppUser, error) {
+
+	if newUsername == nil && newPassword == nil {
+		return nil, errors.New("no account change was requested")
+	}
+	user, err := s.UserByID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	ok, err := VerifyPassword(user.PasswordHash, currentPassword)
+	if err != nil {
+		return nil, fmt.Errorf("verifying current password: %w", err)
+	}
+	if !ok {
+		return nil, ErrInvalidCredentials
+	}
+
+	username := user.Username
+	if newUsername != nil {
+		username = strings.TrimSpace(*newUsername)
+		if err := ValidateUsername(username); err != nil {
+			return nil, err
+		}
+	}
+	var hash string
+	if newPassword != nil {
+		if err := ValidatePassword(*newPassword, username); err != nil {
+			return nil, err
+		}
+		hash, err = HashPassword(*newPassword)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	tx, err := s.database.Write.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("beginning account update transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op once the commit succeeds
+	now := model.NowUTC()
+
+	if newUsername != nil {
+		var existingID int64
+		err := tx.QueryRowContext(ctx,
+			`SELECT UserID FROM AppUser WHERE Username = ? AND IsDeleted = 0`, username).Scan(&existingID)
+		switch {
+		case err == nil && existingID != userID:
+			return nil, ErrUsernameTaken
+		case err != nil && !errors.Is(err, sql.ErrNoRows):
+			return nil, fmt.Errorf("checking for an existing username: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE AppUser SET Username = ?, UpdatedDate = ? WHERE UserID = ?`,
+			username, now, userID); err != nil {
+			return nil, fmt.Errorf("changing username: %w", err)
+		}
+	}
+	if newPassword != nil {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE AppUser SET PasswordHash = ?, TokenVersion = TokenVersion + 1, UpdatedDate = ?
+			 WHERE UserID = ?`, hash, now, userID); err != nil {
+			return nil, fmt.Errorf("changing password: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("committing account update: %w", err)
 	}
 	return s.UserByID(ctx, userID)
 }

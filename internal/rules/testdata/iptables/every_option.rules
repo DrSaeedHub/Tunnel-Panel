@@ -33,14 +33,14 @@ COMMIT
 -F GRE_PANEL_OUT
 -F GRE_PANEL_POST
 # route 1 "Everything at once": both 203.0.113.10:2044 -> 172.31.7.2:2044, 172.31.7.6:2044 [nat snat]
--A GRE_PANEL_PRE -d 203.0.113.10/32 -p tcp --dport 2044 -i eth0 -s 10.0.0.0/8 -m statistic --mode nth --every 1 --packet 0 -m comment --comment "grep:1" -j DNAT --to-destination 172.31.7.2:2044
+-A GRE_PANEL_PRE -d 203.0.113.10/32 -p tcp --dport 2044 -i eth0 -s 10.0.0.0/8 -m statistic --mode random --probability 0.75 -m comment --comment "grep:1" -j DNAT --to-destination 172.31.7.2:2044
 -A GRE_PANEL_PRE -d 203.0.113.10/32 -p tcp --dport 2044 -i eth0 -s 10.0.0.0/8 -m comment --comment "grep:1" -j DNAT --to-destination 172.31.7.6:2044
--A GRE_PANEL_PRE -d 203.0.113.10/32 -p udp --dport 2044 -i eth0 -s 10.0.0.0/8 -m statistic --mode nth --every 1 --packet 0 -m comment --comment "grep:1" -j DNAT --to-destination 172.31.7.2:2044
+-A GRE_PANEL_PRE -d 203.0.113.10/32 -p udp --dport 2044 -i eth0 -s 10.0.0.0/8 -m statistic --mode random --probability 0.75 -m comment --comment "grep:1" -j DNAT --to-destination 172.31.7.2:2044
 -A GRE_PANEL_PRE -d 203.0.113.10/32 -p udp --dport 2044 -i eth0 -s 10.0.0.0/8 -m comment --comment "grep:1" -j DNAT --to-destination 172.31.7.6:2044
 # route 1 "Everything at once": both 203.0.113.10:2044 -> 172.31.7.2:2044, 172.31.7.6:2044 [nat snat]
--A GRE_PANEL_OUT -d 203.0.113.10/32 -p tcp --dport 2044 -i eth0 -s 10.0.0.0/8 -m statistic --mode nth --every 1 --packet 0 -m comment --comment "grep:1" -j DNAT --to-destination 172.31.7.2:2044
+-A GRE_PANEL_OUT -d 203.0.113.10/32 -p tcp --dport 2044 -i eth0 -s 10.0.0.0/8 -m statistic --mode random --probability 0.75 -m comment --comment "grep:1" -j DNAT --to-destination 172.31.7.2:2044
 -A GRE_PANEL_OUT -d 203.0.113.10/32 -p tcp --dport 2044 -i eth0 -s 10.0.0.0/8 -m comment --comment "grep:1" -j DNAT --to-destination 172.31.7.6:2044
--A GRE_PANEL_OUT -d 203.0.113.10/32 -p udp --dport 2044 -i eth0 -s 10.0.0.0/8 -m statistic --mode nth --every 1 --packet 0 -m comment --comment "grep:1" -j DNAT --to-destination 172.31.7.2:2044
+-A GRE_PANEL_OUT -d 203.0.113.10/32 -p udp --dport 2044 -i eth0 -s 10.0.0.0/8 -m statistic --mode random --probability 0.75 -m comment --comment "grep:1" -j DNAT --to-destination 172.31.7.2:2044
 -A GRE_PANEL_OUT -d 203.0.113.10/32 -p udp --dport 2044 -i eth0 -s 10.0.0.0/8 -m comment --comment "grep:1" -j DNAT --to-destination 172.31.7.6:2044
 # route 1 "Everything at once": both 203.0.113.10:2044 -> 172.31.7.2:2044, 172.31.7.6:2044 [nat snat]
 -A GRE_PANEL_POST -d 172.31.7.2/32 -p tcp --dport 2044 -m conntrack --ctorigdst 203.0.113.10/32 --ctorigdstport 2044 -m comment --comment "grep:1" -j SNAT --to-source 203.0.113.10
@@ -51,8 +51,12 @@ COMMIT
 *filter
 :GRE_PANEL_ACCT - [0:0]
 :GRE_PANEL_FWD - [0:0]
+:GRE_PANEL_COUNTER_OUT - [0:0]
+:GRE_PANEL_COUNTER_IN - [0:0]
 -F GRE_PANEL_ACCT
 -F GRE_PANEL_FWD
+-F GRE_PANEL_COUNTER_OUT
+-F GRE_PANEL_COUNTER_IN
 # route 1 "Everything at once": both 203.0.113.10:2044 -> 172.31.7.2:2044, 172.31.7.6:2044 [nat snat]
 -A GRE_PANEL_ACCT -d 172.31.7.2/32 -p tcp --dport 2044 -m conntrack --ctorigdst 203.0.113.10/32 --ctorigdstport 2044 -m comment --comment "grep:1"
 -A GRE_PANEL_ACCT -s 172.31.7.2/32 -p tcp --sport 2044 -m conntrack --ctorigdst 203.0.113.10/32 --ctorigdstport 2044 -m comment --comment "grep:1"
@@ -80,4 +84,14 @@ COMMIT
 -A GRE_PANEL_FWD -d 172.31.7.6/32 -p udp --dport 2044 -m conntrack --ctorigdst 203.0.113.10/32 --ctorigdstport 2044 -m conntrack --ctstate NEW -m hashlimit --hashlimit-above 120/minute --hashlimit-mode srcip --hashlimit-name grep_1 -m comment --comment "grep:1" -j DROP
 -A GRE_PANEL_FWD -d 172.31.7.6/32 -p udp --dport 2044 -m conntrack --ctorigdst 203.0.113.10/32 --ctorigdstport 2044 -m conntrack --ctstate NEW -m limit --limit 5/minute -m comment --comment "grep:1" -j LOG --log-prefix "gre-panel route 1: "
 -A GRE_PANEL_FWD -d 172.31.7.6/32 -p udp --dport 2044 -m conntrack --ctorigdst 203.0.113.10/32 --ctorigdstport 2044 -s 10.0.0.0/8 -m comment --comment "grep:1" -j ACCEPT
+# route 1 "Everything at once": both 203.0.113.10:2044 -> 172.31.7.2:2044, 172.31.7.6:2044 [nat snat]
+-A GRE_PANEL_COUNTER_OUT -d 172.31.7.2/32 -p tcp --dport 2044 -m conntrack --ctorigdst 203.0.113.10/32 --ctorigdstport 2044 -m comment --comment "grep:1"
+-A GRE_PANEL_COUNTER_OUT -d 172.31.7.6/32 -p tcp --dport 2044 -m conntrack --ctorigdst 203.0.113.10/32 --ctorigdstport 2044 -m comment --comment "grep:1"
+-A GRE_PANEL_COUNTER_OUT -d 172.31.7.2/32 -p udp --dport 2044 -m conntrack --ctorigdst 203.0.113.10/32 --ctorigdstport 2044 -m comment --comment "grep:1"
+-A GRE_PANEL_COUNTER_OUT -d 172.31.7.6/32 -p udp --dport 2044 -m conntrack --ctorigdst 203.0.113.10/32 --ctorigdstport 2044 -m comment --comment "grep:1"
+# route 1 "Everything at once": both 203.0.113.10:2044 -> 172.31.7.2:2044, 172.31.7.6:2044 [nat snat]
+-A GRE_PANEL_COUNTER_IN -s 172.31.7.2/32 -p tcp --sport 2044 -m conntrack --ctorigdst 203.0.113.10/32 --ctorigdstport 2044 -m comment --comment "grep:1"
+-A GRE_PANEL_COUNTER_IN -s 172.31.7.6/32 -p tcp --sport 2044 -m conntrack --ctorigdst 203.0.113.10/32 --ctorigdstport 2044 -m comment --comment "grep:1"
+-A GRE_PANEL_COUNTER_IN -s 172.31.7.2/32 -p udp --sport 2044 -m conntrack --ctorigdst 203.0.113.10/32 --ctorigdstport 2044 -m comment --comment "grep:1"
+-A GRE_PANEL_COUNTER_IN -s 172.31.7.6/32 -p udp --sport 2044 -m conntrack --ctorigdst 203.0.113.10/32 --ctorigdstport 2044 -m comment --comment "grep:1"
 COMMIT

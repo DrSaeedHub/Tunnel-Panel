@@ -65,6 +65,60 @@ func TestRoundTrip(t *testing.T) {
 
 // The whole purpose: the receiving server gets the mirror image, with the
 // endpoints and the addresses swapped and everything else identical (§5.4).
+// TestErspanAndBareUDPParametersSurvive covers CR-027: the fields that make an
+// ERSPAN or BareUDP tunnel work must cross the code, or the far end creates a
+// tunnel with different parameters and passes nothing.
+func TestErspanAndBareUDPParametersSurvive(t *testing.T) {
+	p := samplePayload()
+	p.TunnelTypeID = model.TunnelTypeERSPAN
+	p.ErspanVersion = i64(2)
+	p.ErspanIndex = i64(7)
+	p.ErspanDirection = "ingress"
+	p.ErspanHardwareID = i64(42)
+
+	code, err := Encode(p)
+	if err != nil {
+		t.Fatalf("encoding failed: %v", err)
+	}
+	decoded, err := Decode(code)
+	if err != nil {
+		t.Fatalf("decoding failed: %v", err)
+	}
+	if decoded.ErspanVersion == nil || *decoded.ErspanVersion != 2 ||
+		decoded.ErspanIndex == nil || *decoded.ErspanIndex != 7 ||
+		decoded.ErspanDirection != "ingress" ||
+		decoded.ErspanHardwareID == nil || *decoded.ErspanHardwareID != 42 {
+		t.Fatalf("ERSPAN parameters did not survive: %+v", decoded)
+	}
+	in := decoded.Flipped()
+	if in.ErspanVersion == nil || *in.ErspanVersion != 2 ||
+		in.ErspanIndex == nil || *in.ErspanIndex != 7 ||
+		in.ErspanDirection != "ingress" ||
+		in.ErspanHardwareID == nil || *in.ErspanHardwareID != 42 {
+		t.Fatalf("ERSPAN parameters were lost when flipped: %+v", in)
+	}
+
+	bare := samplePayload()
+	bare.TunnelTypeID = model.TunnelTypeBareUDP
+	bare.BareUDPPort = i64(6080)
+	bare.BareUDPSrcPort = i64(5080)
+	bare.BareUDPEtherType = "0x88be"
+	code, err = Encode(bare)
+	if err != nil {
+		t.Fatalf("encoding failed: %v", err)
+	}
+	decoded, err = Decode(code)
+	if err != nil {
+		t.Fatalf("decoding failed: %v", err)
+	}
+	in = decoded.Flipped()
+	if in.BareUDPPort == nil || *in.BareUDPPort != 6080 ||
+		in.BareUDPSrcPort == nil || *in.BareUDPSrcPort != 5080 ||
+		in.BareUDPEtherType != "0x88be" {
+		t.Fatalf("BareUDP parameters were lost when flipped: %+v", in)
+	}
+}
+
 func TestFlipMirrorsTheSide(t *testing.T) {
 	code, err := Encode(samplePayload())
 	if err != nil {

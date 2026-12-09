@@ -10,6 +10,21 @@ import (
 	"github.com/drs/gre-panel/internal/backup"
 )
 
+// TestMalformedMultipartUploadIsABadRequest covers CR-045: only an upload that
+// exceeds the size limit is a 413; a body that is not multipart at all is 400.
+func TestMalformedMultipartUploadIsABadRequest(t *testing.T) {
+	s := &Server{}
+	req := httptest.NewRequest(http.MethodPost, "/", strings.NewReader("not a multipart body"))
+	req.Header.Set("Content-Type", "multipart/form-data")
+	rec := httptest.NewRecorder()
+
+	s.handleRestoreUpload(rec, req)
+
+	if rec.Code != http.StatusBadRequest {
+		t.Fatalf("a malformed multipart upload = %d, want 400\nbody: %s", rec.Code, rec.Body.String())
+	}
+}
+
 // TestRestoreIsExclusiveAndStatusIsSafeToPoll covers CR-008: a second restore is
 // refused while one is running, and polling the status cannot race the pointer
 // or the state it reads.

@@ -136,6 +136,10 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
   onUnauthorized = handler
 }
 
+export function notifyUnauthorized() {
+  onUnauthorized?.()
+}
+
 /** Endpoints whose 401 is the answer rather than a session problem. */
 const SESSION_PROBES = ['/auth/me', '/auth/login', '/auth/refresh', '/auth/logout']
 
@@ -178,7 +182,8 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
   if (response.status === 204) return undefined as T
 
-  const parsed = parseJson(await response.text())
+  const text = await response.text()
+  const parsed = parseJson(text)
 
   if (!response.ok) {
     const error = errorFromBody(response.status, parsed)
@@ -186,6 +191,15 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
       onUnauthorized?.()
     }
     throw error
+  }
+
+  if (text.trim() !== '' && parsed === undefined) {
+    throw new ApiError(response.status, {
+      code: 'INVALID_RESPONSE',
+      message: '',
+      field: '',
+      details: {},
+    })
   }
 
   return parsed as T

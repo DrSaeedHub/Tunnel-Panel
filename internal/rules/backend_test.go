@@ -167,6 +167,31 @@ func TestIptablesApplySkipsIPv6WhenTheToolsAreAbsent(t *testing.T) {
 	}
 }
 
+// TestIptablesRenderOmitsIPv6WhenTheToolsAreAbsent is CR-016: Apply already
+// skipped the IPv6 restore, but the plan still recorded the file and
+// persistence verification then demanded it, so every apply rolled back on an
+// IPv4-only host. An unavailable part has to be absent from the payload, not
+// merely skipped when it is executed.
+func TestIptablesRenderOmitsIPv6WhenTheToolsAreAbsent(t *testing.T) {
+	backend := NewIptables("/usr/sbin/iptables", "/usr/sbin/iptables-restore",
+		"", "", t.TempDir(), panelexec.NewFakeRunner())
+
+	payload, err := backend.Render(simpleRuleset())
+	if err != nil {
+		t.Fatalf("rendering failed: %v", err)
+	}
+	if len(payload.Parts) != 1 || payload.Parts[0].Kind != PartIptables {
+		t.Fatalf("the payload has %d part(s), want only the IPv4 part: %+v",
+			len(payload.Parts), payload.Parts)
+	}
+	for _, assertion := range payload.Assertions {
+		if len(assertion.Check) > 0 && strings.Contains(assertion.Check[0], "ip6tables") {
+			t.Errorf("the payload still asserts an IPv6 jump on a host without ip6tables: %v",
+				assertion.Check)
+		}
+	}
+}
+
 // TestNftablesReadBackAttributesEveryRule parses a ruleset recorded from a real
 // kernel after applying one of the golden payloads to it.
 func TestNftablesReadBackAttributesEveryRule(t *testing.T) {

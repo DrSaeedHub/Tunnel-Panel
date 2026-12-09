@@ -185,7 +185,18 @@ func syncDir(dir string) error {
 }
 
 // Backup copies a file aside before the panel takes it over (§17.3).
+//
+// The name carries the timestamp to the nanosecond and is created with O_EXCL,
+// so two takeovers in the same second cannot overwrite each other's copy. The
+// copy keeps the original's permission bits, so a private file stays private.
 func (s *Store) Backup(ctx context.Context, path string) (string, error) {
+	info, statErr := os.Stat(path)
+	if errors.Is(statErr, os.ErrNotExist) {
+		return "", nil
+	}
+	if statErr != nil {
+		return "", i18n.Errorf(ctx, "checking %s to back it up: %w", path, statErr)
+	}
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
@@ -197,10 +208,50 @@ func (s *Store) Backup(ctx context.Context, path string) (string, error) {
 	if s.Now != nil {
 		now = s.Now
 	}
-	backup := fmt.Sprintf("%s%s.%s", path, BackupSuffix, now().UTC().Format("20060102T150405Z"))
-	if err := os.WriteFile(backup, raw, UnitFileMode); err != nil {
+	stamp := now().UTC().Format("20060102T150405.000000000Z")
+	mode := info.Mode().Perm()
+
+	var backup string
+	var file *os.File
+	for attempt := 0; ; attempt++ {
+		name := stamp
+		if attempt > 0 {
+			name = fmt.Sprintf("%s-%d", stamp, attempt)
+		}
+		backup = fmt.Sprintf("%s%s.%s", path, BackupSuffix, name)
+		file, err = os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return "", i18n.Errorf(ctx, "writing the backup %s: %w", backup, err)
+		}
+		if attempt >= 1000 {
+			return "", i18n.Errorf(ctx, "writing the backup %s: %w", backup, err)
+		}
+	}
+
+	installed := false
+	defer func() {
+		if installed {
+			return
+		}
+		_ = file.Close()
+		_ = os.Remove(backup)
+	}()
+	if err := file.Chmod(mode); err != nil {
+		return "", i18n.Errorf(ctx, "setting permissions on the backup %s: %w", backup, err)
+	}
+	if _, err := file.Write(raw); err != nil {
 		return "", i18n.Errorf(ctx, "writing the backup %s: %w", backup, err)
 	}
+	if err := file.Sync(); err != nil {
+		return "", i18n.Errorf(ctx, "syncing the backup %s: %w", backup, err)
+	}
+	if err := file.Close(); err != nil {
+		return "", i18n.Errorf(ctx, "closing the backup %s: %w", backup, err)
+	}
+	installed = true
 	s.trace(ctx, "backup "+path+" to "+backup, nil)
 	return backup, nil
 }

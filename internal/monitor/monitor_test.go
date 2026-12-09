@@ -48,6 +48,31 @@ func TestReplyIsMatchedToItsProbe(t *testing.T) {
 	}
 }
 
+// A timestamp from the future would make the round trip negative and a dead
+// tunnel look fast, so it is not accepted as our payload. A little skew is
+// normal and must still be believed.
+func TestPayloadTimestampsFromTheFutureAreRejected(t *testing.T) {
+	const tunnelID = int64(7)
+	now := time.Date(2026, 8, 20, 12, 0, 0, 0, time.UTC)
+
+	if _, err := parsePayload(tunnelID, buildPayload(tunnelID, now.Add(clockSkew/2), 56), now); err != nil {
+		t.Errorf("a timestamp inside the clock-skew allowance was rejected: %v", err)
+	}
+	if _, err := parsePayload(tunnelID, buildPayload(tunnelID, now.Add(clockSkew+time.Second), 56), now); !errors.Is(err, ErrNotOurs) {
+		t.Errorf("a timestamp past the skew allowance was accepted: %v", err)
+	}
+
+	// The same bound applies on the decode path, which is where a reply enters.
+	identifier := 4242
+	packet, err := Encode(false, identifier, 5, tunnelID, time.Now().Add(time.Hour), 56)
+	if err != nil {
+		t.Fatalf("encoding failed: %v", err)
+	}
+	if _, err := Decode(false, identifier, tunnelID, replyTo(identifier, 5, packet[8:]), nil); !errors.Is(err, ErrNotOurs) {
+		t.Errorf("a reply carrying a future timestamp was accepted: %v", err)
+	}
+}
+
 func TestForeignRepliesAreDiscarded(t *testing.T) {
 	const (
 		identifier = 4242

@@ -2,6 +2,7 @@ package quota
 
 import (
 	"context"
+	"errors"
 	"path/filepath"
 	"testing"
 	"time"
@@ -28,6 +29,9 @@ type harness struct {
 	destEnabled   map[int64]bool
 
 	stops, starts []string
+	// startErr makes every start arm fail, which is how the tests exercise a
+	// subject that cannot be brought back.
+	startErr error
 }
 
 func newHarness(t *testing.T) *harness {
@@ -74,6 +78,9 @@ func newHarness(t *testing.T) *harness {
 			return nil
 		},
 		StartTunnel: func(_ context.Context, id int64) error {
+			if h.startErr != nil {
+				return h.startErr
+			}
 			h.starts = append(h.starts, "tunnel")
 			h.setTunnelEnabled(t, database, id, true)
 			return nil
@@ -84,12 +91,18 @@ func newHarness(t *testing.T) *harness {
 			return nil
 		},
 		StartRule: func(_ context.Context, id int64) error {
+			if h.startErr != nil {
+				return h.startErr
+			}
 			h.starts = append(h.starts, "rule")
 			h.setRuleEnabled(t, database, id, true)
 			return nil
 		},
 		SetDestinationEnabled: func(_ context.Context, destID int64, enabled bool) error {
 			if enabled {
+				if h.startErr != nil {
+					return h.startErr
+				}
 				h.starts = append(h.starts, "destination")
 			} else {
 				h.stops = append(h.stops, "destination")
@@ -399,9 +412,109 @@ func TestWindowStarts(t *testing.T) {
 	}
 }
 
-// A limit that counts one direction ignores the other. The plan being paid for
-// decides which bytes are the metered ones, and a limit on what the relay
-// serves out must not be eaten by what it happens to receive.
+// Removing a limit starts what it stopped, but if the start fails the limit row
+// must stay: it is the only record that the subject is still stopped, and the
+// next sweep needs it to retry.
+func TestRemovingTheLimitKeepsTheRowWhenTheSubjectCannotStart(t *testing.T) {
+	h := newHarness(t)
+	h.ruleBytes[1] = [2]uint64{0, 0}
+	subject := Subject{ScopeID: model.QuotaScopeRule, RouteRuleID: 1}
+	if err := h.checker.Set(h.ctx, subject,
+		Limit{LimitBytes: 5 * gigabyte, ModeID: model.TrafficLimitModeEnforce}); err != nil {
+		t.Fatal(err)
+	}
+	h.ruleBytes[1] = [2]uint64{6 * uint64(gigabyte), 0}
+	h.checker.Sweep(h.ctx)
+	if h.ruleEnabled[1] {
+		t.Fatal("the limit did not stop the rule")
+	}
+
+	h.startErr = errors.New("the switch refused")
+	if err := h.checker.Set(h.ctx, subject, Limit{}); err == nil {
+		t.Fatal("removing the limit reported success though the rule could not be started")
+	}
+	if h.ruleEnabled[1] {
+		t.Fatal("the rule was reported as running after a failed start")
+	}
+
+	// The row is still there, so the sweep can still see the disabled subject.
+	h.checker.Sweep(h.ctx)
+	if status := h.checker.RuleStatus(1); status == nil || !status.Stopped {
+		t.Fatalf("the limit row was lost with the failed start: %+v", status)
+	}
+
+	// Once the switch works, the same removal succeeds and stops reporting it.
+	h.startErr = nil
+	if err := h.checker.Set(h.ctx, subject, Limit{}); err != nil {
+		t.Fatalf("removing the limit after the switch recovered failed: %v", err)
+	}
+	if !h.ruleEnabled[1] {
+		t.Fatal("the recovered removal did not start the rule")
+	}
+	h.checker.Sweep(h.ctx)
+	if status := h.checker.RuleStatus(1); status != nil {
+		t.Errorf("the removed limit still reports a status: %+v", status)
+	}
+}
+
+// Changing the period opens a new window. What the old window stopped must be
+// started again, and the disabled stamp must not survive into the new one.
+func TestChangingThePeriodStartsTheStoppedSubjectAgain(t *testing.T) {
+	h := newHarness(t)
+	h.tunnelBytes["gre-b-1"] = [2]uint64{0, 0}
+	subject := Subject{ScopeID: model.QuotaScopeTunnel, TunnelID: 1}
+	if err := h.checker.Set(h.ctx, subject,
+		Limit{LimitBytes: 5 * gigabyte, ModeID: model.TrafficLimitModeEnforce,
+			PeriodID: model.TrafficPeriodMonthly}); err != nil {
+		t.Fatal(err)
+	}
+	h.tunnelBytes["gre-b-1"] = [2]uint64{6 * uint64(gigabyte), 0}
+	h.checker.Sweep(h.ctx)
+	if len(h.stops) != 1 {
+		t.Fatalf("the monthly limit did not stop the tunnel")
+	}
+
+	// The same amount, a daily window: the new window has carried nothing.
+	if err := h.checker.Set(h.ctx, subject,
+		Limit{LimitBytes: 5 * gigabyte, ModeID: model.TrafficLimitModeEnforce,
+			PeriodID: model.TrafficPeriodDaily}); err != nil {
+		t.Fatalf("changing the period failed: %v", err)
+	}
+	if len(h.starts) != 1 {
+		t.Fatalf("the new window did not start the tunnel again: %v", h.starts)
+	}
+	h.checker.Sweep(h.ctx)
+	status := h.checker.TunnelStatus(1)
+	if status == nil || status.Stopped || status.Exhausted || status.UsedBytes != 0 {
+		t.Errorf("the new window's status is not a fresh one: %+v", status)
+	}
+}
+
+// The same period change must keep the subject disabled if it cannot be started
+// in the new window, rather than clearing the stamp and forgetting it.
+func TestChangingThePeriodKeepsTheRecordWhenTheSubjectCannotStart(t *testing.T) {
+	h := newHarness(t)
+	h.tunnelBytes["gre-b-1"] = [2]uint64{0, 0}
+	subject := Subject{ScopeID: model.QuotaScopeTunnel, TunnelID: 1}
+	if err := h.checker.Set(h.ctx, subject,
+		Limit{LimitBytes: 5 * gigabyte, ModeID: model.TrafficLimitModeEnforce,
+			PeriodID: model.TrafficPeriodMonthly}); err != nil {
+		t.Fatal(err)
+	}
+	h.tunnelBytes["gre-b-1"] = [2]uint64{6 * uint64(gigabyte), 0}
+	h.checker.Sweep(h.ctx)
+
+	h.startErr = errors.New("the switch refused")
+	if err := h.checker.Set(h.ctx, subject,
+		Limit{LimitBytes: 5 * gigabyte, ModeID: model.TrafficLimitModeEnforce,
+			PeriodID: model.TrafficPeriodDaily}); err == nil {
+		t.Fatal("the period change reported success though the tunnel could not be started")
+	}
+	h.checker.Sweep(h.ctx)
+	if status := h.checker.TunnelStatus(1); status == nil || !status.Stopped {
+		t.Fatalf("the disabled record was lost with the failed start: %+v", status)
+	}
+}
 func TestADirectionalLimitCountsOnlyItsDirection(t *testing.T) {
 	h := newHarness(t)
 	h.tunnelBytes["gre-b-1"] = [2]uint64{0, 0}

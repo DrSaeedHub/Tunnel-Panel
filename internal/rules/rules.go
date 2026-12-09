@@ -72,13 +72,25 @@ const (
 	ChainAcct = "GRE_PANEL_ACCT" // filter forward, accounting only
 	ChainMss  = "GRE_PANEL_MSS"  // mangle forward, MSS clamping
 	ChainMark = "GRE_PANEL_MARK" // mangle prerouting, fwmark
+
+	// Locally-originated traffic never traverses the forward hook, so a rule
+	// that also relays it needs counters on the two hooks it does traverse:
+	// filter OUTPUT on the way to the destination and filter INPUT on the way
+	// back. The names carry "counter" because verification identifies this
+	// role by the word, and an iptables counting rule has no explicit target to
+	// spell it with.
+	ChainLocalOut = "GRE_PANEL_COUNTER_OUT" // filter output, local accounting
+	ChainLocalIn  = "GRE_PANEL_COUNTER_IN"  // filter input, local accounting
 )
 
 // OwnedChains lists every chain the panel creates on the iptables backend, in a
 // stable order. Nothing outside this list is ever flushed, reordered or deleted
 // (§6.3.2), and the safety guard is built from it.
 func OwnedChains() []string {
-	return []string{ChainPre, ChainOut, ChainPost, ChainFwd, ChainAcct, ChainMss, ChainMark}
+	return []string{
+		ChainPre, ChainOut, ChainPost, ChainFwd, ChainAcct, ChainMss, ChainMark,
+		ChainLocalOut, ChainLocalIn,
+	}
 }
 
 // IsPanelChain reports whether a chain name is one the panel created.

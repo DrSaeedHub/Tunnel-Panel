@@ -3,11 +3,15 @@ package telegram
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/drs/gre-panel/internal/db"
 	"github.com/drs/gre-panel/internal/settings"
@@ -67,8 +71,8 @@ func TestNotifyNeverBlocksAndDropsWhenFull(t *testing.T) {
 func TestNotifyRespectsToggleAndEnabled(t *testing.T) {
 	ctx, store := newStore(t)
 	setSettings(t, ctx, store, map[string]any{
-		"notifications.telegram.enabled":         true,
-		"notifications.telegram.on_tunnel_down":  false,
+		"notifications.telegram.enabled":        true,
+		"notifications.telegram.on_tunnel_down": false,
 	})
 
 	n := New(Deps{Settings: store})
@@ -178,5 +182,65 @@ func TestSendRefusesUpstreamRejection(t *testing.T) {
 	err := n.Send(ctx, "hello")
 	if err == nil || !strings.Contains(err.Error(), "chat not found") {
 		t.Errorf("error = %v, want it to carry the API description", err)
+	}
+}
+
+// blockingResolver never answers until its context ends, which is how a DNS
+// server that has gone quiet behaves.
+type blockingResolver struct{ reached chan struct{} }
+
+func (r blockingResolver) LookupNetIP(ctx context.Context, _, _ string) ([]netip.Addr, error) {
+	close(r.reached)
+	<-ctx.Done()
+	return nil, ctx.Err()
+}
+
+// The resolver has to carry the context and the dialer's timeout: a lookup that
+// ignores both blocks the only notification worker and Stop with it.
+func TestSafeDialCarriesTheContextAndDeadlineIntoTheLookup(t *testing.T) {
+	original := systemResolver
+	defer func() { systemResolver = original }()
+
+	reached := make(chan struct{})
+	systemResolver = blockingResolver{reached: reached}
+	dial := safeDialContext(&net.Dialer{Timeout: 50 * time.Millisecond})
+
+	start := time.Now()
+	_, err := dial(context.Background(), "tcp", "example.com:443")
+	if err == nil {
+		t.Fatal("a lookup that never answered produced a connection")
+	}
+	if !errors.Is(err, context.DeadlineExceeded) {
+		t.Errorf("error = %v, want the lookup deadline to be reported", err)
+	}
+	if elapsed := time.Since(start); elapsed > time.Second {
+		t.Errorf("the lookup was not bounded: it took %v", elapsed)
+	}
+	select {
+	case <-reached:
+	default:
+		t.Error("the resolver was never asked")
+	}
+}
+
+// fixedResolver answers with exactly the addresses a test gives it.
+type fixedResolver []netip.Addr
+
+func (r fixedResolver) LookupNetIP(context.Context, string, string) ([]netip.Addr, error) {
+	return []netip.Addr(r), nil
+}
+
+// A host that resolves to a private address must still be refused, and the
+// refusal must come from the same resolution that would have been dialled.
+func TestSafeDialRefusesAPrivateResolution(t *testing.T) {
+	original := systemResolver
+	defer func() { systemResolver = original }()
+
+	systemResolver = fixedResolver{netip.MustParseAddr("127.0.0.1")}
+	dial := safeDialContext(&net.Dialer{Timeout: time.Second})
+	if _, err := dial(context.Background(), "tcp", "localhost:80"); err == nil {
+		t.Fatal("a loopback address was dialled")
+	} else if !strings.Contains(err.Error(), "private or reserved") {
+		t.Errorf("error = %v, want the private-address refusal", err)
 	}
 }

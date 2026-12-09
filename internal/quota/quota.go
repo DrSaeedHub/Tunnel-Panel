@@ -207,10 +207,13 @@ func (c *Checker) Set(ctx context.Context, subject Subject, limit Limit) error {
 			return nil
 		}
 		if stored.quotaDisabled != "" {
+			// Start before removing the row: if the subject cannot be brought
+			// back, the record of why it was stopped has to outlive the attempt,
+			// or nothing is left that could retry it.
 			if err := c.start(ctx, *stored); err != nil {
-				c.deps.Log.Error("a subject whose traffic limit was removed could not be started again",
-					"error", err)
+				return i18n.Errorf(ctx, "starting the subject again before removing its traffic limit: %w", err)
 			}
+			stored.quotaDisabled = ""
 		}
 		if err := c.remove(ctx, stored.id); err != nil {
 			return err
@@ -247,11 +250,21 @@ func (c *Checker) Set(ctx context.Context, subject Subject, limit Limit) error {
 	// a limit mid-month must not forgive the month's usage.
 	baselineRx, baselineTx := stored.baselineRx, stored.baselineTx
 	periodStart := stored.periodStart
+	quotaDisabled := stored.quotaDisabled
 	if limit.PeriodID != stored.limit.PeriodID {
 		baselineRx, baselineTx = int64(rx), int64(tx)
 		periodStart = model.FormatTime(windowStart(now, limit.PeriodID))
+		// A new window is a fresh start: what the old one stopped must run
+		// again. Keeping the disabled stamp would leave it stopped in a window
+		// that has not carried any traffic yet.
+		if stored.quotaDisabled != "" {
+			if err := c.start(ctx, *stored); err != nil {
+				return i18n.Errorf(ctx, "starting the subject again in its new traffic window: %w", err)
+			}
+		}
+		quotaDisabled = ""
 	}
-	return c.update(ctx, stored.id, limit, baselineRx, baselineTx, periodStart, stored.quotaDisabled)
+	return c.update(ctx, stored.id, limit, baselineRx, baselineTx, periodStart, quotaDisabled)
 }
 
 // Reset rebases a subject's usage to zero and starts it again if the panel had

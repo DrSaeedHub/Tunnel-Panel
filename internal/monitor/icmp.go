@@ -222,8 +222,14 @@ func buildPayload(tunnelID int64, sentAt time.Time, size int) []byte {
 	return payload
 }
 
-// parsePayload validates a payload and returns the timestamp it carried.
-func parsePayload(tunnelID int64, payload []byte) (time.Time, error) {
+// clockSkew is how far into the future an echoed timestamp may be before the
+// payload is treated as foreign. A little skew is normal between hosts; more is
+// not a timestamp this panel sent.
+const clockSkew = 5 * time.Second
+
+// parsePayload validates a payload and returns the timestamp it carried. now is
+// passed in rather than read here so the future bound is testable.
+func parsePayload(tunnelID int64, payload []byte, now time.Time) (time.Time, error) {
 	if len(payload) < PayloadHeader {
 		return time.Time{}, ErrNotOurs
 	}
@@ -234,10 +240,14 @@ func parsePayload(tunnelID int64, payload []byte) (time.Time, error) {
 		return time.Time{}, ErrNotOurs
 	}
 	nanos := int64(binary.BigEndian.Uint64(payload[12:20]))
-	sentAt := time.Unix(0, nanos)
-	// A timestamp from the future, or from implausibly far in the past, means
-	// the payload was not one of ours however well it matched.
 	if nanos <= 0 {
+		return time.Time{}, ErrNotOurs
+	}
+	sentAt := time.Unix(0, nanos)
+	// A timestamp from the future means the payload was not one of ours however
+	// well it matched, and accepting it would compute a negative RTT. A small
+	// allowance covers ordinary clock skew between the two ends.
+	if sentAt.After(now.Add(clockSkew)) {
 		return time.Time{}, ErrNotOurs
 	}
 	return sentAt, nil
@@ -294,7 +304,7 @@ func Decode(isIPv6 bool, identifier int, tunnelID int64, raw []byte, from net.Ad
 		if body.ID != identifier {
 			return Reply{}, ErrNotOurs
 		}
-		sentAt, err := parsePayload(tunnelID, body.Data)
+		sentAt, err := parsePayload(tunnelID, body.Data, time.Now())
 		if err != nil {
 			return Reply{}, err
 		}

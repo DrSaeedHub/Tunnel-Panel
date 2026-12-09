@@ -42,12 +42,7 @@ func TestEveryValidatedTunnelFieldHasAControl(t *testing.T) {
 		t.Fatalf("only %d validated fields were found; the pattern is not matching", len(fields))
 	}
 
-	form, err := os.ReadFile(filepath.Join(root, "web", "_app", "src", "components",
-		"tunnels", "TunnelFormDialog.tsx"))
-	if err != nil {
-		t.Fatalf("reading the tunnel form: %v", err)
-	}
-	body := string(form)
+	body := tunnelFormSource(t, root)
 
 	// Fields the form legitimately does not render as an input of its own.
 	// Each one is here for a stated reason rather than because it was missing.
@@ -57,13 +52,6 @@ func TestEveryValidatedTunnelFieldHasAControl(t *testing.T) {
 		// Derived from the naming template and the side, and settable through
 		// the interface name override.
 		"tunnel_number": "derived from the naming template",
-		// The IPv6 outer-header fields are accepted by the API and validated
-		// strictly, but the dialog has no control for them yet. This is a known
-		// gap, not a reason to leave them unvalidated: they are rendered into a
-		// root systemd unit, so a malformed value is refused at the boundary
-		// even though the operator cannot type it there.
-		"traffic_class": "the dialog does not render an IPv6 traffic-class control yet",
-		"flow_label":    "the dialog does not render an IPv6 flow-label control yet",
 	}
 
 	// encap_limit and hop_limit were exempt here on the reasoning that no IPv6
@@ -93,7 +81,14 @@ func TestEveryValidatedTunnelFieldHasAControl(t *testing.T) {
 		// not a control — that is exactly what fwmark and tx_queue_length did
 		// while being unreachable.
 		written := strings.Contains(body, `set('`+field+`'`) ||
-			regexp.MustCompile(`\b`+regexp.QuoteMeta(field)+`:\s*value\b`).MatchString(body)
+			regexp.MustCompile(`\b`+regexp.QuoteMeta(field)+`:\s*value\b`).MatchString(body) ||
+			// Some controls write through a helper that copies the whole form and
+			// overrides one field, as the type selector does when it resets the
+			// fields the new type no longer carries. `{ ...current, field: x }`
+			// is still the operator writing that field, unlike an initialiser,
+			// which builds a fresh object without copying the live one.
+			regexp.MustCompile(`\.\.\.\s*(?:current|form)\b[^}]*\b`+
+				regexp.QuoteMeta(field)+`\s*:`).MatchString(body)
 		if !written {
 			missing = append(missing, field)
 		}
@@ -105,4 +100,36 @@ func TestEveryValidatedTunnelFieldHasAControl(t *testing.T) {
 			"create/edit dialog, so an operator can never set them:\n  %s",
 			len(missing), strings.Join(missing, "\n  "))
 	}
+}
+
+// tunnelFormSource returns the dialog and the sections it was split into, in
+// one string. The form is more than its top-level file: the endpoint, advanced
+// and type-specific controls live under tunnelForm/, and a control that moved
+// into a section still counts as a control.
+func tunnelFormSource(t *testing.T, root string) string {
+	t.Helper()
+
+	dir := filepath.Join(root, "web", "_app", "src", "components", "tunnels", "tunnelForm")
+	paths := []string{
+		filepath.Join(root, "web", "_app", "src", "components", "tunnels", "TunnelFormDialog.tsx"),
+	}
+	sections, err := filepath.Glob(filepath.Join(dir, "*"))
+	if err != nil {
+		t.Fatalf("listing the tunnel form sections: %v", err)
+	}
+	if len(sections) == 0 {
+		t.Fatalf("no tunnel form sections were found under %s", dir)
+	}
+	paths = append(paths, sections...)
+
+	var body strings.Builder
+	for _, path := range paths {
+		source, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("reading %s: %v", path, err)
+		}
+		body.Write(source)
+		body.WriteString("\n")
+	}
+	return body.String()
 }

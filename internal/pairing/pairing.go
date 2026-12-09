@@ -83,6 +83,18 @@ type Payload struct {
 	HopLimit   *int64 `json:"hop,omitempty"`
 	EncapLimit *int64 `json:"encap,omitempty"`
 
+	// ERSPAN and BareUDP parameters. They are optional because the other tunnel
+	// types do not use them, but a code for one of these types is useless to
+	// the far end without them (CR-027).
+	ErspanVersion    *int64 `json:"erv,omitempty"`
+	ErspanIndex      *int64 `json:"eri,omitempty"`
+	ErspanDirection  string `json:"erd,omitempty"`
+	ErspanHardwareID *int64 `json:"erh,omitempty"`
+
+	BareUDPPort      *int64 `json:"bup,omitempty"`
+	BareUDPSrcPort   *int64 `json:"bus,omitempty"`
+	BareUDPEtherType string `json:"bue,omitempty"`
+
 	// AddressPoolID is the pool on the server that produced the code. Pool ids
 	// are rows in one server's database and mean nothing on the other, so the
 	// receiving end resolves the pool by its range instead and this is carried
@@ -246,6 +258,15 @@ func (p Payload) Flipped() validate.TunnelInput {
 
 		HopLimit:   p.HopLimit,
 		EncapLimit: p.EncapLimit,
+
+		ErspanVersion:    p.ErspanVersion,
+		ErspanIndex:      p.ErspanIndex,
+		ErspanDirection:  p.ErspanDirection,
+		ErspanHardwareID: p.ErspanHardwareID,
+
+		BareUDPPort:      p.BareUDPPort,
+		BareUDPSrcPort:   p.BareUDPSrcPort,
+		BareUDPEtherType: p.BareUDPEtherType,
 		// The pool is deliberately not carried across: the id belongs to the
 		// other server's database. The receiving end matches the range against
 		// its own pools and fills this in itself.

@@ -2,6 +2,7 @@ package api
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -276,9 +277,16 @@ func (s *Server) handleRestoreUpload(w http.ResponseWriter, r *http.Request) {
 
 	r.Body = http.MaxBytesReader(w, r.Body, maxUploadBytes)
 	if err := r.ParseMultipartForm(32 << 20); err != nil {
-		state.set(stageFailed, i18n.N("The upload could not be read; it may be larger than the limit."))
-		writeError(w, http.StatusRequestEntityTooLarge, CodeValidationFailed,
-			i18n.T(r.Context(), "The upload could not be read; it may be larger than the limit."), "file", nil)
+		var tooLarge *http.MaxBytesError
+		if errors.As(err, &tooLarge) {
+			state.set(stageFailed, i18n.N("The upload could not be read; it may be larger than the limit."))
+			writeError(w, http.StatusRequestEntityTooLarge, CodeValidationFailed,
+				i18n.T(r.Context(), "The upload could not be read; it may be larger than the limit."), "file", nil)
+			return
+		}
+		state.set(stageFailed, i18n.N("The upload is not a valid multipart form."))
+		writeError(w, http.StatusBadRequest, CodeInvalidRequest,
+			i18n.T(r.Context(), "The upload is not a valid multipart form."), "file", nil)
 		return
 	}
 	file, header, err := r.FormFile("file")

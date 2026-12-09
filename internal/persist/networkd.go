@@ -24,6 +24,24 @@ func NetworkName(interfaceName string) string { return interfaceName + NetworkSu
 // spells the IPv6 variants the same way iproute2 does.
 func networkdKind(kind string) string { return kind }
 
+// netdevEtherType spells the ethertype the way systemd.netdev(5) accepts it in
+// the [BareUDP] section: one of the protocol names, not the hexadecimal number
+// iproute2 takes. A value outside that vocabulary is passed through unchanged
+// rather than guessed at.
+func netdevEtherType(ether string) string {
+	switch strings.ToLower(strings.TrimSpace(ether)) {
+	case "0x0800", "ipv4":
+		return "ipv4"
+	case "0x86dd", "ipv6":
+		return "ipv6"
+	case "0x8847", "mpls-uc":
+		return "mpls-uc"
+	case "0x8848", "mpls-mc":
+		return "mpls-mc"
+	}
+	return strings.TrimSpace(ether)
+}
+
 // Netdev renders the <name>.netdev file, which declares the tunnel device
 // itself (§9.4).
 func (r *Renderer) Netdev(spec link.TunnelSpec) string {
@@ -41,6 +59,23 @@ func (r *Renderer) Netdev(spec link.TunnelSpec) string {
 		fmt.Fprintf(&b, "MTUBytes=%d\n", spec.Mtu)
 	}
 
+	// BareUDP has no endpoints, TTL or TOS: systemd.netdev(5) documents its
+	// attributes in a [BareUDP] section and the [Tunnel] section does not apply
+	// to Kind=bareudp at all.
+	if link.IsBareUDPKind(spec.Kind) {
+		b.WriteString("\n[BareUDP]\n")
+		if spec.BareUDPPort != nil {
+			fmt.Fprintf(&b, "DestinationPort=%d\n", *spec.BareUDPPort)
+		}
+		if spec.BareUDPEtherType != "" {
+			fmt.Fprintf(&b, "EtherType=%s\n", netdevEtherType(spec.BareUDPEtherType))
+		}
+		if spec.BareUDPSrcPort != nil {
+			fmt.Fprintf(&b, "MinSourcePort=%d\n", *spec.BareUDPSrcPort)
+		}
+		return b.String()
+	}
+
 	b.WriteString("\n[Tunnel]\n")
 	if spec.Local != "" {
 		fmt.Fprintf(&b, "Local=%s\n", spec.Local)
@@ -55,29 +90,28 @@ func (r *Renderer) Netdev(spec link.TunnelSpec) string {
 	}
 
 	switch {
-	case link.IsBareUDPKind(spec.Kind):
-		if spec.BareUDPPort != nil {
-			fmt.Fprintf(&b, "Port=%d\n", *spec.BareUDPPort)
-		}
-		if spec.BareUDPSrcPort != nil {
-			fmt.Fprintf(&b, "SrcPort=%d\n", *spec.BareUDPSrcPort)
-		}
-		if spec.BareUDPEtherType != "" {
-			fmt.Fprintf(&b, "EtherType=%s\n", spec.BareUDPEtherType)
-		}
-		fmt.Fprintf(&b, "DiscoverPathMTU=%s\n", yesNo(spec.IsPathMtuDiscovery))
 	case link.IsERSPANKind(spec.Kind):
+		// ERSPAN is keyless on the runtime path: appendErspanArgs adds the
+		// common tunnel attributes but no ikey/okey/icsum/ocsum/iseq/oseq, and
+		// no ignore-df. Persistence therefore must not write Key,
+		// InputKey, OutputKey, SerializeTunneledPackets or IgnoreDontFragment
+		// either, or the unit would describe a different tunnel from the one
+		// runtime verified. The version decides which ERSPAN attributes exist:
+		// the index belongs to v1, direction and hardware identifier to v2.
+		version := 1
 		if spec.ErspanVersion != nil {
-			fmt.Fprintf(&b, "ERSPANVersion=%d\n", *spec.ErspanVersion)
+			version = *spec.ErspanVersion
+			fmt.Fprintf(&b, "ERSPANVersion=%d\n", version)
 		}
-		if spec.ErspanIndex != nil {
+		if version == 2 {
+			if spec.ErspanDirection != "" {
+				fmt.Fprintf(&b, "ERSPANDirection=%s\n", spec.ErspanDirection)
+			}
+			if spec.ErspanHardwareID != nil {
+				fmt.Fprintf(&b, "ERSPANHardwareId=%d\n", *spec.ErspanHardwareID)
+			}
+		} else if spec.ErspanIndex != nil {
 			fmt.Fprintf(&b, "ERSPANIndex=%d\n", *spec.ErspanIndex)
-		}
-		if spec.ErspanDirection != "" {
-			fmt.Fprintf(&b, "ERSPANDirection=%s\n", spec.ErspanDirection)
-		}
-		if spec.ErspanHardwareID != nil {
-			fmt.Fprintf(&b, "ERSPANHardwareId=%d\n", *spec.ErspanHardwareID)
 		}
 		writeCommonTunnelTTLTOS(&b, spec)
 		fmt.Fprintf(&b, "DiscoverPathMTU=%s\n", yesNo(spec.IsPathMtuDiscovery))

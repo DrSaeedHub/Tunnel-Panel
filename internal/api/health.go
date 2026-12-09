@@ -116,7 +116,9 @@ func (s *Server) RegisterCoreComponents() {
 		if err := s.db.Healthy(ctx); err != nil {
 			return ComponentHealth{Status: StatusError, Detail: err.Error()}
 		}
-		return ComponentHealth{Status: StatusOK, Data: map[string]any{"path": s.db.Path}}
+		// The database path stays out of this unauthenticated, any-origin
+		// response (CR-047).
+		return ComponentHealth{Status: StatusOK}
 	})
 
 	s.health.Register(ComponentListenAddress, func(ctx context.Context) ComponentHealth {
@@ -128,12 +130,12 @@ func (s *Server) RegisterCoreComponents() {
 			return ComponentHealth{Status: StatusOK, Data: data}
 		}
 		data["configured_port"] = s.addressFallback.Wanted
-		data["bind_error"] = s.addressFallback.Reason
-		// The reason is the bind error verbatim, the kernel's own words.
+		// The bind error is the kernel's own words and names the host's
+		// internals; it stays in the log, not in a public response (CR-047).
 		return ComponentHealth{
 			Status: StatusDegraded,
-			Detail: i18n.T(ctx, "port %d could not be bound, so the panel is serving on %d instead: %s",
-				s.addressFallback.Wanted, s.addressFallback.Serving, s.addressFallback.Reason),
+			Detail: i18n.T(ctx, "port %d could not be bound, so the panel is serving on %d instead",
+				s.addressFallback.Wanted, s.addressFallback.Serving),
 			Data: data,
 		}
 	})

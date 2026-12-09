@@ -316,8 +316,11 @@ func TestNumericBounds(t *testing.T) {
 		{"hop limit out of range", "hop_limit", func(in *TunnelInput) { in.HopLimit = i64(256) }},
 		{"type of service nonsense", "tos", func(in *TunnelInput) { in.Tos = "banana" }},
 		{"erspan version out of range", "erspan_version", func(in *TunnelInput) { in.ErspanVersion = i64(3) }},
-		{"erspan index out of range", "erspan_index", func(in *TunnelInput) { in.ErspanIndex = i64(4294967296) }},
-		{"erspan hardware id out of range", "erspan_hardware_id", func(in *TunnelInput) { in.ErspanHardwareID = i64(-1) }},
+		{"erspan index out of range", "erspan_index", func(in *TunnelInput) { in.ErspanIndex = i64(1048576) }},
+		{"erspan hardware id out of range", "erspan_hardware_id", func(in *TunnelInput) {
+			in.ErspanVersion = i64(2)
+			in.ErspanHardwareID = i64(64)
+		}},
 		{"erspan direction nonsense", "erspan_direction", func(in *TunnelInput) { in.ErspanDirection = "sideways" }},
 		{"bareudp port out of range", "bareudp_port", func(in *TunnelInput) { in.BareUDPPort = i64(65536) }},
 		{"bareudp source port out of range", "bareudp_src_port", func(in *TunnelInput) { in.BareUDPSrcPort = i64(-1) }},
@@ -408,6 +411,62 @@ func TestBoundaryValuesAreAccepted(t *testing.T) {
 	}
 }
 
+// The ERSPAN index and hardware identifier belong to different versions, and
+// each has its own documented range: iproute2 refuses an index of zero and
+// caps it at 20 bits, while systemd.netdev(5) documents the v2 hardware
+// identifier as 0..63. A field the selected version does not use is not
+// validated, because neither `ip` nor networkd sends it.
+func TestErspanBoundsAreCoupledToTheVersion(t *testing.T) {
+	erspan := func() TunnelInput {
+		in := validInput()
+		in.TunnelTypeID = model.TunnelTypeERSPAN
+		in.InterfaceName = "erspan-a-1"
+		return in
+	}
+
+	accepted := []struct {
+		name    string
+		version *int64
+		index   *int64
+		hwid    *int64
+	}{
+		{"v1 index at the lower bound", i64(1), i64(1), nil},
+		{"v1 index at the upper bound", i64(1), i64(1048575), nil},
+		{"no version defaults to v1", nil, i64(1), nil},
+		{"v2 hardware id at the lower bound", i64(2), nil, i64(0)},
+		{"v2 hardware id at the upper bound", i64(2), nil, i64(63)},
+	}
+	for _, tc := range accepted {
+		in := erspan()
+		in.ErspanVersion, in.ErspanIndex, in.ErspanHardwareID = tc.version, tc.index, tc.hwid
+		if errs := ValidateStatic(in); !errs.Empty() {
+			t.Errorf("%s was refused: %+v", tc.name, errs.Fields)
+		}
+	}
+
+	refused := []struct {
+		name    string
+		version *int64
+		index   *int64
+		hwid    *int64
+		field   string
+	}{
+		{"v1 index zero", i64(1), i64(0), nil, "erspan_index"},
+		{"v1 index above 20 bits", i64(1), i64(1048576), nil, "erspan_index"},
+		{"no version index zero", nil, i64(0), nil, "erspan_index"},
+		{"v2 hardware id above 63", i64(2), nil, i64(64), "erspan_hardware_id"},
+		{"v2 negative hardware id", i64(2), nil, i64(-1), "erspan_hardware_id"},
+	}
+	for _, tc := range refused {
+		in := erspan()
+		in.ErspanVersion, in.ErspanIndex, in.ErspanHardwareID = tc.version, tc.index, tc.hwid
+		errs := ValidateStatic(in)
+		if !errs.Has(tc.field) {
+			t.Errorf("%s was accepted; want a %s error, got %+v", tc.name, tc.field, errs.Fields)
+		}
+	}
+}
+
 // The ERSPAN and BareUDP specific fields are accepted at their boundaries and
 // refused outside them.
 func TestErspanAndBareUDPBoundaries(t *testing.T) {
@@ -415,9 +474,8 @@ func TestErspanAndBareUDPBoundaries(t *testing.T) {
 	erspan.TunnelTypeID = model.TunnelTypeERSPAN
 	erspan.InterfaceName = "erspan-a-1"
 	erspan.ErspanVersion = i64(2)
-	erspan.ErspanIndex = i64(0)
 	erspan.ErspanDirection = "ingress"
-	erspan.ErspanHardwareID = i64(MaxFwMark)
+	erspan.ErspanHardwareID = i64(MaxErspanHardwareID)
 	if errs := ValidateStatic(erspan); !errs.Empty() {
 		t.Fatalf("boundary ERSPAN values were refused: %+v", errs.Fields)
 	}
@@ -714,8 +772,8 @@ func TestOverheadAcrossEveryCombination(t *testing.T) {
 		// The non-GRE kinds carry a fixed overhead.
 		{link.KindIPIP, false, false, false, 20},
 		{link.KindSIT, false, false, false, 20},
-		{link.KindERSPAN, false, false, false, 28},
-		{link.KindBareUDP, false, false, false, 8},
+		{link.KindERSPAN, false, false, false, 32},
+		{link.KindBareUDP, false, false, false, 28},
 	}
 	for _, tc := range cases {
 		got := Overhead(OverheadInput{Kind: tc.kind, HasKey: tc.key, Checksum: tc.csum, Sequence: tc.seq})

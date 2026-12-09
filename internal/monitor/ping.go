@@ -289,8 +289,13 @@ func handleReply(ctx context.Context, reply Reply, outstanding map[int]*pending,
 
 	if reply.Kind == ReplyEcho {
 		rtt := now.Sub(entry.sentAt)
+		// The echoed timestamp can be a little ahead of this clock because the
+		// two ends are not synchronised. A negative round trip is not a
+		// measurement, so the local send time is used instead.
 		if !reply.SentAt.IsZero() {
-			rtt = now.Sub(reply.SentAt)
+			if echoed := now.Sub(reply.SentAt); echoed >= 0 {
+				rtt = echoed
+			}
 		}
 		ms := float64(rtt) / float64(time.Millisecond)
 		*rtts = append(*rtts, ms)

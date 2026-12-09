@@ -189,6 +189,10 @@ export default function RoutesPage() {
   }, [entries, search, protocolFilter, statusFilter, natFilter, tunnelFilter, sortKey, trafficById])
 
   const filtersActive = Boolean(search || protocolFilter || statusFilter || natFilter || tunnelFilter)
+  const selectedRoutes = useMemo(
+    () => entries.filter((entry) => selected.has(entry.route.route_rule_id)).map((entry) => entry.route),
+    [entries, selected],
+  )
   // Dragging rewrites the emission order of the whole list, so it is only
   // offered when the list on screen is that order in full. Reordering a
   // filtered or differently sorted view would move rules the operator cannot
@@ -326,9 +330,9 @@ export default function RoutesPage() {
         </div>
       </div>
 
-      {selected.size ? (
+      {selectedRoutes.length ? (
         <BulkBar
-          count={selected.size}
+          count={selectedRoutes.length}
           onClear={() => setSelected(new Set())}
           onAction={(action) => setBulk(action)}
         />
@@ -491,7 +495,7 @@ export default function RoutesPage() {
       {bulk ? (
         <BulkRouteDialog
           action={bulk}
-          routes={rows.filter((row) => selected.has(row.route.route_rule_id)).map((row) => row.route)}
+          routes={selectedRoutes}
           open={Boolean(bulk)}
           onOpenChange={(open) => !open && setBulk(null)}
           onDone={() => {

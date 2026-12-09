@@ -811,7 +811,9 @@ func TestWeightedSharesAddUp(t *testing.T) {
 	if err != nil {
 		t.Fatalf("rendering failed: %v", err)
 	}
-	// Seven in ten, then two of the remaining three, then the rest.
+	// Seven in ten, then two of the remaining three, then the rest. A random
+	// match is used because integer division made the old nth ladder give the
+	// first destination every packet.
 	rules := iptTableRules(ipt.Parts[0].Text, "nat")
 	var dnats []string
 	for _, r := range rules {
@@ -822,13 +824,13 @@ func TestWeightedSharesAddUp(t *testing.T) {
 	if len(dnats) != 3 {
 		t.Fatalf("want three DNAT rules for three destinations, got %d: %v", len(dnats), dnats)
 	}
-	if !strings.Contains(dnats[0], "--every 1 ") {
-		t.Errorf("the first share of 7 in 10 should take one in one of what reaches it: %s", dnats[0])
+	if !strings.Contains(dnats[0], "--mode random --probability 0.7") {
+		t.Errorf("the first share of 7 in 10 should take a random 0.7 of what reaches it: %s", dnats[0])
 	}
-	if !strings.Contains(dnats[1], "--every 1 ") {
-		t.Errorf("the second share of 2 in the remaining 3 should take one in one: %s", dnats[1])
+	if !strings.Contains(dnats[1], "--mode random --probability 0.6666666666666666") {
+		t.Errorf("the second share of 2 in the remaining 3 should take 2/3 of what reaches it: %s", dnats[1])
 	}
-	if strings.Contains(dnats[2], "--every") {
+	if strings.Contains(dnats[2], "--statistic") {
 		t.Errorf("the last destination takes whatever is left and needs no statistic match: %s", dnats[2])
 	}
 }
@@ -893,14 +895,18 @@ func TestPayloadsRewriteOnlyThePanelsNamespace(t *testing.T) {
 			if !strings.HasPrefix(trimmed, "flush") && !strings.HasPrefix(trimmed, "delete") {
 				continue
 			}
-			// The three destructive forms the panel is allowed to emit: flushing
-			// its own table, removing a counter object inside it, and removing a
-			// chain inside it that the panel itself created.
+			// The destructive forms the panel is allowed to emit: flushing
+			// its own table, emptying a set it declared, removing a counter or
+			// set object inside it, and removing a chain inside it that the
+			// panel itself created.
 			flush := fmt.Sprintf("flush table %s %s", TableFamily, TableName)
+			flushSet := fmt.Sprintf("flush set %s %s ", TableFamily, TableName)
 			counterPrefix := fmt.Sprintf("delete counter %s %s ", TableFamily, TableName)
 			chainPrefix := fmt.Sprintf("delete chain %s %s ", TableFamily, TableName)
+			setDestroy := fmt.Sprintf("destroy set %s %s ", TableFamily, TableName)
 			switch {
 			case trimmed == flush:
+			case strings.HasPrefix(trimmed, flushSet):
 			case strings.HasPrefix(trimmed, counterPrefix):
 			case strings.HasPrefix(trimmed, chainPrefix):
 				// Being in the panel's table is not enough. A chain someone else
@@ -909,6 +915,13 @@ func TestPayloadsRewriteOnlyThePanelsNamespace(t *testing.T) {
 				name := strings.TrimSpace(strings.TrimPrefix(trimmed, chainPrefix))
 				if !nftOwnedChains[name] {
 					t.Errorf("%s: the payload deletes the chain %q, which the panel did not create: %s",
+						tc.name, name, trimmed)
+				}
+			case strings.HasPrefix(trimmed, setDestroy):
+				// Only source sets the panel names itself are ever destroyed.
+				name := strings.TrimSpace(strings.TrimPrefix(trimmed, setDestroy))
+				if !strings.HasPrefix(name, "srcallow") {
+					t.Errorf("%s: the payload destroys the set %q, which the panel did not create: %s",
 						tc.name, name, trimmed)
 				}
 			default:
@@ -1211,5 +1224,119 @@ func TestRetiredCountersAreRemovedIdempotently(t *testing.T) {
 		if strings.Index(text, add) > strings.Index(text, del) {
 			t.Errorf("counter %q is added after it is deleted, which is the wrong order", name)
 		}
+	}
+}
+
+// sourceSetRuleset is one rule allowing a shared list, with the list declared
+// separately, which is the shape the route layer hands the renderer.
+func sourceSetRuleset(prefixes ...string) Ruleset {
+	spec := baseSpec()
+	spec.SourceSet = "srcallow1"
+	spec.AllowedSources = nil
+	return Ruleset{
+		Routes: []RouteSpec{spec},
+		SourceSets: []SourceSet{{
+			Name: "srcallow1", Title: "Office", Family: FamilyIPv4, Prefixes: prefixes,
+		}},
+	}
+}
+
+// TestNftSourceSetsAreFlushedBeforeElements covers CR-018: flushing the table
+// leaves named sets and their elements alone, so the renderer has to empty a
+// set explicitly before writing its new contents. Without the flush, a CIDR
+// removed from an operator's list kept matching for ever.
+func TestNftSourceSetsAreFlushedBeforeElements(t *testing.T) {
+	payload, err := nftBackend().Render(sourceSetRuleset("10.0.0.0/8", "192.168.0.0/16"))
+	if err != nil {
+		t.Fatalf("rendering failed: %v", err)
+	}
+	text := payload.Parts[0].Text
+
+	add := strings.Index(text, "add set inet gre_panel srcallow1")
+	flush := strings.Index(text, "flush set inet gre_panel srcallow1")
+	elements := strings.Index(text, "add element inet gre_panel srcallow1")
+	if add < 0 || flush < 0 || elements < 0 {
+		t.Fatalf("a source set is not declared, empty or filled:\n%s", text)
+	}
+	if !(add < flush && flush < elements) {
+		t.Errorf("the set must be declared, then flushed, then filled; got add=%d flush=%d elements=%d:\n%s",
+			add, flush, elements, text)
+	}
+	if !strings.Contains(text, "10.0.0.0/8") || !strings.Contains(text, "192.168.0.0/16") {
+		t.Errorf("the set's elements are missing:\n%s", text)
+	}
+}
+
+// TestNftReapplyingTheSameSourceSetsIsSafe is the repeat-apply half of CR-018:
+// the same payload has to be accepted a second time. `add set` is idempotent
+// for an unchanged definition, and the element list is emptied first, so
+// replaying the file cannot fail with "File exists" or duplicate an element.
+func TestNftReapplyingTheSameSourceSetsIsSafe(t *testing.T) {
+	rs := sourceSetRuleset("10.0.0.0/8")
+	first, err := nftBackend().Render(rs)
+	if err != nil {
+		t.Fatalf("rendering failed: %v", err)
+	}
+	second, err := nftBackend().Render(rs)
+	if err != nil {
+		t.Fatalf("rendering the same state again failed: %v", err)
+	}
+	if first.Parts[0].Text != second.Parts[0].Text {
+		t.Error("the same ruleset rendered differently on a second pass, so a re-apply is not a no-op")
+	}
+	if got := strings.Count(first.Parts[0].Text, "flush set inet gre_panel srcallow1\n"); got != 1 {
+		t.Errorf("the set is emptied %d times, want exactly once", got)
+	}
+	if strings.Contains(first.Parts[0].Text, "create set") {
+		t.Error("the payload uses create set, which fails when the set already exists")
+	}
+}
+
+// TestNftShrinkingASourceSetDropsTheRemovedPrefix covers the observable defect:
+// deleting a CIDR from a list has to stop matching it.
+func TestNftShrinkingASourceSetDropsTheRemovedPrefix(t *testing.T) {
+	shrunk, err := nftBackend().Render(sourceSetRuleset("10.0.0.0/8"))
+	if err != nil {
+		t.Fatalf("rendering failed: %v", err)
+	}
+	text := shrunk.Parts[0].Text
+	if strings.Contains(text, "192.168.0.0/16") {
+		t.Errorf("the removed prefix is still in the payload:\n%s", text)
+	}
+	if !strings.Contains(text, "flush set inet gre_panel srcallow1") {
+		t.Errorf("the shrinking payload does not empty the set first:\n%s", text)
+	}
+	if !strings.Contains(text, "add element inet gre_panel srcallow1 { 10.0.0.0/8 }") {
+		t.Errorf("the shrinking payload does not hold the remaining prefix:\n%s", text)
+	}
+}
+
+// TestNftRetiredSourceSetsAreDestroyed covers the other half of CR-018: a set
+// whose rule was deleted is an object nothing refers to. `destroy` removes it
+// without failing when it is already gone, so the deletion is safe to replay.
+// On an nft too old to spell `destroy` the set is left alone rather than
+// risking a command that fails the whole transaction.
+func TestNftRetiredSourceSetsAreDestroyed(t *testing.T) {
+	rs := sourceSetRuleset("10.0.0.0/8")
+	rs.Retired = []int64{7}
+
+	modern := nftBackend()
+	modern.Version = "nftables v1.0.9 (Old Doc Yak #3)"
+	payload, err := modern.Render(rs)
+	if err != nil {
+		t.Fatalf("rendering failed: %v", err)
+	}
+	if !strings.Contains(payload.Parts[0].Text, "destroy set inet gre_panel srcallow7") {
+		t.Errorf("the retired rule's source set is not removed:\n%s", payload.Parts[0].Text)
+	}
+
+	old := nftBackend()
+	payload, err = old.Render(rs)
+	if err != nil {
+		t.Fatalf("rendering failed: %v", err)
+	}
+	if strings.Contains(payload.Parts[0].Text, "destroy set") {
+		t.Errorf("an nft that cannot spell destroy is given the command anyway:\n%s",
+			payload.Parts[0].Text)
 	}
 }

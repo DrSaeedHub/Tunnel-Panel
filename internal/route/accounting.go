@@ -604,12 +604,15 @@ func (a *Accounting) Flush(ctx context.Context) error {
 }
 
 // WriteAggregates closes the pending buckets and stores them as history rows.
+// The buckets are only dropped from memory once the write succeeded: a failed
+// database write must not silently cost the interval's history.
 func (a *Accounting) WriteAggregates(ctx context.Context) {
 	if a.repo == nil {
 		return
 	}
 	a.mu.Lock()
 	samples := make([]Sample, 0, len(a.pending))
+	taken := make(map[int64]*bucket, len(a.pending))
 	for id, pending := range a.pending {
 		if pending == nil || pending.samples == 0 {
 			continue
@@ -629,6 +632,7 @@ func (a *Accounting) WriteAggregates(ctx context.Context) {
 			ActiveConnections: pending.activeConnections,
 			NewConnections:    pending.newConns,
 		})
+		taken[id] = pending
 		delete(a.pending, id)
 	}
 	a.mu.Unlock()
@@ -638,8 +642,37 @@ func (a *Accounting) WriteAggregates(ctx context.Context) {
 	}
 	sort.Slice(samples, func(i, j int) bool { return samples[i].RouteRuleID < samples[j].RouteRuleID })
 	if err := a.repo.WriteSamples(ctx, samples); err != nil {
+		// Put the buckets back so the next attempt tries again rather than
+		// losing them. A sample may have arrived while the write was running, so
+		// merge into what is there now instead of overwriting it.
+		a.mu.Lock()
+		for id, pending := range taken {
+			if current, ok := a.pending[id]; ok {
+				mergeBucket(current, pending)
+			} else {
+				a.pending[id] = pending
+			}
+		}
+		a.mu.Unlock()
 		a.log.Error("storing the route traffic history failed", "error", err, "rows", len(samples))
 	}
+}
+
+// mergeBucket folds a bucket that could not be written back into one that has
+// been opened since, so a failed write does not discard either.
+func mergeBucket(dst, src *bucket) {
+	if src.start.Before(dst.start) {
+		dst.start = src.start
+	}
+	dst.rxBytes += src.rxBytes
+	dst.txBytes += src.txBytes
+	dst.rxPackets += src.rxPackets
+	dst.txPackets += src.txPackets
+	dst.newConns += src.newConns
+	if src.activeConnections > dst.activeConnections {
+		dst.activeConnections = src.activeConnections
+	}
+	dst.samples += src.samples
 }
 
 // Prune drops history past the retention window.

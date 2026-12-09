@@ -24,10 +24,17 @@ const (
 	// SITOverhead is a bare outer IPv4 header; the IPv6 inner packet is the
 	// payload, not additional encapsulation.
 	SITOverhead = 20
-	// ERSPANOverhead is the outer IPv4 header plus the ERSPAN header.
-	ERSPANOverhead = 28
+	// ERSPANOverhead is the outer IPv4 header, the GRE base header and the
+	// ERSPAN v1 header, the default version. ERSPAN v2 carries a larger header;
+	// see erspanOverhead.
+	ERSPANOverhead = OuterIPv4Header + GreBaseHeader + ErspanV1Header
+	// ERSPAN v1 (type II) and v2 (type III) headers, after the GRE header.
+	ErspanV1Header = 8
+	ErspanV2Header = 12
 	// BareUDPOverhead is the outer IPv4 header plus the UDP header.
-	BareUDPOverhead = 8
+	BareUDPOverhead = OuterIPv4Header + UDPHeader
+	// UDPHeader is the fixed UDP header size.
+	UDPHeader = 8
 )
 
 // MtuBounds are the accepted MTU range (§7.3).
@@ -43,6 +50,9 @@ type OverheadInput struct {
 	HasKey   bool
 	Checksum bool
 	Sequence bool
+	// ErspanVersion selects the ERSPAN header size. Nil is the kernel's
+	// default, version 1.
+	ErspanVersion *int
 }
 
 // Overhead computes the encapsulation cost of a tunnel in bytes (§7.6).
@@ -55,7 +65,7 @@ func Overhead(in OverheadInput) int {
 	case link.IsBareUDPKind(in.Kind):
 		return BareUDPOverhead
 	case link.IsERSPANKind(in.Kind):
-		return ERSPANOverhead
+		return erspanOverhead(in.ErspanVersion)
 	case in.Kind == link.KindIPIP:
 		return IPIPOverhead
 	case in.Kind == link.KindSIT:
@@ -77,15 +87,49 @@ func Overhead(in OverheadInput) int {
 	return total + OuterIPv4Header
 }
 
+// erspanOverhead is the outer IPv4 header, the GRE base header and the ERSPAN
+// header of the selected version. ERSPAN runs over GRE, so the GRE header is
+// always present; v1 (type II) adds 8 bytes and v2 (type III) adds 12. Version
+// zero (type I) has no ERSPAN header at all.
+func erspanOverhead(version *int) int {
+	return OuterIPv4Header + GreBaseHeader + erspanHeaderBytes(version)
+}
+
+// erspanHeaderBytes is the ERSPAN header size for a version, with zero and nil
+// handled as the kernel handles them: nil defaults to v1.
+func erspanHeaderBytes(version *int) int {
+	if version == nil {
+		return ErspanV1Header
+	}
+	return erspanHeaderBytesFor(*version)
+}
+
+// erspanHeaderBytesFor is erspanHeaderBytes for a known version.
+func erspanHeaderBytesFor(version int) int {
+	switch version {
+	case 0:
+		return 0
+	case 2:
+		return ErspanV2Header
+	}
+	return ErspanV1Header
+}
+
 // OverheadOf computes the overhead of a request. A checksum or sequence number
 // on either direction costs the field, because the header carrying it is the
 // same header in both cases.
 func OverheadOf(in TunnelInput) int {
+	var version *int
+	if in.ErspanVersion != nil {
+		v := int(*in.ErspanVersion)
+		version = &v
+	}
 	return Overhead(OverheadInput{
-		Kind:     in.Kind(),
-		HasKey:   in.HasKey(),
-		Checksum: in.HasInputChecksum || in.HasOutputChecksum,
-		Sequence: in.HasInputSequence || in.HasOutputSequence,
+		Kind:          in.Kind(),
+		HasKey:        in.HasKey(),
+		Checksum:      in.HasInputChecksum || in.HasOutputChecksum,
+		Sequence:      in.HasInputSequence || in.HasOutputSequence,
+		ErspanVersion: version,
 	})
 }
 
@@ -144,9 +188,14 @@ func overheadBreakdown(in TunnelInput) []MtuTerm {
 			{Name: i18n.N("UDP header"), Bytes: BareUDPOverhead - OuterIPv4Header},
 		}
 	case in.IsERSPAN():
+		header := ErspanV1Header
+		if in.ErspanVersion != nil {
+			header = erspanHeaderBytesFor(int(*in.ErspanVersion))
+		}
 		return []MtuTerm{
 			{Name: i18n.N("outer IPv4 header"), Bytes: OuterIPv4Header},
-			{Name: i18n.N("ERSPAN header"), Bytes: ERSPANOverhead - OuterIPv4Header},
+			{Name: i18n.N("GRE base header"), Bytes: GreBaseHeader},
+			{Name: i18n.N("ERSPAN header"), Bytes: header},
 		}
 	case in.Kind() == link.KindIPIP:
 		return []MtuTerm{{Name: i18n.N("outer IPv4 header"), Bytes: IPIPOverhead}}

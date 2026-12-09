@@ -8,7 +8,9 @@ package api
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"log/slog"
+	"mime"
 	"net/http"
 	"strings"
 
@@ -109,16 +111,33 @@ func writeError(w http.ResponseWriter, status int, code, message, field string, 
 
 // decodeJSON reads a JSON request body with a size limit and rejects unknown
 // fields, so a typo in a field name is reported instead of silently ignored.
+//
+// It also requires application/json, refuses a second value after the first,
+// and never returns the decoder's own error text: the message is the same for
+// every malformed body (CR-046).
 func decodeJSON(w http.ResponseWriter, r *http.Request, dst any) bool {
 	const maxBody = 1 << 20 // 1 MiB is far more than any request this API takes
+
+	mediaType, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || !strings.EqualFold(mediaType, "application/json") {
+		writeError(w, http.StatusBadRequest, CodeInvalidRequest,
+			i18n.T(r.Context(), "The request body must be sent as application/json."), "", nil)
+		return false
+	}
+
 	r.Body = http.MaxBytesReader(w, r.Body, maxBody)
 
 	dec := json.NewDecoder(r.Body)
 	dec.DisallowUnknownFields()
 	if err := dec.Decode(dst); err != nil {
 		writeError(w, http.StatusBadRequest, CodeInvalidRequest,
-			i18n.T(r.Context(), "The request body is not valid JSON for this endpoint: %s",
-				i18n.Tr(r.Context(), err.Error())), "", nil)
+			i18n.T(r.Context(), "The request body is not valid JSON for this endpoint."), "", nil)
+		return false
+	}
+	var extra json.RawMessage
+	if err := dec.Decode(&extra); err != io.EOF {
+		writeError(w, http.StatusBadRequest, CodeInvalidRequest,
+			i18n.T(r.Context(), "The request body is not valid JSON for this endpoint."), "", nil)
 		return false
 	}
 	return true

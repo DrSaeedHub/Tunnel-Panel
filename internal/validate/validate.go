@@ -23,6 +23,11 @@ const (
 	MaxFwMark       = 4294967295
 	MaxTunnelNumber = 65535
 	MaxQueueLength  = 1000000
+	// ERSPAN v1 carries a 20-bit session index and refuses zero. v2 carries a
+	// hardware identifier whose documented range is six bits.
+	MinErspanIndex      = 1
+	MaxErspanIndex      = 1048575
+	MaxErspanHardwareID = 63
 )
 
 var tosRe = regexp.MustCompile(`^(inherit|0x[0-9a-fA-F]{1,2}|[0-9]{1,3})$`)
@@ -305,19 +310,35 @@ func validateNumbers(ctx context.Context, in TunnelInput, errs *Errors, partial 
 }
 
 // validateErspan checks the ERSPAN-only fields. Each is optional on its own, but
-// when present must fall in its accepted range or vocabulary.
+// when present must fall in its accepted range or vocabulary. The index and the
+// hardware identifier belong to different versions, so their bounds are applied
+// only to the version that carries them: v1 has a 20-bit index that must not be
+// zero, v2 has a hardware identifier in 0..63. A field of the other version is
+// ignored by both iproute2 and networkd, so it is not rejected here either.
 func validateErspan(ctx context.Context, in TunnelInput, errs *Errors) {
-	if in.ErspanVersion != nil && (*in.ErspanVersion < 1 || *in.ErspanVersion > 2) {
-		errs.Add("erspan_version", CodeInvalidErspan,
-			i18n.T(ctx, "The ERSPAN version must be 1 or 2."), nil)
+	version := 1
+	if in.ErspanVersion != nil {
+		version = int(*in.ErspanVersion)
+		if version < 1 || version > 2 {
+			errs.Add("erspan_version", CodeInvalidErspan,
+				i18n.T(ctx, "The ERSPAN version must be 1 or 2."), nil)
+		}
 	}
-	if in.ErspanIndex != nil && (*in.ErspanIndex < 0 || *in.ErspanIndex > MaxFwMark) {
-		errs.Add("erspan_index", CodeInvalidErspan,
-			i18n.T(ctx, "The ERSPAN index must be between 0 and %d.", int64(MaxFwMark)), nil)
-	}
-	if in.ErspanHardwareID != nil && (*in.ErspanHardwareID < 0 || *in.ErspanHardwareID > MaxFwMark) {
-		errs.Add("erspan_hardware_id", CodeInvalidErspan,
-			i18n.T(ctx, "The ERSPAN hardware identifier must be between 0 and %d.", int64(MaxFwMark)), nil)
+	switch version {
+	case 2:
+		if in.ErspanHardwareID != nil &&
+			(*in.ErspanHardwareID < 0 || *in.ErspanHardwareID > MaxErspanHardwareID) {
+			errs.Add("erspan_hardware_id", CodeInvalidErspan,
+				i18n.T(ctx, "The ERSPAN hardware identifier must be between 0 and %d.",
+					int64(MaxErspanHardwareID)), nil)
+		}
+	default:
+		if in.ErspanIndex != nil &&
+			(*in.ErspanIndex < MinErspanIndex || *in.ErspanIndex > MaxErspanIndex) {
+			errs.Add("erspan_index", CodeInvalidErspan,
+				i18n.T(ctx, "The ERSPAN index must be between %d and %d.",
+					int64(MinErspanIndex), int64(MaxErspanIndex)), nil)
+		}
 	}
 	switch strings.ToLower(strings.TrimSpace(in.ErspanDirection)) {
 	case "", "ingress", "egress":

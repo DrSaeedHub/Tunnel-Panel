@@ -543,6 +543,7 @@ func (s *Server) buildRouter() http.Handler {
 						r.Get("/system/tuning", s.handleTuning)
 						r.Post("/system/tuning/apply", s.handleApplyTuning)
 						r.Post("/system/tuning/set", s.handleSetTuning)
+						r.Post("/system/tuning/revert", s.handleRevertTuning)
 					})
 
 					// Traffic limits (quotas) on tunnels, rules and their
@@ -552,7 +553,6 @@ func (s *Server) buildRouter() http.Handler {
 						r.Get("/quota", s.handleQuotaStatuses)
 						r.Put("/quota", s.handleSetQuota)
 						r.Post("/quota/reset", s.handleResetQuota)
-						r.Post("/system/tuning/revert", s.handleRevertTuning)
 					})
 
 					r.Get("/system/forwarding", s.handleForwarding)

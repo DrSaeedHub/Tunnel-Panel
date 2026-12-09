@@ -6,7 +6,7 @@ import type { ReactNode } from 'react'
 import { PreferencesProvider } from '@/providers/PreferencesProvider'
 import { ToastProvider } from '@/providers/ToastProvider'
 import { TooltipProvider } from '@/components/ui/overlay'
-import { TunnelSide } from '@/lib/types'
+import { TunnelSide, TunnelType } from '@/lib/types'
 
 vi.mock('@/lib/api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api')
@@ -16,7 +16,8 @@ vi.mock('@/lib/api', async () => {
   }
 })
 
-const { randomGreKey, toPatch, TunnelFormDialog } = await import('./TunnelFormDialog')
+const { nextGreKeys, randomGreKey, resetTypeSpecificFields, toPatch, TunnelFormDialog } =
+  await import('./TunnelFormDialog')
 
 afterEach(() => {
   cleanup()
@@ -109,6 +110,100 @@ describe('toPatch', () => {
       false,
     )
     expect(patch.addresses).toBeUndefined()
+  })
+
+  it('sends the advanced limits the form edits', () => {
+    const patch = toPatch(
+      form({
+        tunnel_type_id: TunnelType.IP6GRE,
+        hop_limit: 64,
+        encap_limit: 4,
+        fwmark: 7,
+        tx_queue_length: 2048,
+        traffic_class: '0x10',
+        flow_label: '0x1f',
+      }),
+      false,
+    )
+
+    expect(patch).toMatchObject({
+      hop_limit: 64,
+      encap_limit: 4,
+      fwmark: 7,
+      tx_queue_length: 2048,
+      traffic_class: '0x10',
+      flow_label: '0x1f',
+    })
+  })
+
+  it('clears the IPv6-only fields when the tunnel is not IPv6', () => {
+    const patch = toPatch(
+      form({
+        tunnel_type_id: TunnelType.GRE,
+        hop_limit: 64,
+        encap_limit: 4,
+        traffic_class: '0x10',
+        flow_label: '0x1f',
+      }),
+      false,
+    )
+
+    expect(patch).toMatchObject({
+      hop_limit: null,
+      encap_limit: null,
+      traffic_class: '',
+      flow_label: '',
+    })
+  })
+
+  it('always sends bind_device, so clearing it actually clears it', () => {
+    expect(toPatch(form({ bind_device: '' }), false).bind_device).toBe('')
+    expect(toPatch(form({ bind_device: 'eth0' }), false).bind_device).toBe('eth0')
+  })
+
+  it('keeps an asymmetric key pair rather than mirroring it', () => {
+    const patch = toPatch(form({ tunnel_type_id: TunnelType.GRE, ikey: 111, okey: 222 }), false)
+
+    expect(patch.ikey).toBe(111)
+    expect(patch.okey).toBe(222)
+  })
+})
+
+describe('resetting type-specific fields', () => {
+  it('clears ERSPAN fields when the type changes away from ERSPAN', () => {
+    const next = resetTypeSpecificFields(
+      form({
+        tunnel_type_id: TunnelType.ERSPAN,
+        erspan_version: 2,
+        erspan_index: 4,
+        erspan_direction: 'egress',
+        erspan_hardware_id: 7,
+        bareudp_port: 4789,
+      }),
+      TunnelType.GRE,
+    )
+
+    expect(next.erspan_version).toBeNull()
+    expect(next.erspan_index).toBeNull()
+    expect(next.erspan_direction).toBe('')
+    expect(next.erspan_hardware_id).toBeNull()
+    expect(next.bareudp_port).toBeNull()
+  })
+
+  it('keeps the fields that belong to the type being selected', () => {
+    const next = resetTypeSpecificFields(
+      form({ tunnel_type_id: TunnelType.GRE, bareudp_port: 4789 }),
+      TunnelType.BAREUDP,
+    )
+
+    expect(next.bareudp_port).toBe(4789)
+  })
+
+  it('moves both keys together only while they are equal', () => {
+    expect(nextGreKeys({ ikey: 1, okey: 1 }, 'ikey', 5)).toEqual({ ikey: 5, okey: 5 })
+    expect(nextGreKeys({ ikey: 1, okey: 1 }, 'okey', 5)).toEqual({ ikey: 5, okey: 5 })
+    expect(nextGreKeys({ ikey: 1, okey: 2 }, 'ikey', 5)).toEqual({ ikey: 5, okey: 2 })
+    expect(nextGreKeys({ ikey: 1, okey: 2 }, 'okey', 5)).toEqual({ ikey: 1, okey: 5 })
   })
 })
 

@@ -85,6 +85,22 @@ describe('a failed request', () => {
   })
 })
 
+describe('a successful response with no usable body', () => {
+  it('is an INVALID_RESPONSE failure, not an empty success', async () => {
+    answer(200, '{"tunnels": [')
+
+    const error = await api.get('/tunnels').catch((caught) => caught)
+    expect(error).toBeInstanceOf(ApiError)
+    expect(error.status).toBe(200)
+    expect(error.code).toBe('INVALID_RESPONSE')
+  })
+
+  it('still accepts an empty body, which is how 204 is delivered', async () => {
+    answer(200, '')
+    await expect(api.get('/tunnels')).resolves.toBeUndefined()
+  })
+})
+
 describe('every request', () => {
   it('names the language the page is showing', async () => {
     answer(200, '{}')

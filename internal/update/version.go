@@ -13,9 +13,20 @@
 package update
 
 import (
+	"regexp"
 	"strconv"
 	"strings"
 )
+
+// coreVersion is the numeric body a tag has to have. It is deliberately stricter
+// than strconv.Atoi, which would accept a leading sign.
+var coreVersion = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
+
+// versionSuffix is the grammar of what may follow the hyphen or plus. The value
+// reaches the installer as an argument and may shape a download path, so it is
+// limited to the characters a real tag uses: no slashes, spaces or shell
+// metacharacters.
+var versionSuffix = regexp.MustCompile(`^[0-9A-Za-z.-]+$`)
 
 // Version is a release tag broken into the parts that can be compared.
 //
@@ -49,12 +60,15 @@ func ParseVersion(s string) (Version, bool) {
 	if cut := strings.IndexAny(body, "-+"); cut >= 0 {
 		pre = body[cut+1:]
 		body = body[:cut]
+		if !versionSuffix.MatchString(pre) {
+			return Version{}, false
+		}
 	}
 
-	parts := strings.Split(body, ".")
-	if len(parts) != 3 {
+	if !coreVersion.MatchString(body) {
 		return Version{}, false
 	}
+	parts := strings.Split(body, ".")
 	numbers := make([]int, 3)
 	for i, part := range parts {
 		n, err := strconv.Atoi(part)

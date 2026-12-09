@@ -34,8 +34,12 @@ COMMIT
 *filter
 :GRE_PANEL_ACCT - [0:0]
 :GRE_PANEL_FWD - [0:0]
+:GRE_PANEL_COUNTER_OUT - [0:0]
+:GRE_PANEL_COUNTER_IN - [0:0]
 -F GRE_PANEL_ACCT
 -F GRE_PANEL_FWD
+-F GRE_PANEL_COUNTER_OUT
+-F GRE_PANEL_COUNTER_IN
 # route 9 "IPv6 as well": tcp 2001:db8::10:993 -> 2001:db8:1::20:993 [nat masquerade]
 -A GRE_PANEL_ACCT -d 2001:db8:1::20/128 -p tcp --dport 993 -m conntrack --ctorigdst 2001:db8::10/128 --ctorigdstport 993 -m comment --comment "grep:9"
 -A GRE_PANEL_ACCT -s 2001:db8:1::20/128 -p tcp --sport 993 -m conntrack --ctorigdst 2001:db8::10/128 --ctorigdstport 993 -m comment --comment "grep:9"

@@ -75,11 +75,17 @@ func (s *Server) handleListTunnels(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// One read of live state for the whole list rather than one per tunnel.
-	observedByName := map[string]link.Link{}
-	if links, err := s.tunnels.Links().List(ctx); err == nil {
-		observedByName = link.ByName(links)
+	// One read of live state for the whole list rather than one per tunnel. A
+	// failure here is not "every tunnel is gone": saying so would invite the
+	// operator to recreate working tunnels (CR-048).
+	links, err := s.tunnels.Links().List(ctx)
+	if err != nil {
+		s.log.Error("reading live interface state failed", "error", err)
+		writeError(w, http.StatusBadGateway, CodeUnavailable,
+			i18n.T(ctx, "The live interface state could not be read, so the tunnels' presence is unknown."), "", nil)
+		return
 	}
+	observedByName := link.ByName(links)
 
 	limit, offset := pagination(r)
 	total := len(records)
@@ -485,6 +491,18 @@ func (s *Server) handlePairingCode(w http.ResponseWriter, r *http.Request) {
 		HopLimit:           rec.HopLimit,
 		EncapLimit:         rec.EncapLimit,
 		AddressPoolID:      rec.AddressPoolID,
+
+		ErspanVersion:    rec.ErspanVersion,
+		ErspanIndex:      rec.ErspanIndex,
+		ErspanHardwareID: rec.ErspanHardwareID,
+		BareUDPPort:      rec.BareUDPPort,
+		BareUDPSrcPort:   rec.BareUDPSrcPort,
+	}
+	if rec.ErspanDirection != nil {
+		payload.ErspanDirection = *rec.ErspanDirection
+	}
+	if rec.BareUDPEtherType != nil {
+		payload.BareUDPEtherType = *rec.BareUDPEtherType
 	}
 	// The pool travels as its range, not as its id: the id is a row in this
 	// server's database, and the far end has its own numbering. The range is

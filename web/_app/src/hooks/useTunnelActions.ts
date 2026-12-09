@@ -41,6 +41,8 @@ export function useTunnelActions(): ActionState {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['tunnels'] }),
       queryClient.invalidateQueries({ queryKey: ['monitor'] }),
+      queryClient.invalidateQueries({ queryKey: ['routes'] }),
+      queryClient.invalidateQueries({ queryKey: ['forwarding'] }),
       queryClient.invalidateQueries({ queryKey: ['reconcile'] }),
     ])
   }, [queryClient])

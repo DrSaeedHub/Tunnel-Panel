@@ -356,6 +356,44 @@ func TestForeignFileIsRefusedUnlessTakenOver(t *testing.T) {
 	}
 }
 
+// Two takeovers in the same second must not overwrite each other's copy, and
+// the copy must keep the original's permissions rather than the unit default.
+func TestBackupsAreUniqueWithinASecondAndKeepTheOriginalMode(t *testing.T) {
+	store, _, _ := newStore(t)
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sshd.service")
+	if err := os.WriteFile(path, []byte("original"), 0o600); err != nil {
+		t.Fatalf("seeding the original: %v", err)
+	}
+
+	first, err := store.Backup(ctx, path)
+	if err != nil || first == "" {
+		t.Fatalf("the first backup failed: %q, %v", first, err)
+	}
+	second, err := store.Backup(ctx, path)
+	if err != nil || second == "" {
+		t.Fatalf("the second backup failed: %q, %v", second, err)
+	}
+	if first == second {
+		t.Fatalf("both backups used the same name %q", first)
+	}
+	for _, backup := range []string{first, second} {
+		if saved, err := Read(backup); err != nil || saved != "original" {
+			t.Errorf("the backup %s holds %q, %v", backup, saved, err)
+		}
+	}
+
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(first)
+		if err != nil {
+			t.Fatalf("stating the backup: %v", err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Errorf("the backup mode is %#o, want the original's 0600", got)
+		}
+	}
+}
+
 func TestIsPanelOwned(t *testing.T) {
 	dir := t.TempDir()
 	owned := filepath.Join(dir, "owned.service")

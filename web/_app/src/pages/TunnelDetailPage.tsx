@@ -244,7 +244,13 @@ export default function TunnelDetailPage() {
                   <CardTitle>{t('monitor.title')}</CardTitle>
                 </CardHeader>
                 <CardContent className="space-y-3">
-                  {status ? (
+                  {statusQuery.isError ? (
+                    <ErrorState
+                      error={statusQuery.error}
+                      onRetry={() => void statusQuery.refetch()}
+                      compact
+                    />
+                  ) : status ? (
                     <>
                       {/* The two figures an operator came for, in the
                           instrument voice; the rest of the tape below. */}

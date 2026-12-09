@@ -135,13 +135,15 @@ func (t *Iptables) ready(ctx context.Context) error {
 // iptSections collects the rules of one render per chain, so the payload can be
 // assembled table by table in a fixed order.
 type iptSections struct {
-	mark []string
-	mss  []string
-	pre  []string
-	out  []string
-	post []string
-	fwd  []string
-	acct []string
+	mark     []string
+	mss      []string
+	pre      []string
+	out      []string
+	post     []string
+	fwd      []string
+	acct     []string
+	localOut []string
+	localIn  []string
 }
 
 // Render produces both payloads: one for iptables and one for ip6tables.
@@ -179,18 +181,26 @@ func (t *Iptables) Render(rs Ruleset) (Payload, error) {
 		restore6 = DefaultIp6tablesRestore
 	}
 
+	parts := []Part{{
+		Kind: PartIptables, Path: t.Path(), Text: renderIptablesFile(&v4, false),
+		Argv: []string{restore, "--noflush", t.Path()},
+	}}
+	// A host without ip6tables cannot install this part, and a part that is
+	// rendered but not installable is not merely useless: the plan records it as
+	// a ruleset file and persistence verification then demands that it exist,
+	// which rolls back every apply on an IPv4-only host. Parts the backend
+	// cannot install are left out of the payload entirely, so the plan, the
+	// restore unit and verification all describe only what can really run.
+	if t.ipv6Available() {
+		parts = append(parts, Part{
+			Kind: PartIp6tables, Path: t.Path6(), Text: renderIptablesFile(&v6, true),
+			Argv: []string{restore6, "--noflush", t.Path6()},
+		})
+	}
+
 	payload := Payload{
-		Backend: t.Name(),
-		Parts: []Part{
-			{
-				Kind: PartIptables, Path: t.Path(), Text: renderIptablesFile(&v4, false),
-				Argv: []string{restore, "--noflush", t.Path()},
-			},
-			{
-				Kind: PartIp6tables, Path: t.Path6(), Text: renderIptablesFile(&v6, true),
-				Argv: []string{restore6, "--noflush", t.Path6()},
-			},
-		},
+		Backend:    t.Name(),
+		Parts:      parts,
 		Assertions: t.jumpAssertions(),
 	}
 	return payload, nil
@@ -219,18 +229,25 @@ func jumpTargets() []builtIn {
 		{"nat", "POSTROUTING", ChainPost, "1"},
 		{"filter", "FORWARD", ChainAcct, "1"},
 		{"filter", "FORWARD", ChainFwd, "2"},
+		// Locally-originated traffic leaves through output and its replies
+		// arrive at input, so counting it needs a chain on each of those hooks.
+		{"filter", "OUTPUT", ChainLocalOut, "1"},
+		{"filter", "INPUT", ChainLocalIn, "1"},
 	}
 }
 
+// familyBin is one address family's binary and the name used in messages.
+type familyBin struct {
+	bin   string
+	label string
+}
+
 // jumpAssertions renders the check-then-install pair for every jump rule, for
-// both address families.
+// the address families this host can actually serve.
 func (t *Iptables) jumpAssertions() []Assertion {
-	bins := []struct {
-		bin    string
-		family string
-	}{
-		{orFallback(t.Bin, DefaultIptablesBin), "IPv4"},
-		{orFallback(t.Bin6, DefaultIp6tablesBin), "IPv6"},
+	bins := []familyBin{{orFallback(t.Bin, DefaultIptablesBin), "IPv4"}}
+	if t.ipv6Available() {
+		bins = append(bins, familyBin{orFallback(t.Bin6, DefaultIp6tablesBin), "IPv6"})
 	}
 
 	var out []Assertion
@@ -238,7 +255,7 @@ func (t *Iptables) jumpAssertions() []Assertion {
 		for _, j := range jumpTargets() {
 			out = append(out, Assertion{
 				Description: i18n.P("%s jump from the %s table's %s chain into %s",
-					b.family, j.table, j.chain, j.target),
+					b.label, j.table, j.chain, j.target),
 				Check:   []string{b.bin, "-t", j.table, "-C", j.chain, "-j", j.target},
 				Install: []string{b.bin, "-t", j.table, "-I", j.chain, j.position, "-j", j.target},
 			})
@@ -285,7 +302,12 @@ func renderIptablesFile(s *iptSections, ipv6 bool) string {
 		}, forward...)
 	}
 	writeIptTable(&b, "filter",
-		[]tableChain{{ChainAcct, s.acct}, {ChainFwd, forward}})
+		[]tableChain{
+			{ChainAcct, s.acct},
+			{ChainFwd, forward},
+			{ChainLocalOut, s.localOut},
+			{ChainLocalIn, s.localIn},
+		})
 
 	return b.String()
 }
@@ -326,6 +348,8 @@ func (t *Iptables) renderRoute(s RouteSpec, out *iptSections, sets map[string]So
 	out.acct = append(out.acct, head)
 	if s.IncludeLocalOriginated {
 		out.out = append(out.out, head)
+		out.localOut = append(out.localOut, head)
+		out.localIn = append(out.localIn, head)
 	}
 	if s.NatMode != NatNone {
 		out.post = append(out.post, head)
@@ -408,6 +432,15 @@ func (t *Iptables) renderRoute(s RouteSpec, out *iptSections, sets map[string]So
 			out.acct = append(out.acct,
 				iptRule(ChainAcct, dest, nil, comment, nil),
 				iptRule(ChainAcct, reverse, nil, comment, nil))
+
+			// Local traffic takes output on the way to the destination and
+			// input on the way back, so it is counted in the two chains that
+			// hook those points. The rules carry no target: they count and
+			// fall through, exactly like the forward accounting rules.
+			if s.IncludeLocalOriginated {
+				out.localOut = append(out.localOut, iptRule(ChainLocalOut, dest, nil, comment, nil))
+				out.localIn = append(out.localIn, iptRule(ChainLocalIn, reverse, nil, comment, nil))
+			}
 
 			if s.ClampMssToPmtu && proto == ProtocolTCP {
 				out.mss = append(out.mss, iptRule(ChainMss, dest,
@@ -572,13 +605,34 @@ func iptDnatRules(s RouteSpec, proto Protocol) ([]iptDnat, error) {
 			"--to-destination", fmt.Sprintf("%s-%s:%d", first, last, live[0].Ports.Port),
 			"--persistent"}}}, nil
 
-	case LoadBalanceRoundRobin, LoadBalanceWeighted:
-		weights := weightsOf(live)
-		if mode == LoadBalanceRoundRobin {
-			for i := range weights {
-				weights[i] = 1
+	case LoadBalanceRoundRobin:
+		// The ladder is written so each rule takes 1/n of what reaches it: with
+		// three destinations the first takes every third packet, the second
+		// takes every second of the rest, and the last takes what is left.
+		remaining := len(live)
+		out := make([]iptDnat, 0, len(live))
+		for i, d := range live {
+			target := []string{"-j", "DNAT", "--to-destination", iptAddressPort(d)}
+			if i == len(live)-1 {
+				out = append(out, iptDnat{target: target})
+				break
 			}
+			out = append(out, iptDnat{
+				match: []string{"-m", "statistic", "--mode", "nth",
+					"--every", itoa(remaining), "--packet", "0"},
+				target: target,
+			})
+			remaining--
 		}
+		return out, nil
+
+	case LoadBalanceWeighted:
+		// The nth ladder cannot express weights: --every remaining/weight is
+		// integer division, so weights 7/2/1 collapse to --every 1, --every 1,
+		// and the first destination takes every packet. A random match with
+		// probability weight/remaining gives each rule the right share of what
+		// still reaches it, and the last destination takes the remainder.
+		weights := weightsOf(live)
 		remaining := sumOf(weights)
 		out := make([]iptDnat, 0, len(live))
 		for i, d := range live {
@@ -587,12 +641,9 @@ func iptDnatRules(s RouteSpec, proto Protocol) ([]iptDnat, error) {
 				out = append(out, iptDnat{target: target})
 				break
 			}
-			// --every N --packet 0 takes one in N of what still reaches this rule,
-			// so the divisor shrinks as earlier rules take their share.
-			every := remaining / weights[i]
+			probability := strconv.FormatFloat(float64(weights[i])/float64(remaining), 'f', -1, 64)
 			out = append(out, iptDnat{
-				match: []string{"-m", "statistic", "--mode", "nth",
-					"--every", itoa(every), "--packet", "0"},
+				match:  []string{"-m", "statistic", "--mode", "random", "--probability", probability},
 				target: target,
 			})
 			remaining -= weights[i]
@@ -713,6 +764,10 @@ func (t *Iptables) ipv6Available() bool {
 
 // ReadBack lists the panel's own chains, and reports any jump rule missing from
 // a built-in chain — the classic failure after another tool flushes one.
+//
+// Both address families are read when the host can serve them. Reading only
+// IPv4 made every IPv6 rule look absent for ever, so verify rolled the apply
+// back and reconcile saw drift that could never be repaired.
 func (t *Iptables) ReadBack(ctx context.Context) (Live, error) {
 	if err := t.ready(ctx); err != nil {
 		return Live{}, err
@@ -720,23 +775,35 @@ func (t *Iptables) ReadBack(ctx context.Context) (Live, error) {
 	live := Live{Backend: t.Name()}
 	var text strings.Builder
 
-	for _, chain := range OwnedChains() {
-		for _, table := range tablesOf(chain) {
-			res, err := t.Runner.Run(ctx, []string{t.Bin, "-t", table, "-S", chain})
-			if err != nil {
-				// A chain that does not exist yet is an empty chain, not a failure.
-				continue
+	families := []familyBin{{t.Bin, "IPv4"}}
+	if t.ipv6Available() {
+		families = append(families, familyBin{t.Bin6, "IPv6"})
+	}
+
+	for _, family := range families {
+		for _, chain := range OwnedChains() {
+			for _, table := range tablesOf(chain) {
+				res, err := t.Runner.Run(ctx, []string{family.bin, "-t", table, "-S", chain})
+				if err != nil {
+					// A chain that does not exist yet is an empty chain, not a failure.
+					continue
+				}
+				text.WriteString(res.Stdout)
+				live.Rules = append(live.Rules, ParseIptablesRules(res.Stdout)...)
 			}
-			text.WriteString(res.Stdout)
-			live.Rules = append(live.Rules, ParseIptablesRules(res.Stdout)...)
 		}
 	}
 
-	for _, j := range jumpTargets() {
-		if _, err := t.Runner.Run(ctx,
-			[]string{t.Bin, "-t", j.table, "-C", j.chain, "-j", j.target}); err != nil {
-			live.MissingJumps = append(live.MissingJumps,
-				fmt.Sprintf("%s/%s -> %s", j.table, j.chain, j.target))
+	for _, family := range families {
+		for _, j := range jumpTargets() {
+			if _, err := t.Runner.Run(ctx,
+				[]string{family.bin, "-t", j.table, "-C", j.chain, "-j", j.target}); err != nil {
+				missing := fmt.Sprintf("%s/%s -> %s", j.table, j.chain, j.target)
+				if family.label == "IPv6" {
+					missing = "IPv6 " + missing
+				}
+				live.MissingJumps = append(live.MissingJumps, missing)
+			}
 		}
 	}
 
@@ -746,13 +813,15 @@ func (t *Iptables) ReadBack(ctx context.Context) (Live, error) {
 
 // iptChainRoles maps the panel's own chain names to the role each serves.
 var iptChainRoles = map[string]string{
-	ChainPre:  RolePrerouting,
-	ChainOut:  RoleOutput,
-	ChainPost: RolePostrouting,
-	ChainFwd:  RoleForward,
-	ChainAcct: RoleAccounting,
-	ChainMss:  RoleMss,
-	ChainMark: RoleMark,
+	ChainPre:      RolePrerouting,
+	ChainOut:      RoleOutput,
+	ChainPost:     RolePostrouting,
+	ChainFwd:      RoleForward,
+	ChainAcct:     RoleAccounting,
+	ChainMss:      RoleMss,
+	ChainMark:     RoleMark,
+	ChainLocalOut: RoleLocalAccounting,
+	ChainLocalIn:  RoleLocalAccounting,
 }
 
 // ParseIptablesRules reads the -A lines of an iptables ruleset — the form both
@@ -786,7 +855,7 @@ func tablesOf(chain string) []string {
 	switch chain {
 	case ChainPre, ChainOut, ChainPost:
 		return []string{"nat"}
-	case ChainFwd, ChainAcct:
+	case ChainFwd, ChainAcct, ChainLocalOut, ChainLocalIn:
 		return []string{"filter"}
 	case ChainMss, ChainMark:
 		return []string{"mangle"}
@@ -794,7 +863,8 @@ func tablesOf(chain string) []string {
 	return nil
 }
 
-// Counters reads the accounting chain's own counters.
+// Counters reads the accounting chain's own counters, for both address
+// families when the host can serve them.
 //
 // iptables-save -c prints each rule with its packet and byte counts in exactly
 // the syntax the rule was written in, comment included, which makes attributing
@@ -809,7 +879,32 @@ func (t *Iptables) Counters(ctx context.Context) (map[int64]Counter, error) {
 	if err != nil {
 		return nil, i18n.Errorf(ctx, "reading the panel's counters: %w", err)
 	}
-	return ParseIptablesCounters(res.Stdout), nil
+	counters := ParseIptablesCounters(res.Stdout)
+
+	// IPv6 traffic is counted by ip6tables' own accounting rules, and a quota
+	// read from IPv4 alone reports every IPv6 direction as zero. A host without
+	// ip6tables has nothing to merge, which is not a failure.
+	if t.ipv6Available() {
+		res6, err := t.Runner.Run(ctx, []string{t.save6Bin(), "-c", "-t", "filter"})
+		if err != nil {
+			return nil, i18n.Errorf(ctx, "reading the panel's IPv6 counters: %w", err)
+		}
+		mergeCounters(counters, ParseIptablesCounters(res6.Stdout))
+	}
+	return counters, nil
+}
+
+// mergeCounters adds the figures of src into dst, keyed by rule identifier.
+func mergeCounters(dst, src map[int64]Counter) {
+	for id, counter := range src {
+		merged := dst[id]
+		merged.RouteRuleID = id
+		merged.RxBytes += counter.RxBytes
+		merged.RxPackets += counter.RxPackets
+		merged.TxBytes += counter.TxBytes
+		merged.TxPackets += counter.TxPackets
+		dst[id] = merged
+	}
 }
 
 // saveBin is iptables-save, derived from the restore binary beside it.
@@ -836,7 +931,7 @@ func ParseIptablesCounters(text string) map[int64]Counter {
 		if !ok {
 			continue
 		}
-		if !strings.HasPrefix(strings.TrimSpace(rule), "-A "+ChainAcct+" ") {
+		if !isPanelAccountingRule(rule) {
 			continue
 		}
 		id, ok := ParseIdentity(rule)
@@ -865,6 +960,19 @@ func ParseIptablesCounters(text string) map[int64]Counter {
 		counters[id] = counter
 	}
 	return counters
+}
+
+// isPanelAccountingRule reports whether a rule belongs to one of the chains
+// that count traffic without deciding its fate: the forward accounting chain
+// and the two local-traffic chains.
+func isPanelAccountingRule(rule string) bool {
+	rule = strings.TrimSpace(rule)
+	for _, chain := range []string{ChainAcct, ChainLocalOut, ChainLocalIn} {
+		if strings.HasPrefix(rule, "-A "+chain+" ") {
+			return true
+		}
+	}
+	return false
 }
 
 // Foreign lists every redirecting rule in the host's nat table outside the

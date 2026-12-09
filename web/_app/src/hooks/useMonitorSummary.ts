@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 
 import { api } from '@/lib/api'
@@ -12,6 +12,20 @@ export interface MonitorSummary {
   isLoading: boolean
   error: unknown
   refetch: () => void
+}
+
+export function pruneSnapshots(
+  live: Map<number, MonitorSnapshot>,
+  fresh: readonly MonitorSnapshot[],
+): Map<number, MonitorSnapshot> {
+  const ids = new Set(fresh.map((snapshot) => snapshot.tunnel_id))
+  let changed = false
+  const next = new Map<number, MonitorSnapshot>()
+  for (const [id, snapshot] of live) {
+    if (ids.has(id)) next.set(id, snapshot)
+    else changed = true
+  }
+  return changed ? next : live
 }
 
 /**
@@ -40,6 +54,12 @@ export function useMonitorSummary(enabled = true): MonitorSummary {
       return next
     })
   }, [])
+
+  useEffect(() => {
+    const fresh = query.data?.tunnels
+    if (!fresh) return
+    setLive((current) => pruneSnapshots(current, fresh))
+  }, [query.data])
 
   const stream = useEventStream<MonitorSnapshot | MonitorSummaryResponse>('/monitor/stream', {
     enabled,
