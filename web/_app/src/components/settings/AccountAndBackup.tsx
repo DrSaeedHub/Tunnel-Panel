@@ -153,7 +153,11 @@ export function BackupSection() {
   const [backup, setBackup] = useState<unknown>(null)
 
   const importMutation = useMutation({
-    mutationFn: ({ dryRun }: { dryRun: boolean }) =>
+    // The parsed document travels with the request. Reading it from state
+    // would capture the value of this render, so the dry run ran against the
+    // previous file (or null) — the preview described one backup while Apply
+    // imported another.
+    mutationFn: ({ backup, dryRun }: { backup: unknown; dryRun: boolean }) =>
       api.post<{ actions: BackupImportAction[] }>('/backup/import', { backup, dry_run: dryRun }),
     onSuccess: (result, variables) => {
       if (variables.dryRun) {
@@ -173,7 +177,7 @@ export function BackupSection() {
       const parsed = JSON.parse(await file.text())
       setBackup(parsed)
       setPreview(null)
-      importMutation.mutate({ dryRun: true })
+      importMutation.mutate({ backup: parsed, dryRun: true })
     } catch {
       toast({ tone: 'error', title: t('settings.backup.import'), description: t('errors.validation') })
     }
@@ -260,7 +264,7 @@ export function BackupSection() {
                   variant="primary"
                   size="sm"
                   loading={importMutation.isPending}
-                  onClick={() => importMutation.mutate({ dryRun: false })}
+                  onClick={() => importMutation.mutate({ backup, dryRun: false })}
                 >
                   {t('settings.backup.apply')}
                 </Button>

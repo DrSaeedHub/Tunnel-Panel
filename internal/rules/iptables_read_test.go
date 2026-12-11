@@ -118,6 +118,34 @@ func TestIptablesCountersMergeIPv6AndLocalChains(t *testing.T) {
 	}
 }
 
+// TestIptablesCountersKeepIPv4WhenIPv6SaveFails is CR-008: ipv6Available only
+// proves the binaries exist, so a host whose ip6tables-save fails still has
+// usable IPv4 counters and losing them blanks every quota on the panel.
+func TestIptablesCountersKeepIPv4WhenIPv6SaveFails(t *testing.T) {
+	runner := panelexec.NewFakeRunner()
+	runner.Responses["/usr/sbin/iptables-save -c -t filter"] = panelexec.Result{Stdout: `
+[7:700] -A GRE_PANEL_ACCT -d 198.51.100.20/32 -p tcp --dport 2044 -m comment --comment "grep:3"
+[2:200] -A GRE_PANEL_ACCT -s 198.51.100.20/32 -p tcp --sport 2044 -m comment --comment "grep:3"
+`}
+	runner.Errors["/usr/sbin/ip6tables-save -c -t filter"] = errors.New("ip6tables-save: exit status 1")
+
+	counters, err := readBackBackend(runner).Counters(context.Background())
+	var partial *PartialCountersError
+	if !errors.As(err, &partial) {
+		t.Fatalf("want the IPv6 failure returned separately, got %v", err)
+	}
+	if partial.Family != FamilyIPv6 {
+		t.Errorf("the partial failure names the family %q, want IPv6", partial.Family)
+	}
+	got, ok := counters[3]
+	if !ok {
+		t.Fatalf("the IPv4 counters were dropped when the IPv6 read failed: %+v", counters)
+	}
+	if got.TxPackets != 7 || got.TxBytes != 700 || got.RxPackets != 2 || got.RxBytes != 200 {
+		t.Errorf("IPv4 counters = %+v, want the figures read before the IPv6 failure", got)
+	}
+}
+
 // TestIptablesCountersSkipIPv6WhenAbsent keeps the IPv4-only host working:
 // there is no ip6tables-save to run, and that is not a failure.
 func TestIptablesCountersSkipIPv6WhenAbsent(t *testing.T) {

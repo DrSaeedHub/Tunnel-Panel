@@ -91,13 +91,13 @@ func (r *Renderer) Netdev(spec link.TunnelSpec) string {
 
 	switch {
 	case link.IsERSPANKind(spec.Kind):
-		// ERSPAN is keyless on the runtime path: appendErspanArgs adds the
-		// common tunnel attributes but no ikey/okey/icsum/ocsum/iseq/oseq, and
-		// no ignore-df. Persistence therefore must not write Key,
-		// InputKey, OutputKey, SerializeTunneledPackets or IgnoreDontFragment
-		// either, or the unit would describe a different tunnel from the one
-		// runtime verified. The version decides which ERSPAN attributes exist:
-		// the index belongs to v1, direction and hardware identifier to v2.
+		// ERSPAN is a GRE variant: the kernel's erspan_validate requires the GRE
+		// key and sequence flags for v1 and v2. systemd raises GRE_KEY only when
+		// a key is configured and GRE_SEQ only when SerializeTunneledPackets is
+		// on, so the key fields are written exactly as GRE writes them and
+		// SerializeTunneledPackets=yes is always stated. The version decides
+		// which ERSPAN attributes exist: the index belongs to v1, direction and
+		// hardware identifier to v2.
 		version := 1
 		if spec.ErspanVersion != nil {
 			version = *spec.ErspanVersion
@@ -114,7 +114,12 @@ func (r *Renderer) Netdev(spec link.TunnelSpec) string {
 			fmt.Fprintf(&b, "ERSPANIndex=%d\n", *spec.ErspanIndex)
 		}
 		writeCommonTunnelTTLTOS(&b, spec)
+		writeTunnelKeys(&b, spec)
 		fmt.Fprintf(&b, "DiscoverPathMTU=%s\n", yesNo(spec.IsPathMtuDiscovery))
+		b.WriteString("SerializeTunneledPackets=yes\n")
+		if spec.IsIgnoreDf {
+			b.WriteString("IgnoreDontFragment=yes\n")
+		}
 	case link.IsGREFamilyKind(spec.Kind):
 		writeGRETunnel(&b, spec)
 	default:
@@ -177,6 +182,20 @@ func writeGRETunnel(b *strings.Builder, spec link.TunnelSpec) {
 	// The keys are written as separate input and output values whenever they
 	// differ, because they are independent attributes and collapsing them would
 	// quietly change an asymmetric tunnel into a symmetric one.
+	writeTunnelKeys(b, spec)
+
+	fmt.Fprintf(b, "DiscoverPathMTU=%s\n", yesNo(spec.IsPathMtuDiscovery))
+	if spec.HasInputSequence || spec.HasOutputSequence {
+		b.WriteString("SerializeTunneledPackets=yes\n")
+	}
+	if spec.IsIgnoreDf {
+		b.WriteString("IgnoreDontFragment=yes\n")
+	}
+}
+
+// writeTunnelKeys writes the GRE key attributes shared by GRE and ERSPAN. A
+// symmetric pair is one Key=, an asymmetric pair is InputKey=/OutputKey=.
+func writeTunnelKeys(b *strings.Builder, spec link.TunnelSpec) {
 	switch {
 	case spec.IKey != nil && spec.OKey != nil && *spec.IKey == *spec.OKey:
 		fmt.Fprintf(b, "Key=%s\n", strconv.FormatUint(uint64(*spec.IKey), 10))
@@ -187,14 +206,6 @@ func writeGRETunnel(b *strings.Builder, spec link.TunnelSpec) {
 		if spec.OKey != nil {
 			fmt.Fprintf(b, "OutputKey=%s\n", strconv.FormatUint(uint64(*spec.OKey), 10))
 		}
-	}
-
-	fmt.Fprintf(b, "DiscoverPathMTU=%s\n", yesNo(spec.IsPathMtuDiscovery))
-	if spec.HasInputSequence || spec.HasOutputSequence {
-		b.WriteString("SerializeTunneledPackets=yes\n")
-	}
-	if spec.IsIgnoreDf {
-		b.WriteString("IgnoreDontFragment=yes\n")
 	}
 }
 

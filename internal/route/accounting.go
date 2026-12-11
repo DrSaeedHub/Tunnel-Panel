@@ -346,18 +346,35 @@ func (a *Accounting) aggregateInterval() time.Duration {
 // ---------------------------------------------------------------- sampling
 
 // Sample takes one reading of the byte counters and folds it in.
+//
+// The read and the fold happen under one lock. Read separately, two parallel
+// samples can apply in the opposite order to the one they read: an older
+// snapshot is then compared against a higher LastRaw and mistaken for a reset,
+// adding traffic that was already counted. Serialising the read with the fold
+// keeps snapshots in the order they were taken.
 func (a *Accounting) Sample(ctx context.Context) []Traffic {
 	if a.backend == nil {
 		return nil
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
 	raw, err := a.backend.Counters(ctx)
-	if err != nil {
+	if raw == nil {
 		// A host whose counters cannot be read is not a host with no traffic,
 		// so nothing is recorded and the previous figures stand.
-		a.log.Debug("reading the route traffic counters failed", "error", err)
+		if err != nil {
+			a.log.Debug("reading the route traffic counters failed", "error", err)
+		}
 		return nil
 	}
-	return a.Observe(raw, time.Now())
+	if err != nil {
+		// One family could not be read while the others could. The figures that
+		// did arrive are still real traffic and must be folded in; only the
+		// unread family is missing.
+		a.log.Debug("only part of the route traffic counters could be read", "error", err)
+	}
+	return a.observe(raw, time.Now())
 }
 
 // Observe folds a set of raw readings into the running totals and returns the
@@ -371,7 +388,11 @@ func (a *Accounting) Sample(ctx context.Context) []Traffic {
 func (a *Accounting) Observe(raw map[int64]rules.Counter, now time.Time) []Traffic {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.observe(raw, now)
+}
 
+// observe is Observe's body. The caller holds the lock.
+func (a *Accounting) observe(raw map[int64]rules.Counter, now time.Time) []Traffic {
 	elapsed := 0.0
 	if !a.lastSampleAt.IsZero() {
 		elapsed = now.Sub(a.lastSampleAt).Seconds()

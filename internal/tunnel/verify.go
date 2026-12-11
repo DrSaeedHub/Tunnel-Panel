@@ -3,6 +3,7 @@ package tunnel
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -275,10 +276,10 @@ func parameterChecks(ctx context.Context, desired link.TunnelSpec, observed link
 	comparisons = append(comparisons,
 		comparison{paramMtu, itoa(int64(desired.Mtu)), itoa(int64(observed.MTU))},
 	)
-	// Only the GRE family carries a GRE key. IPIP, SIT, ERSPAN and BareUDP have
+	// The GRE family and ERSPAN carry a GRE key. IPIP, SIT and BareUDP have
 	// no key in the kernel, so comparing the requested one against the empty
 	// attribute made every such tunnel fail verification and roll back.
-	if link.IsGREFamilyKind(desired.Kind) {
+	if link.IsGREFamilyKind(desired.Kind) || link.IsERSPANKind(desired.Kind) {
 		comparisons = append(comparisons,
 			comparison{paramIKey, keyText(desired.IKey), keyText(actual.IKey)},
 			comparison{paramOKey, keyText(desired.OKey), keyText(actual.OKey)},
@@ -287,32 +288,68 @@ func parameterChecks(ctx context.Context, desired link.TunnelSpec, observed link
 	// ERSPAN's own fields depend on the version. The v2 format has no session
 	// index, and the v1 format has no direction or hardware identifier, so
 	// comparing the attributes a version does not carry reports a mismatch for
-	// a tunnel that is exactly as configured.
+	// a tunnel that is exactly as configured. A field the request did not set is
+	// not compared at all: the kernel fills it with a default that nobody asked
+	// for, and the version itself decides which of the remaining ones exist.
 	if link.IsERSPANKind(desired.Kind) {
-		version := 0
-		if desired.ErspanVersion != nil {
+		version := 1
+		switch {
+		case desired.ErspanVersion != nil:
 			version = *desired.ErspanVersion
+		case actual.ErspanVersion != nil:
+			version = *actual.ErspanVersion
 		}
-		comparisons = append(comparisons,
-			comparison{paramErspanVersion, optText(desired.ErspanVersion), optText(actual.ErspanVersion)},
-		)
-		if version == 2 {
+		if desired.ErspanVersion != nil {
 			comparisons = append(comparisons,
-				comparison{paramErspanDirection, orNone(ctx, desired.ErspanDirection), orNone(ctx, actual.ErspanDirection)},
-				comparison{paramErspanHardwareID, optText(desired.ErspanHardwareID), optText(actual.ErspanHardwareID)},
+				comparison{paramErspanVersion, optText(desired.ErspanVersion), optText(actual.ErspanVersion)},
 			)
-		} else {
+		}
+		if version == 2 {
+			if desired.ErspanDirection != "" {
+				comparisons = append(comparisons,
+					comparison{paramErspanDirection, desired.ErspanDirection, orNone(ctx, actual.ErspanDirection)},
+				)
+			}
+			if desired.ErspanHardwareID != nil {
+				comparisons = append(comparisons,
+					comparison{paramErspanHardwareID, optText(desired.ErspanHardwareID), optText(actual.ErspanHardwareID)},
+				)
+			}
+		} else if desired.ErspanIndex != nil {
 			comparisons = append(comparisons,
 				comparison{paramErspanIndex, optText(desired.ErspanIndex), optText(actual.ErspanIndex)},
 			)
 		}
 	}
 	if link.IsBareUDPKind(desired.Kind) {
-		comparisons = append(comparisons,
-			comparison{paramBareUDPPort, optText(desired.BareUDPPort), optText(actual.BareUDPPort)},
-			comparison{paramBareUDPSrcPort, optText(desired.BareUDPSrcPort), optText(actual.BareUDPSrcPort)},
-			comparison{paramBareUDPEtherType, orNone(ctx, desired.BareUDPEtherType), orNone(ctx, actual.BareUDPEtherType)},
-		)
+		if desired.BareUDPPort != nil {
+			comparisons = append(comparisons,
+				comparison{paramBareUDPPort, optText(desired.BareUDPPort), optText(actual.BareUDPPort)},
+			)
+		}
+		// srcportmin is optional. Zero and "not reported" both mean unset to
+		// iproute2, so the two forms are normalised before they are compared.
+		if desired.BareUDPSrcPort != nil {
+			expected, reported := optText(desired.BareUDPSrcPort), optText(actual.BareUDPSrcPort)
+			if *desired.BareUDPSrcPort == 0 {
+				expected = ""
+			}
+			if actual.BareUDPSrcPort != nil && *actual.BareUDPSrcPort == 0 {
+				reported = ""
+			}
+			comparisons = append(comparisons,
+				comparison{paramBareUDPSrcPort, expected, reported},
+			)
+		}
+		// The ethertype is optional in the comparison as well. iproute2 prints
+		// well-known ethertypes by name, the panel stores them in hex, and the
+		// two are normalised to one form.
+		if strings.TrimSpace(desired.BareUDPEtherType) != "" {
+			comparisons = append(comparisons,
+				comparison{paramBareUDPEtherType,
+					etherTypeText(desired.BareUDPEtherType), etherTypeText(actual.BareUDPEtherType)},
+			)
+		}
 	}
 
 	var mismatches []string
@@ -486,6 +523,33 @@ func optText(v *int) string {
 		return ""
 	}
 	return fmt.Sprintf("%d", *v)
+}
+
+// etherTypeText brings the two spellings of an ethertype to one form. iproute2
+// prints the well-known values by name ("ip", "ipv6", "mpls_uc", "mpls_mc"),
+// while the panel stores and sends the hexadecimal form (0x0800, 0x86dd,
+// 0x8847, 0x8848). An unrecognised value is returned lower-cased and trimmed,
+// so a genuine mismatch is still reported rather than silently equal.
+func etherTypeText(value string) string {
+	normalized := strings.ToLower(strings.TrimSpace(value))
+	switch normalized {
+	case "":
+		return ""
+	case "ip":
+		return "0x0800"
+	case "ipv6":
+		return "0x86dd"
+	case "mpls_uc":
+		return "0x8847"
+	case "mpls_mc":
+		return "0x8848"
+	}
+	if strings.HasPrefix(normalized, "0x") {
+		if number, err := strconv.ParseUint(normalized[2:], 16, 32); err == nil {
+			return fmt.Sprintf("0x%04x", number)
+		}
+	}
+	return normalized
 }
 
 func orNone(ctx context.Context, s string) string {

@@ -716,6 +716,19 @@ type Counter struct {
 	TxPackets   uint64 `json:"tx_packets"`
 }
 
+// PartialCountersError reports that one address family's counters could not be
+// read while another family's could. The map returned alongside it is still
+// usable: only the family named here is missing. Callers keep the figures and
+// surface the failure rather than discarding both, which is what turned a
+// broken ip6tables-save into every quota reading zero.
+type PartialCountersError struct {
+	Family string
+	Err    error
+}
+
+func (e *PartialCountersError) Error() string { return e.Err.Error() }
+func (e *PartialCountersError) Unwrap() error { return e.Err }
+
 // Capabilities describes what one backend can do here and now, so the frontend
 // can explain what is in use and disable what this host cannot serve.
 type Capabilities struct {

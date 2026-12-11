@@ -223,7 +223,13 @@ function AddressingSection({
             <Select
               id={props.id}
               value={String(form.address_pool_id ?? defaultPoolId ?? '')}
-              onValueChange={(value) => set('address_pool_id', Number(value))}
+              onValueChange={(value) => {
+                // A different pool means the addresses on screen belong to the
+                // old subnet. Sending them again would keep that subnet; an
+                // explicit empty list lets the backend allocate afresh.
+                set('addresses', [])
+                set('address_pool_id', Number(value))
+              }}
               options={pools.map((pool) => ({
                 value: String(pool.address_pool_id),
                 label: (

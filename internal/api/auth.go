@@ -191,7 +191,17 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 
 	user, access, accessExpiry, refresh, refreshExpiry, err := s.auth.RefreshSession(ctx, token)
 	if err != nil {
-		s.cookies.Clear(w, r)
+		// Clear the cookies only when the session really is unusable. A reuse
+		// race between two tabs, or a transient server failure, must not sign
+		// the browser out while a valid session may still exist (CR-003).
+		invalid := errors.Is(err, auth.ErrTokenSuperseded) ||
+			errors.Is(err, auth.ErrSessionExpired) ||
+			errors.Is(err, auth.ErrAccountInactive) ||
+			errors.Is(err, auth.ErrTokenInvalid) ||
+			errors.Is(err, auth.ErrTokenWrongUse)
+		if invalid {
+			s.cookies.Clear(w, r)
+		}
 		switch {
 		case errors.Is(err, auth.ErrTokenSuperseded):
 			writeError(w, http.StatusUnauthorized, CodeUnauthenticated,
@@ -226,6 +236,13 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 		if user, _, err := s.auth.ResolveToken(r.Context(), token, auth.UseAccess); err == nil {
 			userID = &user.UserID
 		}
+	}
+	// Clearing the cookies ends the session only in this browser. The refresh
+	// family lives on the server, and a copied refresh token would keep
+	// exchanging for the rest of its absolute lifetime unless it is revoked
+	// here (A3-006).
+	if refresh := auth.CookieValue(r, auth.CookieRefresh); refresh != "" {
+		s.auth.RevokeRefresh(refresh)
 	}
 	s.cookies.Clear(w, r)
 	writeJSON(w, http.StatusOK, map[string]any{"signed_out": true})

@@ -13,6 +13,7 @@ import (
 
 	"github.com/drs/gre-panel/internal/audit"
 	"github.com/drs/gre-panel/internal/backup"
+	"github.com/drs/gre-panel/internal/db"
 	"github.com/drs/gre-panel/internal/i18n"
 	"github.com/drs/gre-panel/internal/model"
 )
@@ -349,34 +350,72 @@ func (s *Server) handleRestoreUpload(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.writeAudit(r, model.AuditActionDatabaseRestore, "Database", s.db.Path, map[string]any{
+	s.writeRestoreAudit(r, map[string]any{
 		"filename": header.Filename,
 		"users":    counts.Users, "tunnels": counts.Tunnels, "routes": counts.Routes,
 	})
 
+	// Installing the file is not the same as serving it: the open pools still
+	// point at the inode that was just moved aside. Unless the process is going
+	// to restart — which is what reopens the database — the restore has not
+	// taken effect and must not be reported as successful (CR-004, A3-003).
+	restarting := s.underSystemd && s.restart != nil
+	if !restarting {
+		state.set(stageRestarting, i18n.N("Restart the panel to load the restored database."))
+		writeError(w, http.StatusConflict, CodeConflict,
+			i18n.T(r.Context(), "The restored database is in place, but this panel is still serving "+
+				"the old one. Restart the panel to load it; until then the restore has not taken effect."),
+			"", nil)
+		return
+	}
+
 	// The answer goes out before the restart, for the same reason the address
 	// change does: the connection carrying it is the one the restart breaks.
-	restarting := s.underSystemd && s.restart != nil
 	state.set(stageRestarting, i18n.N("Restarting the panel to load the restored database."))
 	writeJSON(w, http.StatusOK, map[string]any{
 		"restored":   true,
-		"restarting": restarting,
+		"restarting": true,
 		"counts":     counts,
-		"detail": func() string {
-			if restarting {
-				return i18n.T(r.Context(), "The panel is restarting. Every session is now signed out, "+
-					"because the accounts in the restored database are the ones that exist.")
-			}
-			return i18n.T(r.Context(), "The database is in place. Restart the panel by hand to load it.")
-		}(),
+		"detail": i18n.T(r.Context(), "The panel is restarting. Every session is now signed out, "+
+			"because the accounts in the restored database are the ones that exist."),
 		"url": s.cfg.BasePath(),
 	})
+	s.restart("a database was restored")
+}
 
-	if restarting {
-		s.restart("a database was restored")
-	} else {
-		state.set(stageDone, i18n.N("Restored. Restart the panel to load it."))
+// writeRestoreAudit records a completed install in the restored database.
+//
+// The server's pools still point at the file that was moved aside, so writing
+// through s.audit would leave the only record of the restore in .previous, the
+// database that is about to stop being served. A short-lived open of the
+// restored file puts the entry where the next start will read it (CR-004,
+// A3-008).
+func (s *Server) writeRestoreAudit(r *http.Request, req map[string]any) {
+	if s.audit == nil {
+		return
 	}
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 5*time.Second)
+	defer cancel()
+
+	restored, err := db.Open(ctx, s.db.Path)
+	if err != nil {
+		s.log.Error("opening the restored database to record the audit entry failed", "error", err)
+		return
+	}
+	defer restored.Close() //nolint:errcheck // short-lived
+
+	entry := audit.Entry{
+		ActionID:   model.AuditActionDatabaseRestore,
+		TargetType: "Database",
+		TargetID:   s.db.Path,
+		Request:    req,
+		IsSuccess:  true,
+		ClientIP:   ClientIP(r),
+	}
+	if user := UserFromContext(r.Context()); user != nil {
+		entry.UserID = &user.UserID
+	}
+	audit.New(restored, s.log).Write(ctx, entry)
 }
 
 func (rs *restoreState) fail(w http.ResponseWriter, r *http.Request, s *Server, message string) {

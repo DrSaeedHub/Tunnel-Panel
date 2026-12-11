@@ -105,6 +105,12 @@ type Deps struct {
 type Checker struct {
 	deps Deps
 
+	// opMu serialises sweeping, writing and enforcement. The ticker's sweep,
+	// an operator's Set and a Reset would otherwise load the same rows at the
+	// same time and each act on them: a subject can be stopped twice, OnLimit
+	// can fire twice, and one writer's baseline can overwrite another's.
+	opMu sync.Mutex
+
 	mu           sync.RWMutex
 	tunnels      map[int64]model.QuotaStatus
 	rules        map[int64]model.QuotaStatus
@@ -197,6 +203,12 @@ func (c *Checker) All() (tunnels, rules map[int64]model.QuotaStatus,
 // it; removing one the panel had enforced starts the subject again, because an
 // operator deleting a limit means the stopping should stop.
 func (c *Checker) Set(ctx context.Context, subject Subject, limit Limit) error {
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
+	return c.set(ctx, subject, limit)
+}
+
+func (c *Checker) set(ctx context.Context, subject Subject, limit Limit) error {
 	stored, err := c.load(ctx, subject)
 	if err != nil {
 		return err
@@ -257,12 +269,30 @@ func (c *Checker) Set(ctx context.Context, subject Subject, limit Limit) error {
 		// A new window is a fresh start: what the old one stopped must run
 		// again. Keeping the disabled stamp would leave it stopped in a window
 		// that has not carried any traffic yet.
-		if stored.quotaDisabled != "" {
-			if err := c.start(ctx, *stored); err != nil {
-				return i18n.Errorf(ctx, "starting the subject again in its new traffic window: %w", err)
-			}
-		}
 		quotaDisabled = ""
+		// Write the new window before acting on it. If the write fails the
+		// subject has not moved: the old period and the old disabled stamp are
+		// still together in the database, and the next sweep still knows what
+		// to do. Starting first would leave a running subject against a record
+		// that still says it is stopped in the old window.
+		if err := c.update(ctx, stored.id, limit, baselineRx, baselineTx, periodStart, quotaDisabled); err != nil {
+			return err
+		}
+		if stored.quotaDisabled == "" {
+			return nil
+		}
+		if err := c.start(ctx, *stored); err != nil {
+			// The subject could not be started in its new window. Put the old
+			// row back so the disabled record survives and a later attempt can
+			// retry, rather than leaving a stopped subject with no record and
+			// a period it never ran in.
+			if rbErr := c.update(ctx, stored.id, stored.limit,
+				stored.baselineRx, stored.baselineTx, stored.periodStart, stored.quotaDisabled); rbErr != nil {
+				c.deps.Log.Error("restoring a traffic limit after a failed start failed", "error", rbErr)
+			}
+			return i18n.Errorf(ctx, "starting the subject again in its new traffic window: %w", err)
+		}
+		return nil
 	}
 	return c.update(ctx, stored.id, limit, baselineRx, baselineTx, periodStart, quotaDisabled)
 }
@@ -270,6 +300,12 @@ func (c *Checker) Set(ctx context.Context, subject Subject, limit Limit) error {
 // Reset rebases a subject's usage to zero and starts it again if the panel had
 // stopped it. This is the "I bought more traffic" button.
 func (c *Checker) Reset(ctx context.Context, subject Subject) error {
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
+	return c.reset(ctx, subject)
+}
+
+func (c *Checker) reset(ctx context.Context, subject Subject) error {
 	stored, err := c.load(ctx, subject)
 	if err != nil {
 		return err
@@ -288,7 +324,7 @@ func (c *Checker) Reset(ctx context.Context, subject Subject) error {
 		model.FormatTime(windowStart(now, stored.limit.PeriodID)), ""); err != nil {
 		return err
 	}
-	c.Sweep(ctx)
+	c.sweep(ctx)
 	return nil
 }
 
@@ -297,6 +333,12 @@ func (c *Checker) Reset(ctx context.Context, subject Subject) error {
 // Sweep reads every limit, rolls the windows that have ended, updates the
 // statuses, and acts on the enforcing limits that have been reached.
 func (c *Checker) Sweep(ctx context.Context) {
+	c.opMu.Lock()
+	defer c.opMu.Unlock()
+	c.sweep(ctx)
+}
+
+func (c *Checker) sweep(ctx context.Context) {
 	rows, err := c.loadAll(ctx)
 	if err != nil {
 		c.deps.Log.Error("reading the traffic limits failed", "error", err)
@@ -390,14 +432,26 @@ func (c *Checker) check(ctx context.Context, stored row, now time.Time) (model.Q
 	// only while the subject is still running.
 	if status.Exhausted && stored.limit.ModeID == model.TrafficLimitModeEnforce &&
 		stored.quotaDisabled == "" && readable && enabled {
-		if err := c.stop(ctx, stored); err != nil {
-			c.deps.Log.Error("stopping a subject at its traffic limit failed", "error", err)
-			return status, true
-		}
 		stamp := model.FormatTime(c.deps.Now().UTC())
+		// Record the stamp before acting on it. The stamp is what tells the
+		// next sweep that this limit has already been enforced; writing it
+		// after the stop would mean a failed write leaves a stopped subject
+		// with no record, and the next sweep would stop and notify again.
 		if err := c.update(ctx, stored.id, stored.limit,
 			stored.baselineRx, stored.baselineTx, stored.periodStart, stamp); err != nil {
 			c.deps.Log.Error("recording an enforced traffic limit failed", "error", err)
+			return status, true
+		}
+		if err := c.stop(ctx, stored); err != nil {
+			c.deps.Log.Error("stopping a subject at its traffic limit failed", "error", err)
+			// Nothing was stopped, so the stamp must not claim otherwise:
+			// clear it so the next sweep tries again instead of believing the
+			// subject is already down.
+			if rbErr := c.update(ctx, stored.id, stored.limit,
+				stored.baselineRx, stored.baselineTx, stored.periodStart, ""); rbErr != nil {
+				c.deps.Log.Error("clearing the enforced traffic limit stamp failed", "error", rbErr)
+			}
+			return status, true
 		}
 		status.Stopped = true
 		c.deps.Log.Warn("a traffic limit was reached and the panel stopped the subject",

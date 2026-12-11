@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -32,6 +34,12 @@ type harness struct {
 	// startErr makes every start arm fail, which is how the tests exercise a
 	// subject that cannot be brought back.
 	startErr error
+
+	// stopTotal and onLimitTotal count outcomes across goroutines, which is
+	// what the concurrency test observes without reading the slices under a
+	// race.
+	stopTotal    int64
+	onLimitTotal int64
 }
 
 func newHarness(t *testing.T) *harness {
@@ -73,6 +81,7 @@ func newHarness(t *testing.T) *harness {
 			return v[0], v[1], ok
 		},
 		StopTunnel: func(_ context.Context, id int64) error {
+			atomic.AddInt64(&h.stopTotal, 1)
 			h.stops = append(h.stops, "tunnel")
 			h.setTunnelEnabled(t, database, id, false)
 			return nil
@@ -86,6 +95,7 @@ func newHarness(t *testing.T) *harness {
 			return nil
 		},
 		StopRule: func(_ context.Context, id int64) error {
+			atomic.AddInt64(&h.stopTotal, 1)
 			h.stops = append(h.stops, "rule")
 			h.setRuleEnabled(t, database, id, false)
 			return nil
@@ -105,10 +115,14 @@ func newHarness(t *testing.T) *harness {
 				}
 				h.starts = append(h.starts, "destination")
 			} else {
+				atomic.AddInt64(&h.stopTotal, 1)
 				h.stops = append(h.stops, "destination")
 			}
 			h.setDestEnabled(t, database, destID, enabled)
 			return nil
+		},
+		OnLimit: func(int64, int64, int64, string, int64, int64, int64) {
+			atomic.AddInt64(&h.onLimitTotal, 1)
 		},
 		Now: func() time.Time { return h.now },
 	})
@@ -545,5 +559,140 @@ func TestADirectionalLimitCountsOnlyItsDirection(t *testing.T) {
 	h.checker.Sweep(h.ctx)
 	if len(h.stops) != 1 {
 		t.Errorf("the received direction crossing the limit did not stop the tunnel")
+	}
+}
+
+// A ticker sweep and an operator action must not both enforce the same limit.
+// The checker serialises sweeping and writing, so however many sweeps race, an
+// exhausted limit stops once and notifies once — not once per sweep.
+func TestRacingSweepsStopAndNotifyOnce(t *testing.T) {
+	h := newHarness(t)
+	h.tunnelBytes["gre-b-1"] = [2]uint64{0, 0}
+	if err := h.checker.Set(h.ctx, Subject{ScopeID: model.QuotaScopeTunnel, TunnelID: 1},
+		Limit{LimitBytes: 10 * gigabyte, ModeID: model.TrafficLimitModeEnforce,
+			PeriodID: model.TrafficPeriodTotal}); err != nil {
+		t.Fatal(err)
+	}
+	h.tunnelBytes["gre-b-1"] = [2]uint64{11 * uint64(gigabyte), 0}
+
+	// Released together so the sweeps actually contend, not staggered by the
+	// test. No sleeps: the assertion runs once every sweep has returned.
+	const sweeps = 8
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	wg.Add(sweeps)
+	for i := 0; i < sweeps; i++ {
+		go func() {
+			defer wg.Done()
+			<-start
+			h.checker.Sweep(h.ctx)
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	if got := atomic.LoadInt64(&h.stopTotal); got != 1 {
+		t.Fatalf("the tunnel was stopped %d times by racing sweeps, want once", got)
+	}
+	if got := atomic.LoadInt64(&h.onLimitTotal); got != 1 {
+		t.Fatalf("the limit fired %d notifications, want once", got)
+	}
+}
+
+// When the enforcement stamp cannot be written the panel must not claim the
+// subject was stopped or notify: it did nothing yet, and the next sweep has to
+// retry. Reporting a stop here is what made the next sweep stop and notify
+// again.
+func TestAFailedEnforcementStampDoesNotNotifyOrStop(t *testing.T) {
+	h := newHarness(t)
+	h.tunnelBytes["gre-b-1"] = [2]uint64{0, 0}
+	subject := Subject{ScopeID: model.QuotaScopeTunnel, TunnelID: 1}
+	if err := h.checker.Set(h.ctx, subject,
+		Limit{LimitBytes: 10 * gigabyte, ModeID: model.TrafficLimitModeEnforce,
+			PeriodID: model.TrafficPeriodTotal}); err != nil {
+		t.Fatal(err)
+	}
+	h.tunnelBytes["gre-b-1"] = [2]uint64{11 * uint64(gigabyte), 0}
+
+	// The trigger refuses only an update that writes a disabled stamp, which is
+	// exactly the enforcement write.
+	mustExec(t, h.checker.deps.DB, `CREATE TABLE quota_fail_stamp (fail INTEGER NOT NULL)`)
+	mustExec(t, h.checker.deps.DB, `INSERT INTO quota_fail_stamp VALUES (1)`)
+	mustExec(t, h.checker.deps.DB, `
+		CREATE TRIGGER quota_fail_stamp_update BEFORE UPDATE ON TrafficQuota
+		WHEN NEW.QuotaDisabledDate IS NOT NULL
+			AND (SELECT fail FROM quota_fail_stamp) = 1
+		BEGIN SELECT RAISE(ABORT, 'stamp write refused'); END`)
+
+	h.checker.Sweep(h.ctx)
+
+	if got := atomic.LoadInt64(&h.stopTotal); got != 0 {
+		t.Fatalf("the tunnel was stopped although its enforcement stamp could not be written: %d", got)
+	}
+	if got := atomic.LoadInt64(&h.onLimitTotal); got != 0 {
+		t.Fatalf("a notification fired although the enforcement stamp could not be written: %d", got)
+	}
+	if status := h.checker.TunnelStatus(1); status == nil || status.Stopped {
+		t.Fatalf("a failed stamp made the status claim the tunnel was stopped: %+v", status)
+	}
+
+	// Let the write through: the next sweep enforces exactly once.
+	mustExec(t, h.checker.deps.DB, `UPDATE quota_fail_stamp SET fail = 0`)
+	h.checker.Sweep(h.ctx)
+
+	if got := atomic.LoadInt64(&h.stopTotal); got != 1 {
+		t.Fatalf("the recovered sweep stopped the tunnel %d times, want once", got)
+	}
+	if got := atomic.LoadInt64(&h.onLimitTotal); got != 1 {
+		t.Fatalf("the recovered sweep notified %d times, want once", got)
+	}
+}
+
+// Changing the period is one operation: the new window is written before the
+// subject is started again. If the write fails nothing has moved — the subject
+// is not running against a row that still says the old window.
+func TestChangingThePeriodDoesNotStartIfTheWindowCannotBeWritten(t *testing.T) {
+	h := newHarness(t)
+	h.tunnelBytes["gre-b-1"] = [2]uint64{0, 0}
+	subject := Subject{ScopeID: model.QuotaScopeTunnel, TunnelID: 1}
+	monthly := Limit{LimitBytes: 5 * gigabyte, ModeID: model.TrafficLimitModeEnforce,
+		PeriodID: model.TrafficPeriodMonthly}
+	if err := h.checker.Set(h.ctx, subject, monthly); err != nil {
+		t.Fatal(err)
+	}
+	h.tunnelBytes["gre-b-1"] = [2]uint64{6 * uint64(gigabyte), 0}
+	h.checker.Sweep(h.ctx)
+	if len(h.stops) != 1 {
+		t.Fatalf("the monthly limit did not stop the tunnel: %v", h.stops)
+	}
+
+	// Refuse every write to the quota row, so the window change cannot be
+	// recorded.
+	mustExec(t, h.checker.deps.DB, `
+		CREATE TRIGGER quota_fail_update BEFORE UPDATE ON TrafficQuota
+		BEGIN SELECT RAISE(ABORT, 'update refused'); END`)
+
+	daily := Limit{LimitBytes: 5 * gigabyte, ModeID: model.TrafficLimitModeEnforce,
+		PeriodID: model.TrafficPeriodDaily}
+	if err := h.checker.Set(h.ctx, subject, daily); err == nil {
+		t.Fatal("the period change reported success though the window could not be written")
+	}
+	if len(h.starts) != 0 {
+		t.Fatalf("the subject was started even though the window could not be written: %v", h.starts)
+	}
+
+	// The database still holds the old month and its disabled stamp.
+	stored, err := h.checker.load(h.ctx, subject)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored == nil {
+		t.Fatal("the limit row disappeared")
+	}
+	if stored.limit.PeriodID != model.TrafficPeriodMonthly {
+		t.Errorf("the period moved to %d though the write failed", stored.limit.PeriodID)
+	}
+	if stored.quotaDisabled == "" {
+		t.Error("the disabled stamp was lost even though the write failed")
 	}
 }

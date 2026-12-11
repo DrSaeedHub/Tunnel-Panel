@@ -13,6 +13,8 @@ import {
   MAX_FWMARK,
   MAX_QUEUE_LENGTH,
   carriesGreKey,
+  isErspanType,
+  maxGreKeyFor,
   nextGreKeys,
   persistenceKey,
   randomGreKey,
@@ -46,6 +48,10 @@ export function AdvancedSection({
   const { t } = useTranslation()
   const keyOwner = (value: number | null | undefined) =>
     value !== null && value !== undefined ? keyOwners.get(value) : undefined
+  // ERSPAN keeps its session id in ten bits; the other GRE variants use the
+  // full 32-bit key.
+  const keyMax = maxGreKeyFor(form.tunnel_type_id)
+  const keyPlaceholder = isErspanType(form.tunnel_type_id) ? '0-1023' : '2749365187'
 
   return (
     <DisclosurePanel
@@ -71,6 +77,8 @@ export function AdvancedSection({
                         {...props}
                         className="flex-1"
                         inputMode="numeric"
+                        min={0}
+                        max={keyMax}
                         value={form.ikey ?? ''}
                         onChange={(event) => {
                           const value = event.target.value === '' ? null : Number(event.target.value)
@@ -78,7 +86,7 @@ export function AdvancedSection({
                             current ? { ...current, ...nextGreKeys(current, 'ikey', value) } : current,
                           )
                         }}
-                        placeholder="2749365187"
+                        placeholder={keyPlaceholder}
                       />
                       <Button
                         type="button"
@@ -87,7 +95,7 @@ export function AdvancedSection({
                         aria-label={t('tunnelForm.randomKey')}
                         title={t('tunnelForm.randomKey')}
                         onClick={() => {
-                          const value = randomGreKey(usedKeys)
+                          const value = randomGreKey(usedKeys, keyMax)
                           setForm((current) =>
                             current ? { ...current, ikey: value, okey: value } : current,
                           )
@@ -119,6 +127,8 @@ export function AdvancedSection({
                     <TechnicalInput
                       {...props}
                       inputMode="numeric"
+                      min={0}
+                      max={keyMax}
                       value={form.okey ?? ''}
                       onChange={(event) => {
                         const value = event.target.value === '' ? null : Number(event.target.value)
@@ -126,7 +136,7 @@ export function AdvancedSection({
                           current ? { ...current, ...nextGreKeys(current, 'okey', value) } : current,
                         )
                       }}
-                      placeholder="2749365187"
+                      placeholder={keyPlaceholder}
                     />
                     {owner ? (
                       <p className="flex items-start gap-1.5 text-2xs text-warn">

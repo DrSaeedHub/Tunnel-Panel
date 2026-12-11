@@ -18,19 +18,6 @@ import (
 	"github.com/drs/gre-panel/internal/i18n"
 )
 
-// GRE flag bits carried in IFLA_GRE_IFLAGS and IFLA_GRE_OFLAGS. They are
-// restated here rather than imported from the netlink library's nl subpackage
-// so this file depends only on the library's public surface.
-const (
-	greFlagChecksum uint16 = 0x8000
-	greFlagKey      uint16 = 0x2000
-	greFlagSequence uint16 = 0x1000
-)
-
-// tosInherit is the value the kernel uses for "copy the inner TOS", which
-// iproute2 spells "inherit".
-const tosInherit uint8 = 1
-
 // Netlink is the primary LinkManager (§8.1). It talks to the kernel directly,
 // so it spawns no process, returns typed errors, and cannot be confused by a
 // change in the output format of a command.
@@ -404,6 +391,14 @@ func (n *Netlink) Get(ctx context.Context, name string) (Link, error) {
 	}
 	converted := convertLink(l)
 	converted.Addresses = listAddresses(l)
+	// A tunnel the library could model but not describe — ERSPAN arrives as a
+	// GenericLink with no IFLA_INFO_DATA — must not be returned with a nil
+	// Tunnel, because verification treats that as fatal. Report it as
+	// unsupported so the fallback re-reads the same interface through `ip -d -j`.
+	if needsIPFallback(converted) {
+		return Link{}, i18n.Errorf(ctx, "%w: the netlink library cannot decode the attributes of a %s tunnel",
+			ErrUnsupported, converted.Kind)
+	}
 	return converted, nil
 }
 
@@ -524,71 +519,6 @@ func flagNames(a *netlink.LinkAttrs) []string {
 		}
 	}
 	return out
-}
-
-// tunnelAttrsOf extracts the tunnel attributes from a link, or nil when the
-// link is not a GRE-family tunnel.
-func tunnelAttrsOf(l netlink.Link) *TunnelAttrs {
-	switch t := l.(type) {
-	case *netlink.Gretun:
-		return greAttrs(t.Local, t.Remote, int(t.Ttl), t.Tos, t.PMtuDisc,
-			t.IKey, t.OKey, t.IFlags, t.OFlags, t.Link, IsIPv6Kind(l.Type()))
-	case *netlink.Gretap:
-		return greAttrs(t.Local, t.Remote, int(t.Ttl), t.Tos, t.PMtuDisc,
-			t.IKey, t.OKey, t.IFlags, t.OFlags, t.Link, IsIPv6Kind(l.Type()))
-	}
-	return nil
-}
-
-func greAttrs(local, remote net.IP, ttl int, tos, pmtudisc uint8,
-	ikey, okey uint32, iflags, oflags uint16, bindIndex uint32, ipv6 bool) *TunnelAttrs {
-
-	attrs := &TunnelAttrs{
-		Local:              ipString(local),
-		Remote:             ipString(remote),
-		Ttl:                ttl,
-		Tos:                tosString(tos),
-		HasInputChecksum:   iflags&greFlagChecksum != 0,
-		HasOutputChecksum:  oflags&greFlagChecksum != 0,
-		HasInputSequence:   iflags&greFlagSequence != 0,
-		HasOutputSequence:  oflags&greFlagSequence != 0,
-		IsPathMtuDiscovery: pmtudisc != 0,
-	}
-	if iflags&greFlagKey != 0 {
-		key := ikey
-		attrs.IKey = &key
-	}
-	if oflags&greFlagKey != 0 {
-		key := okey
-		attrs.OKey = &key
-	}
-	if bindIndex != 0 {
-		if dev, err := netlink.LinkByIndex(int(bindIndex)); err == nil {
-			attrs.BindDevice = dev.Attrs().Name
-		}
-	}
-	if ipv6 {
-		hop := ttl
-		attrs.HopLimit = &hop
-	}
-	return attrs
-}
-
-func ipString(ip net.IP) string {
-	if len(ip) == 0 || ip.IsUnspecified() {
-		return ""
-	}
-	if parsed, ok := netip.AddrFromSlice(ip); ok {
-		return parsed.Unmap().String()
-	}
-	return ip.String()
-}
-
-func tosString(tos uint8) string {
-	if tos == tosInherit || tos == 0 {
-		return "inherit"
-	}
-	return "0x" + strconv.FormatUint(uint64(tos), 16)
 }
 
 func (n *Netlink) Routes(ctx context.Context) ([]Route, error) {

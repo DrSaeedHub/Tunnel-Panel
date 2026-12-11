@@ -46,13 +46,13 @@ func TestBareUDPNetdevUsesTheBareUDPSection(t *testing.T) {
 	}
 }
 
-// TestErspanNetdevCarriesOnlyTheFieldsRuntimeCarries covers CR-012. The
-// runtime path builds ERSPAN with appendErspanArgs + appendCommonTunnelArgs:
-// it sends the endpoints, TTL, TOS and PMTUD, but neither GRE keys nor the
-// checksum, sequence or ignore-DF flags. ERSPAN is therefore created keyless,
-// and persistence must describe the same tunnel or a restart would produce a
-// different unit from the one runtime verified.
-func TestErspanNetdevCarriesOnlyTheFieldsRuntimeCarries(t *testing.T) {
+// TestErspanNetdevCarriesItsGreKeys covers A1B-004. ERSPAN is a GRE variant:
+// the kernel's erspan_validate requires GRE_SEQ|GRE_KEY for v1 and v2, and
+// systemd raises GRE_KEY only when a key is configured and GRE_SEQ only when
+// SerializeTunneledPackets is on. The .netdev must therefore carry the GRE keys
+// just as the GRE netdev does, plus SerializeTunneledPackets, and the runtime
+// argv must agree.
+func TestErspanNetdevCarriesItsGreKeys(t *testing.T) {
 	spec := link.TunnelSpec{
 		Name: "erspan-a-1", Kind: link.KindERSPAN,
 		Local: "203.0.113.10", Remote: "198.51.100.20",
@@ -70,23 +70,46 @@ func TestErspanNetdevCarriesOnlyTheFieldsRuntimeCarries(t *testing.T) {
 	if !strings.Contains(got, "ERSPANVersion=1\n") || !strings.Contains(got, "ERSPANIndex=42\n") {
 		t.Errorf("the v1 ERSPAN netdev is missing its version or index:\n%s", got)
 	}
-	for _, unwanted := range []string{
-		"ERSPANDirection=", "ERSPANHardwareId=",
-		"Key=", "InputKey=", "OutputKey=",
-		"SerializeTunneledPackets=", "IgnoreDontFragment=",
+	for _, want := range []string{
+		"InputKey=11\n", "OutputKey=22\n",
+		"SerializeTunneledPackets=yes\n", "IgnoreDontFragment=yes\n",
 	} {
-		if strings.Contains(got, unwanted) {
-			t.Errorf("the keyless ERSPAN netdev must not contain %q:\n%s", unwanted, got)
+		if !strings.Contains(got, want) {
+			t.Errorf("the ERSPAN netdev is missing %q:\n%s", want, got)
 		}
 	}
+	if strings.Contains(got, "ERSPANDirection=") || strings.Contains(got, "ERSPANHardwareId=") {
+		t.Errorf("a v1 ERSPAN netdev must not carry v2 attributes:\n%s", got)
+	}
 
-	// The unit and the fallback manager run the same argv, so this is the
-	// runtime path as well: no GRE key, checksum, sequence or ignore-DF word.
+	// The unit and the fallback manager run the same argv, so the runtime path
+	// must raise the GRE key and sequence flags too.
 	argv := strings.Join(link.CreateArgs("/sbin/ip", spec), " ")
-	for _, unwanted := range []string{" ikey ", " okey ", " icsum", " ocsum", " iseq", " oseq", "ignore-df"} {
-		if strings.Contains(" "+argv+" ", unwanted) {
-			t.Errorf("the ERSPAN runtime argv must stay keyless, contains %q: %s", unwanted, argv)
+	for _, want := range []string{" seq ", " ikey 11 ", " okey 22 "} {
+		if !strings.Contains(" "+argv+" ", want) {
+			t.Errorf("the ERSPAN runtime argv must raise GRE_SEQ|GRE_KEY, missing %q: %s", want, argv)
 		}
+	}
+}
+
+// TestErspanNetdevSymmetricKey covers the one-key form shared with GRE.
+func TestErspanNetdevSymmetricKey(t *testing.T) {
+	key := 100
+	spec := link.TunnelSpec{
+		Name: "erspan-a-5", Kind: link.KindERSPAN,
+		Ttl: 255, Tos: "inherit",
+		ErspanVersion: intPtr(2),
+		IKey:          u32(uint32(key)), OKey: u32(uint32(key)),
+	}
+	got := renderer().Netdev(spec)
+	if !strings.Contains(got, "Key=100\n") {
+		t.Errorf("a symmetric ERSPAN key must be one Key= line:\n%s", got)
+	}
+	if strings.Contains(got, "InputKey=") || strings.Contains(got, "OutputKey=") {
+		t.Errorf("a symmetric ERSPAN key must not be split:\n%s", got)
+	}
+	if !strings.Contains(got, "SerializeTunneledPackets=yes\n") {
+		t.Errorf("the kernel requires GRE_SEQ for ERSPAN:\n%s", got)
 	}
 }
 

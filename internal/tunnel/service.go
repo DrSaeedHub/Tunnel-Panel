@@ -343,9 +343,10 @@ func (s *Service) ApplyDefaults(ctx context.Context, in *validate.TunnelInput) e
 	if strings.TrimSpace(in.Tos) == "" {
 		in.Tos = s.settings.String("tunnel.default_tos")
 	}
-	// The default key is applied only when creating, and only to the GRE family:
-	// the other kinds (IPIP, SIT, ERSPAN, BareUDP) have no GRE key, so putting one
-	// on them would make the panel verify a field the kernel never carries. On an
+	// The default key is applied only when creating, and only to the GRE
+	// family: IPIP, SIT and BareUDP have no GRE key, and the default is a full
+	// 32-bit value that exceeds ERSPAN's ten-bit key range. Putting one on
+	// them would make the panel verify a field the kernel cannot carry. On an
 	// update, no key is a deliberate instruction — an operator clearing the keys
 	// means it — and putting the default back would silently undo it.
 	if in.TunnelID == 0 && in.IKey == nil && in.OKey == nil && link.IsGREFamilyKind(in.Kind()) {
@@ -875,7 +876,16 @@ func mergedInput(rec Record) validate.TunnelInput {
 		TrafficClass:       derefString(rec.TrafficClass),
 		FlowLabel:          derefString(rec.FlowLabel),
 		AddressPoolID:      rec.AddressPoolID,
-		IsEnabled:          rec.IsEnabled,
+
+		ErspanVersion:    rec.ErspanVersion,
+		ErspanIndex:      rec.ErspanIndex,
+		ErspanDirection:  derefString(rec.ErspanDirection),
+		ErspanHardwareID: rec.ErspanHardwareID,
+		BareUDPPort:      rec.BareUDPPort,
+		BareUDPSrcPort:   rec.BareUDPSrcPort,
+		BareUDPEtherType: derefString(rec.BareUDPEtherType),
+
+		IsEnabled: rec.IsEnabled,
 
 		MonitorIntervalSeconds:     rec.MonitorIntervalSeconds,
 		MonitorTimeoutSeconds:      rec.MonitorTimeoutSeconds,

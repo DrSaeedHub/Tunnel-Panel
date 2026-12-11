@@ -18,8 +18,10 @@ import (
 
 // Numeric bounds of §7.3.
 const (
-	MaxTtl          = 255
-	MaxGreKey       = 4294967295
+	MaxTtl    = 255
+	MaxGreKey = 4294967295
+	// ERSPAN carries a GRE key but its header reserves only ten bits for it.
+	MaxErspanKey    = 1023
 	MaxFwMark       = 4294967295
 	MaxTunnelNumber = 65535
 	MaxQueueLength  = 1000000
@@ -103,6 +105,7 @@ func validateStatic(ctx context.Context, in TunnelInput, partial bool) *Errors {
 	if !partial || strings.TrimSpace(in.InterfaceName) != "" {
 		validateName(ctx, in, errs)
 	}
+	validateBindDevice(ctx, in, errs)
 	validateEndpoints(ctx, in, errs, partial)
 	validateNumbers(ctx, in, errs, partial)
 	validateAddressSyntax(ctx, in, errs)
@@ -143,6 +146,19 @@ func validateName(ctx context.Context, in TunnelInput, errs *Errors) {
 			i18n.T(ctx, "%q is a device the kernel creates for itself and cannot be used for a tunnel.",
 				in.InterfaceName),
 			map[string]any{"reserved": ReservedInterfaceNames})
+	}
+}
+
+// validateBindDevice checks the optional underlay interface against the same
+// syntactic rules as a tunnel name. It is written into `dev <name>` in the ip
+// argv and into the persisted unit file, so a space, a slash or a name longer
+// than IFNAMSIZ is refused here rather than by the kernel after the fact.
+func validateBindDevice(ctx context.Context, in TunnelInput, errs *Errors) {
+	if strings.TrimSpace(in.BindDevice) == "" {
+		return
+	}
+	if message := InterfaceNameMessage(ctx, in.BindDevice); message != "" {
+		errs.Add("bind_device", CodeInvalidName, message, nil)
 	}
 }
 
@@ -278,11 +294,22 @@ func validateNumbers(ctx context.Context, in TunnelInput, errs *Errors, partial 
 			i18n.T(ctx, `The flow label must be "inherit", a number, or a hexadecimal value such `+
 				`as 0x1f, with no spaces or control characters.`), nil)
 	}
-	if in.IKey != nil && (*in.IKey < 0 || *in.IKey > MaxGreKey) {
-		errs.Add("ikey", CodeInvalidKey, i18n.T(ctx, "A GRE key must be between 0 and %d.", int64(MaxGreKey)), nil)
-	}
-	if in.OKey != nil && (*in.OKey < 0 || *in.OKey > MaxGreKey) {
-		errs.Add("okey", CodeInvalidKey, i18n.T(ctx, "A GRE key must be between 0 and %d.", int64(MaxGreKey)), nil)
+	if in.IsERSPAN() {
+		if in.IKey != nil && (*in.IKey < 0 || *in.IKey > MaxErspanKey) {
+			errs.Add("ikey", CodeInvalidKey,
+				i18n.T(ctx, "An ERSPAN key must be between 0 and %d.", int64(MaxErspanKey)), nil)
+		}
+		if in.OKey != nil && (*in.OKey < 0 || *in.OKey > MaxErspanKey) {
+			errs.Add("okey", CodeInvalidKey,
+				i18n.T(ctx, "An ERSPAN key must be between 0 and %d.", int64(MaxErspanKey)), nil)
+		}
+	} else {
+		if in.IKey != nil && (*in.IKey < 0 || *in.IKey > MaxGreKey) {
+			errs.Add("ikey", CodeInvalidKey, i18n.T(ctx, "A GRE key must be between 0 and %d.", int64(MaxGreKey)), nil)
+		}
+		if in.OKey != nil && (*in.OKey < 0 || *in.OKey > MaxGreKey) {
+			errs.Add("okey", CodeInvalidKey, i18n.T(ctx, "A GRE key must be between 0 and %d.", int64(MaxGreKey)), nil)
+		}
 	}
 	if in.FwMark != nil && (*in.FwMark < 0 || *in.FwMark > MaxFwMark) {
 		errs.Add("fwmark", CodeInvalidFwMark,
@@ -348,8 +375,20 @@ func validateErspan(ctx context.Context, in TunnelInput, errs *Errors) {
 	}
 }
 
-// validateBareUDP checks the BareUDP-only fields.
+// validateBareUDP checks the BareUDP-only fields. iproute2 requires both a
+// destination port and an ethertype, so a BareUDP request without them cannot
+// produce a working interface and is refused here rather than at apply time.
 func validateBareUDP(ctx context.Context, in TunnelInput, errs *Errors) {
+	if in.IsBareUDP() {
+		if in.BareUDPPort == nil {
+			errs.Add("bareudp_port", CodeInvalidBareUDP,
+				i18n.T(ctx, "A BareUDP tunnel needs a destination port between 1 and 65535."), nil)
+		}
+		if strings.TrimSpace(in.BareUDPEtherType) == "" {
+			errs.Add("bareudp_ethertype", CodeInvalidBareUDP,
+				i18n.T(ctx, "A BareUDP tunnel needs an ethertype such as 0x88be."), nil)
+		}
+	}
 	if in.BareUDPPort != nil && (*in.BareUDPPort < 1 || *in.BareUDPPort > 65535) {
 		errs.Add("bareudp_port", CodeInvalidBareUDP,
 			i18n.T(ctx, "The BareUDP port must be between 1 and 65535."), nil)
@@ -614,6 +653,12 @@ func observedSummary(l link.Link) map[string]any {
 // kernel level is (local, remote, ikey, okey), and it collides in either
 // direction.
 func (v *Validator) checkEndpointConflicts(ctx context.Context, in TunnelInput, st State, errs *Errors, result *Result) {
+	// BareUDP has no endpoints and no GRE key. The kernel identifies it by its
+	// destination port, so that is the only tuple that can collide.
+	if in.IsBareUDP() {
+		v.checkBareUDPPortConflicts(ctx, in, st, errs)
+		return
+	}
 	for _, existing := range st.Tunnels {
 		if existing.TunnelID == in.TunnelID {
 			continue
@@ -647,6 +692,50 @@ func (v *Validator) checkEndpointConflicts(ctx context.Context, in TunnelInput, 
 			map[string]any{"interface_name": l.Name, "adopt_path": v.AdoptPath})
 		return
 	}
+}
+
+// checkBareUDPPortConflicts applies §7.5 to BareUDP, whose only identity at the
+// kernel level is the destination port.
+func (v *Validator) checkBareUDPPortConflicts(ctx context.Context, in TunnelInput, st State, errs *Errors) {
+	if in.BareUDPPort == nil {
+		return
+	}
+	for _, existing := range st.Tunnels {
+		if existing.TunnelID == in.TunnelID {
+			continue
+		}
+		if existing.TunnelTypeID != model.TunnelTypeBareUDP || !samePort(in.BareUDPPort, existing.BareUDPPort) {
+			continue
+		}
+		errs.Add("bareudp_port", CodeEndpointConflict,
+			i18n.T(ctx, "The BareUDP port %d is already used by the tunnel %q.",
+				*in.BareUDPPort, existing.InterfaceName),
+			map[string]any{"tunnel_id": existing.TunnelID, "interface_name": existing.InterfaceName})
+		return
+	}
+
+	// The same check against live state, which catches a tunnel created outside
+	// the panel.
+	for _, l := range st.Links {
+		if !link.IsBareUDPKind(l.Kind) || l.Tunnel == nil || l.Name == in.InterfaceName {
+			continue
+		}
+		if l.Tunnel.BareUDPPort == nil || *l.Tunnel.BareUDPPort != int(*in.BareUDPPort) {
+			continue
+		}
+		errs.Add("bareudp_port", CodeEndpointConflict,
+			i18n.T(ctx, "The BareUDP port %d is already used by the interface %q on this system, "+
+				"though the panel does not manage it.", *in.BareUDPPort, l.Name),
+			map[string]any{"interface_name": l.Name, "adopt_path": v.AdoptPath})
+		return
+	}
+}
+
+func samePort(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 func keyPtr(v *uint32) *int64 {

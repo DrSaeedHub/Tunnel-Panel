@@ -100,6 +100,13 @@ func appendPlainTunnelArgs(argv []string, spec TunnelSpec) []string {
 // The keywords are the ones iproute2's link_gre.c actually accepts:
 // erspan_ver, erspan (v1 session index), erspan_dir and erspan_hwid. The v2
 // format has no session index, so a configured index is not sent for it.
+//
+// ERSPAN is still a GRE tunnel, and the kernel's erspan_validate requires the
+// GRE sequence and key flags (flags == GRE_SEQ|GRE_KEY) for v1 and v2. Those
+// flags are raised by iproute2's `seq` and `key`/`ikey`/`okey` words, so they
+// are always sent. `iseq`/`oseq` are boolean in link_gre.c — they carry no key
+// of their own — so an asymmetric pair is spelled `seq ikey <in> okey <out>`,
+// which raises GRE_SEQ and GRE_KEY on both directions.
 func appendErspanArgs(argv []string, spec TunnelSpec) []string {
 	version := 0
 	if spec.ErspanVersion != nil {
@@ -120,7 +127,31 @@ func appendErspanArgs(argv []string, spec TunnelSpec) []string {
 			argv = append(argv, "erspan", strconv.Itoa(*spec.ErspanIndex))
 		}
 	}
+	argv = appendErspanSequenceAndKey(argv, spec)
 	return appendCommonTunnelArgs(argv, spec)
+}
+
+// appendErspanSequenceAndKey raises GRE_SEQ and GRE_KEY for an ERSPAN tunnel.
+// The keys come from the specification's GRE keys; an absent key is treated as
+// the kernel's zero, which still satisfies the "key flag is set" requirement.
+func appendErspanSequenceAndKey(argv []string, spec TunnelSpec) []string {
+	var inKey, outKey uint32
+	if spec.IKey != nil {
+		inKey = *spec.IKey
+	}
+	if spec.OKey != nil {
+		outKey = *spec.OKey
+	}
+
+	argv = append(argv, "seq")
+	if inKey == outKey {
+		// `key` sets both directions to the same value and raises GRE_KEY on
+		// both, which is the symmetric form iproute2 prints back.
+		return append(argv, "key", strconv.FormatUint(uint64(inKey), 10))
+	}
+	return append(argv,
+		"ikey", strconv.FormatUint(uint64(inKey), 10),
+		"okey", strconv.FormatUint(uint64(outKey), 10))
 }
 
 // appendBareUDPArgs builds the `ip link add` form for BareUDP.

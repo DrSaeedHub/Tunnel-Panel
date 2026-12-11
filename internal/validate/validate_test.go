@@ -421,6 +421,9 @@ func TestErspanBoundsAreCoupledToTheVersion(t *testing.T) {
 		in := validInput()
 		in.TunnelTypeID = model.TunnelTypeERSPAN
 		in.InterfaceName = "erspan-a-1"
+		// ERSPAN keys have their own, much smaller range; the GRE fixture's
+		// 32-bit key would be refused for a reason unrelated to this test.
+		in.IKey, in.OKey = nil, nil
 		return in
 	}
 
@@ -473,6 +476,7 @@ func TestErspanAndBareUDPBoundaries(t *testing.T) {
 	erspan := validInput()
 	erspan.TunnelTypeID = model.TunnelTypeERSPAN
 	erspan.InterfaceName = "erspan-a-1"
+	erspan.IKey, erspan.OKey = nil, nil
 	erspan.ErspanVersion = i64(2)
 	erspan.ErspanDirection = "ingress"
 	erspan.ErspanHardwareID = i64(MaxErspanHardwareID)
@@ -488,6 +492,53 @@ func TestErspanAndBareUDPBoundaries(t *testing.T) {
 	bare.BareUDPEtherType = "0x88be"
 	if errs := ValidateStatic(bare); !errs.Empty() {
 		t.Fatalf("boundary BareUDP values were refused: %+v", errs.Fields)
+	}
+}
+
+// ERSPAN carries a GRE key like the GRE family, but the ERSPAN header only has
+// ten bits for it, so its range is 0..1023 rather than the full 32-bit GRE
+// range. A larger value would be truncated by the kernel or refused by
+// iproute2 after the tunnel had already been recorded.
+func TestErspanKeysAreLimitedToTenBits(t *testing.T) {
+	erspan := func() TunnelInput {
+		in := validInput()
+		in.TunnelTypeID = model.TunnelTypeERSPAN
+		in.InterfaceName = "erspan-a-1"
+		in.ErspanVersion = i64(1)
+		in.ErspanIndex = i64(42)
+		return in
+	}
+
+	for _, key := range []int64{0, 1023} {
+		in := erspan()
+		in.IKey, in.OKey = i64(key), i64(key)
+		if errs := ValidateStatic(in); !errs.Empty() {
+			t.Errorf("ERSPAN key %d was refused: %+v", key, errs.Fields)
+		}
+	}
+
+	for _, tc := range []struct {
+		name  string
+		ikey  *int64
+		okey  *int64
+		field string
+	}{
+		{"inbound key above 1023", i64(1024), i64(1024), "ikey"},
+		{"outbound key above 1023", i64(42), i64(1024), "okey"},
+		{"negative key", i64(-1), i64(0), "ikey"},
+	} {
+		in := erspan()
+		in.IKey, in.OKey = tc.ikey, tc.okey
+		if errs := ValidateStatic(in); !errs.Has(tc.field) {
+			t.Errorf("%s was accepted: %+v", tc.name, errs.Fields)
+		}
+	}
+
+	// The same values remain valid for the GRE family, whose key is 32 bits.
+	gre := validInput()
+	gre.IKey, gre.OKey = i64(4294967295), i64(4294967295)
+	if errs := ValidateStatic(gre); !errs.Empty() {
+		t.Fatalf("a 32-bit GRE key was refused: %+v", errs.Fields)
 	}
 }
 
@@ -741,6 +792,135 @@ func TestUnknownPoolIsRefused(t *testing.T) {
 	in.AddressPoolID = i64(1)
 	_, err = v.Validate(context.Background(), in)
 	expectCode(t, err, "address_pool_id", CodeUnknownPool)
+}
+
+// BareUDP has no endpoints and no GRE key: the kernel tells two of them apart
+// by their destination port. Comparing the endpoint tuple therefore reported a
+// collision between two BareUDP tunnels that carry different ports and may
+// coexist, while saying nothing about the one attribute that really collides.
+func TestBareUDPConflictsAreDecidedByTheDestinationPort(t *testing.T) {
+	bare := func(port int64) TunnelInput {
+		in := validInput()
+		in.TunnelTypeID = model.TunnelTypeBareUDP
+		in.InterfaceName = "bareudp-a-1"
+		in.IKey, in.OKey = nil, nil
+		in.BareUDPPort = i64(port)
+		in.BareUDPEtherType = "0x88be"
+		return in
+	}
+
+	otherPort := i64(4557)
+	repo := &fakeRepo{tunnels: []ExistingTunnel{{
+		TunnelID: 9, TunnelTypeID: model.TunnelTypeBareUDP, InterfaceName: "bareudp-a-9",
+		LocalEndpoint: "203.0.113.10", RemoteEndpoint: "198.51.100.20",
+		BareUDPPort: otherPort,
+	}}}
+	v, _ := newValidator(t, repo, nil)
+	if _, err := v.Validate(context.Background(), bare(4556)); err != nil {
+		t.Fatalf("two BareUDP tunnels with different ports were reported as a conflict: %v", err)
+	}
+
+	samePort := i64(4556)
+	repo.tunnels[0].BareUDPPort = samePort
+	v, _ = newValidator(t, repo, nil)
+	_, err := v.Validate(context.Background(), bare(4556))
+	expectCode(t, err, "bareudp_port", CodeEndpointConflict)
+
+	links := link.NewFakeWithHost()
+	livePort := 4557
+	links.AddLink(link.Link{
+		Name: "bareudp-legacy", Kind: link.KindBareUDP, Index: 8,
+		Tunnel: &link.TunnelAttrs{BareUDPPort: &livePort},
+	})
+	v, _ = newValidator(t, nil, nil)
+	v.Links = links
+	if _, err := v.Validate(context.Background(), bare(4556)); err != nil {
+		t.Fatalf("a live BareUDP tunnel with a different port was reported as a conflict: %v", err)
+	}
+
+	livePort = 4556
+	links.Reset()
+	links.AddLink(link.Link{
+		Name: "bareudp-legacy", Kind: link.KindBareUDP, Index: 8,
+		Tunnel: &link.TunnelAttrs{BareUDPPort: &livePort},
+	})
+	_, err = v.Validate(context.Background(), bare(4556))
+	expectCode(t, err, "bareudp_port", CodeEndpointConflict)
+}
+
+// iproute2 cannot create a BareUDP tunnel without a destination port and an
+// ethertype: both are mandatory arguments of `ip link add`. The panel treated
+// them as optional, stored a row without them, and the apply then failed with
+// an iproute2 error instead of a field-level answer the operator can act on.
+func TestBareUDPRequiresADestinationPortAndEthertype(t *testing.T) {
+	bare := func() TunnelInput {
+		in := validInput()
+		in.TunnelTypeID = model.TunnelTypeBareUDP
+		in.InterfaceName = "bareudp-a-1"
+		in.IKey, in.OKey = nil, nil
+		in.BareUDPPort = i64(4556)
+		in.BareUDPSrcPort = i64(0)
+		in.BareUDPEtherType = "0x88be"
+		return in
+	}
+
+	if errs := ValidateStatic(bare()); !errs.Empty() {
+		t.Fatalf("a complete BareUDP request was refused: %+v", errs.Fields)
+	}
+
+	missingPort := bare()
+	missingPort.BareUDPPort = nil
+	if errs := ValidateStatic(missingPort); !errs.Has("bareudp_port") {
+		t.Fatalf("a BareUDP request without a destination port was accepted: %+v", errs.Fields)
+	}
+
+	missingEtherType := bare()
+	missingEtherType.BareUDPEtherType = ""
+	if errs := ValidateStatic(missingEtherType); !errs.Has("bareudp_ethertype") {
+		t.Fatalf("a BareUDP request without an ethertype was accepted: %+v", errs.Fields)
+	}
+
+	for _, tc := range []struct {
+		name  string
+		port  *int64
+		ether string
+		field string
+	}{
+		{"port zero", i64(0), "0x88be", "bareudp_port"},
+		{"port above 65535", i64(65536), "0x88be", "bareudp_port"},
+		{"ethertype without the 0x prefix", i64(4556), "88be", "bareudp_ethertype"},
+		{"ethertype name instead of hex", i64(4556), "ip", "bareudp_ethertype"},
+	} {
+		in := bare()
+		in.BareUDPPort, in.BareUDPEtherType = tc.port, tc.ether
+		if errs := ValidateStatic(in); !errs.Has(tc.field) {
+			t.Errorf("%s was accepted: %+v", tc.name, errs.Fields)
+		}
+	}
+}
+
+// bind_device becomes `dev <name>` in the ip argv and in the persisted unit,
+// so it has to obey the same IFNAMSIZ and character rules as an interface name.
+// A space there would split the command; a slash or an over-long name would be
+// refused by the kernel long after the tunnel was recorded as applied.
+func TestBindDeviceIsValidatedAsAnInterfaceName(t *testing.T) {
+	valid := []string{"", "eth0", "enp0s3", "a_b-c.1", "abcdefghijklmno"}
+	for _, device := range valid {
+		in := validInput()
+		in.BindDevice = device
+		if errs := ValidateStatic(in); errs.Has("bind_device") {
+			t.Errorf("bind_device %q was refused: %+v", device, errs.Fields)
+		}
+	}
+
+	invalid := []string{"eth 0", "eth\t0", "a/b", "abcdefghijklmnop", "-lead", ".lead", "gre$1"}
+	for _, device := range invalid {
+		in := validInput()
+		in.BindDevice = device
+		if errs := ValidateStatic(in); !errs.Has("bind_device") {
+			t.Errorf("bind_device %q was accepted", device)
+		}
+	}
 }
 
 // ------------------------------------------------------------------ §7.6 MTU

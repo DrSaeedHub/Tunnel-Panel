@@ -243,9 +243,12 @@ func join(argv []string) string {
 // UnitArg renders one argv word in systemd's ExecStart syntax. A word with a
 // space stays one argument, a newline or other control character cannot end the
 // directive, and % is doubled because systemd expands specifiers in unquoted
-// words and inside quotes alike.
+// words and inside quotes alike. $ is doubled too: systemd expands $VAR and
+// ${VAR} in ExecStart, so a literal dollar from a data field would otherwise be
+// substituted rather than passed through.
 func UnitArg(arg string) string {
 	arg = strings.ReplaceAll(arg, "%", "%%")
+	arg = strings.ReplaceAll(arg, "$", "$$")
 
 	needsQuoting := arg == ""
 	for _, r := range arg {

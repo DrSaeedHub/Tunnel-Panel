@@ -884,10 +884,19 @@ func (t *Iptables) Counters(ctx context.Context) (map[int64]Counter, error) {
 	// IPv6 traffic is counted by ip6tables' own accounting rules, and a quota
 	// read from IPv4 alone reports every IPv6 direction as zero. A host without
 	// ip6tables has nothing to merge, which is not a failure.
+	//
+	// ipv6Available only proves the binaries exist, so a broken ip6tables-save
+	// must not discard the IPv4 figures already read: a partial answer is worth
+	// more than none, and the panel would otherwise report every quota as zero.
+	// The failure is returned beside the IPv4 counters so a caller can keep the
+	// figures and still say what went unread.
 	if t.ipv6Available() {
 		res6, err := t.Runner.Run(ctx, []string{t.save6Bin(), "-c", "-t", "filter"})
 		if err != nil {
-			return nil, i18n.Errorf(ctx, "reading the panel's IPv6 counters: %w", err)
+			return counters, &PartialCountersError{
+				Family: FamilyIPv6,
+				Err:    i18n.Errorf(ctx, "reading the panel's IPv6 counters: %w", err),
+			}
 		}
 		mergeCounters(counters, ParseIptablesCounters(res6.Stdout))
 	}

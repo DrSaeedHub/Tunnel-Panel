@@ -7,6 +7,7 @@ import { PreferencesProvider } from '@/providers/PreferencesProvider'
 import { ToastProvider } from '@/providers/ToastProvider'
 import { TooltipProvider } from '@/components/ui/overlay'
 import { TunnelSide, TunnelType } from '@/lib/types'
+import { MAX_ERSPAN_KEY } from './tunnelForm/model'
 
 vi.mock('@/lib/api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api')
@@ -85,14 +86,14 @@ describe('toPatch', () => {
     expect(patch.address_pool_id).toBe(1)
   })
 
-  it('sends the tunnel number, which picks the subnet and renders the name', () => {
-    expect(toPatch(form(), false).tunnel_number).toBe(2)
+  it('does not send the stored tunnel number, which would pin a changed pool to the old slot', () => {
+    expect(toPatch(form(), false).tunnel_number).toBeUndefined()
   })
 
-  it('still asks the panel to allocate when the form holds no addresses', () => {
+  it('sends an explicit empty list so a pool change allocates a fresh subnet', () => {
     const patch = toPatch(form({ addresses: [], tunnel_number: null }), false)
 
-    expect(patch.addresses).toBeUndefined()
+    expect(patch.addresses).toEqual([])
     expect(patch.tunnel_number).toBeUndefined()
     expect(patch.address_pool_id).toBe(1)
   })
@@ -109,7 +110,14 @@ describe('toPatch', () => {
       form({ addresses: [{ address: '', prefix_length: 30, is_primary: true }] }),
       false,
     )
-    expect(patch.addresses).toBeUndefined()
+    expect(patch.addresses).toEqual([])
+  })
+
+  it('treats ERSPAN as a GRE-keyed type', () => {
+    const patch = toPatch(form({ tunnel_type_id: TunnelType.ERSPAN, ikey: 7, okey: 7 }), false)
+
+    expect(patch.ikey).toBe(7)
+    expect(patch.okey).toBe(7)
   })
 
   it('sends the advanced limits the form edits', () => {
@@ -199,6 +207,17 @@ describe('resetting type-specific fields', () => {
     expect(next.bareudp_port).toBe(4789)
   })
 
+  it('redraws a 32-bit key that ERSPAN cannot carry', () => {
+    const next = resetTypeSpecificFields(
+      form({ tunnel_type_id: TunnelType.GRE, ikey: 424242, okey: 424242 }),
+      TunnelType.ERSPAN,
+    )
+
+    expect(next.ikey).toBeGreaterThanOrEqual(0)
+    expect(next.ikey).toBeLessThanOrEqual(MAX_ERSPAN_KEY)
+    expect(next.okey).toBe(next.ikey)
+  })
+
   it('moves both keys together only while they are equal', () => {
     expect(nextGreKeys({ ikey: 1, okey: 1 }, 'ikey', 5)).toEqual({ ikey: 5, okey: 5 })
     expect(nextGreKeys({ ikey: 1, okey: 1 }, 'okey', 5)).toEqual({ ikey: 5, okey: 5 })
@@ -246,6 +265,14 @@ describe('the GRE key a new tunnel starts with', () => {
     expect(randomGreKey(used)).toBe(free)
     vi.mocked(crypto.getRandomValues).mockRestore()
     void original
+  })
+
+  it('draws an ERSPAN key inside its ten-bit range', () => {
+    for (let i = 0; i < 200; i++) {
+      const key = randomGreKey(new Set<number>(), MAX_ERSPAN_KEY)
+      expect(key).toBeGreaterThanOrEqual(1)
+      expect(key).toBeLessThanOrEqual(MAX_ERSPAN_KEY)
+    }
   })
 })
 

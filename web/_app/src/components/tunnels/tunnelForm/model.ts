@@ -10,20 +10,36 @@ export const MAX_FWMARK = 4294967295
 export const MAX_QUEUE_LENGTH = 1000000
 export const MAX_HOP_LIMIT = 255
 export const MAX_ENCAP_LIMIT = 255
+export const MAX_GRE_KEY = 4294967295
+// ERSPAN carries its session id in the low ten bits of the GRE key.
+export const MAX_ERSPAN_KEY = 1023
 
 export const IPV6_TUNNEL_TYPES: number[] = [TunnelType.IP6GRE, TunnelType.IP6GRETAP]
 export const ERSPAN_TUNNEL_TYPES: number[] = [TunnelType.ERSPAN]
 export const BAREUDP_TUNNEL_TYPES: number[] = [TunnelType.BAREUDP]
 
+// ERSPAN is a GRE variant: the kernel requires the GRE key (and sequence) on
+// its ERSPAN interface, so it belongs to the GRE family here even though it has
+// fields of its own.
 export const GRE_TUNNEL_TYPES: number[] = [
   TunnelType.GRE,
   TunnelType.GRETAP,
   TunnelType.IP6GRE,
   TunnelType.IP6GRETAP,
+  TunnelType.ERSPAN,
 ]
 
 export function carriesGreKey(typeID: number): boolean {
   return GRE_TUNNEL_TYPES.includes(typeID)
+}
+
+export function isErspanType(typeID: number): boolean {
+  return ERSPAN_TUNNEL_TYPES.includes(typeID)
+}
+
+/** The largest GRE key the given tunnel type accepts. */
+export function maxGreKeyFor(typeID: number): number {
+  return isErspanType(typeID) ? MAX_ERSPAN_KEY : MAX_GRE_KEY
 }
 
 export const TYPE_SPECIFIC_FIELDS = new Set([
@@ -113,11 +129,25 @@ export interface MonitorOverrides {
 export type FormState = TunnelInput & MonitorOverrides
 export type FormSet = <K extends keyof FormState>(key: K, value: FormState[K]) => void
 
-export function resetTypeSpecificFields(form: FormState, typeID: number): FormState {
+export function resetTypeSpecificFields(
+  form: FormState,
+  typeID: number,
+  used?: Set<number>,
+): FormState {
   const next: FormState = { ...form, tunnel_type_id: typeID }
   for (const field of TYPE_SPECIFIC_FIELDS) {
     if (!typeSpecificFieldApplies(field, typeID)) {
       ;(next as unknown as Record<string, unknown>)[field] = TYPE_SPECIFIC_DEFAULTS[field]
+    }
+  }
+  // A key drawn for a 32-bit GRE variant can lie outside ERSPAN's ten-bit
+  // session id. Redraw rather than send a key the new type refuses.
+  if (isErspanType(typeID)) {
+    const inRange = (key: number | null) => key !== null && key >= 0 && key <= MAX_ERSPAN_KEY
+    if (!inRange(next.ikey) || !inRange(next.okey)) {
+      const key = randomGreKey(used, MAX_ERSPAN_KEY)
+      next.ikey = key
+      next.okey = key
     }
   }
   return next
@@ -161,7 +191,9 @@ export function defaultsFrom(settings: Record<string, unknown>, used?: Set<numbe
     typeof settings[key] === 'string' ? (settings[key] as string) : fallback
 
   const defaultType = number('tunnel.default_type', TunnelType.GRE)
-  const key = carriesGreKey(defaultType) ? randomGreKey(used) : null
+  const key = carriesGreKey(defaultType)
+    ? randomGreKey(used, maxGreKeyFor(defaultType))
+    : null
 
   return {
     ...blankOverrides(),
@@ -300,17 +332,21 @@ export function toPatch(form: FormState, manual: boolean): Record<string, unknow
 
   if (form.interface_name) patch.interface_name = form.interface_name
 
+  // The API distinguishes a field it never received from one sent as an empty
+  // list: the first keeps the tunnel's stored addresses, the second asks the
+  // allocator to pick a fresh subnet. Omitting `addresses` when the list was
+  // empty meant changing the pool (or switching manual addressing back to
+  // automatic) kept the old subnet. Send the list every time, empty included.
+  const addresses = form.addresses.filter((address) => address.address)
+  patch.addresses = addresses
   if (manual) {
     patch.address_pool_id = null
-    patch.addresses = form.addresses.filter((address) => address.address)
-  } else {
-    if (form.address_pool_id !== null) patch.address_pool_id = form.address_pool_id
-    const explicit = form.addresses.filter((address) => address.address)
-    if (explicit.length > 0) patch.addresses = explicit
-    if (form.tunnel_number !== null && form.tunnel_number !== undefined) {
-      patch.tunnel_number = form.tunnel_number
-    }
+  } else if (form.address_pool_id !== null) {
+    patch.address_pool_id = form.address_pool_id
   }
+  // In automatic mode the allocator chooses the tunnel number. Sending the one
+  // the tunnel already had would ask a changed pool for the old slot, so it is
+  // left out and the pool allocates afresh.
 
   patch.monitor_interval_seconds = form.monitor_interval_seconds
   patch.monitor_timeout_seconds = form.monitor_timeout_seconds
@@ -324,12 +360,15 @@ export function toPatch(form: FormState, manual: boolean): Record<string, unknow
   return patch
 }
 
-export function randomGreKey(used: Set<number> = new Set()): number {
+export function randomGreKey(used: Set<number> = new Set(), max?: number): number {
   const buffer = new Uint32Array(1)
+  // ERSPAN's session id is ten bits; other GRE variants take the full 32-bit
+  // space. Zero is never drawn: it reads as "no key".
+  const limit = max !== undefined && max < MAX_GRE_KEY ? max : null
   for (let attempt = 0; attempt < 32; attempt++) {
     crypto.getRandomValues(buffer)
-    const value = buffer[0] === 0 ? 1 : buffer[0]
+    const value = limit === null ? (buffer[0] === 0 ? 1 : buffer[0]) : (buffer[0] % limit) + 1
     if (!used.has(value)) return value
   }
-  return buffer[0] || 1
+  return limit === null ? buffer[0] || 1 : 1
 }

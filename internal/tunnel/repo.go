@@ -295,11 +295,13 @@ func (r *Repo) ExistingTunnels(ctx context.Context) ([]validate.ExistingTunnel, 
 	for _, rec := range records {
 		existing := validate.ExistingTunnel{
 			TunnelID:       rec.TunnelID,
+			TunnelTypeID:   rec.TunnelTypeID,
 			InterfaceName:  rec.InterfaceName,
 			LocalEndpoint:  rec.LocalEndpoint,
 			RemoteEndpoint: rec.RemoteEndpoint,
 			IKey:           rec.IKey,
 			OKey:           rec.OKey,
+			BareUDPPort:    rec.BareUDPPort,
 		}
 		for _, a := range rec.Addresses {
 			existing.Addresses = append(existing.Addresses, validate.AddressInput{

@@ -289,9 +289,17 @@ func (p *prober) receive(ctx context.Context, conn PacketConn) error {
 		case ReplyEcho:
 			rtt := now.Sub(reply.SentAt)
 			if rtt < 0 {
-				// The echoed timestamp cannot be in the future; if it is, the
-				// payload was not one of ours after all.
-				continue
+				// The echoed timestamp can be a little ahead of this clock
+				// because the two ends are not synchronised. parsePayload
+				// allows that skew, so a negative round trip here means the
+				// reply is still ours: fall back to when the probe was sent
+				// locally rather than counting a valid answer as a loss.
+				if sentAt, ok := p.window.SentAt(reply.Sequence); ok {
+					rtt = now.Sub(sentAt)
+				}
+				if rtt < 0 {
+					continue
+				}
 			}
 			p.window.Reply(reply.Sequence, rtt, now)
 		default:

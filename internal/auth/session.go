@@ -15,6 +15,12 @@ var (
 	ErrSessionExpired = errors.New("session has reached its maximum lifetime")
 )
 
+// revokedGeneration marks a family that has been ended, either because a token
+// from an older generation was presented (theft) or because the operator signed
+// out. No issued token carries it, so every presentation mismatches and the
+// whole family stays refused until it is pruned at its absolute expiry.
+const revokedGeneration int64 = -1
+
 // refreshFamily is one refresh-token lineage. Generation identifies the one
 // token that may be exchanged next; absolute bounds the lineage's whole life.
 type refreshFamily struct {
@@ -84,10 +90,43 @@ func (st *sessionStore) rotate(id string, presented int64, absolute time.Time, f
 		return SessionRef{}, ErrSessionExpired
 	}
 	if presented != family.generation {
+		// A token from an older generation was presented after the family had
+		// rotated. That is what theft looks like: the victim and the thief
+		// cannot both hold the current token. End the whole family rather than
+		// only refusing this one token, so the successor the thief may already
+		// hold stops working too (CR-005).
+		family.generation = revokedGeneration
 		return SessionRef{}, ErrRefreshReused
 	}
 	family.generation++
 	return SessionRef{ID: id, Generation: family.generation, AbsoluteExpiry: family.absolute}, nil
+}
+
+// revoke ends a family without exchanging a token, which is what sign-out does.
+// The tombstone is kept until the family's absolute expiry so that the signed
+// token itself cannot start a new family as though the panel had restarted
+// (A3-006).
+func (st *sessionStore) revoke(id string, absolute time.Time, fallback time.Duration) {
+	now := st.now()
+	if absolute.IsZero() {
+		absolute = now.Add(fallback)
+	}
+	if !absolute.After(now) {
+		return // Nothing left to revoke.
+	}
+
+	st.mu.Lock()
+	defer st.mu.Unlock()
+
+	if family, known := st.families[id]; known {
+		if family.absolute.After(absolute) {
+			absolute = family.absolute
+		}
+		family.generation = revokedGeneration
+		family.absolute = absolute
+		return
+	}
+	st.families[id] = &refreshFamily{generation: revokedGeneration, absolute: absolute}
 }
 
 func (st *sessionStore) pruneLocked(now time.Time) {
@@ -141,4 +180,28 @@ func (s *Service) RefreshSession(ctx context.Context, raw string) (
 		return nil, "", time.Time{}, "", time.Time{}, err
 	}
 	return user, access, accessExpiry, refresh, refreshExpiry, nil
+}
+
+// RevokeRefresh ends the refresh family a token belongs to, so neither that
+// token nor any successor minted from it can be exchanged again. Sign-out uses
+// it: clearing the cookies alone leaves a copied refresh token working until
+// its absolute lifetime runs out (A3-006).
+//
+// A token that is already malformed or expired has nothing to revoke, so this
+// reports no error: sign-out must not fail because the browser held a stale
+// cookie.
+func (s *Service) RevokeRefresh(raw string) {
+	claims, err := s.signer.Parse(raw, UseRefresh)
+	if err != nil {
+		return
+	}
+	id := claims.SessionID
+	if id == "" {
+		id = "legacy:" + claims.ID
+	}
+	absolute := time.Time{}
+	if claims.AbsoluteExpiry > 0 {
+		absolute = time.Unix(claims.AbsoluteExpiry, 0)
+	}
+	s.sessions.revoke(id, absolute, s.absoluteSessionTTL())
 }

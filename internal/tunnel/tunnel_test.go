@@ -316,6 +316,85 @@ func TestUpdateThatChangesAnEndpointNeedsConfirmation(t *testing.T) {
 	}
 }
 
+// The type-specific fields used to be dropped when an update wrote the row
+// back: mergedInput copied the GRE columns but not the ERSPAN or BareUDP ones,
+// so editing a display name silently cleared the version, index, direction,
+// hardware identifier, port, source port and ethertype. The next apply then
+// built the tunnel without them.
+func TestUpdateKeepsErspanAndBareUDPFields(t *testing.T) {
+	t.Run("erspan", func(t *testing.T) {
+		h := newHarness(t)
+		ctx := context.Background()
+
+		version, index := int64(1), int64(42)
+		req := request()
+		req.TunnelInput.TunnelTypeID = model.TunnelTypeERSPAN
+		req.TunnelInput.InterfaceName = "erspan-a-1"
+		req.ErspanVersion = &version
+		req.ErspanIndex = &index
+		req.ErspanDirection = "ingress"
+
+		created := h.mustCreate(t, req)
+
+		update := request()
+		update.TunnelInput = mergedInput(created.Tunnel)
+		update.DisplayName = "renamed"
+		if _, err := h.service.Update(ctx, created.Tunnel.TunnelID, update); err != nil {
+			t.Fatalf("the update failed: %v", err)
+		}
+
+		stored, err := h.repo.ByID(ctx, created.Tunnel.TunnelID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.ErspanVersion == nil || *stored.ErspanVersion != version {
+			t.Errorf("erspan version = %v, want %d", stored.ErspanVersion, version)
+		}
+		if stored.ErspanIndex == nil || *stored.ErspanIndex != index {
+			t.Errorf("erspan index = %v, want %d", stored.ErspanIndex, index)
+		}
+		if stored.ErspanDirection == nil || *stored.ErspanDirection != "ingress" {
+			t.Errorf("erspan direction = %v, want ingress", stored.ErspanDirection)
+		}
+	})
+
+	t.Run("bareudp", func(t *testing.T) {
+		h := newHarness(t)
+		ctx := context.Background()
+
+		port, srcPort := int64(4556), int64(4557)
+		req := request()
+		req.TunnelInput.TunnelTypeID = model.TunnelTypeBareUDP
+		req.TunnelInput.InterfaceName = "bareudp-a-1"
+		req.BareUDPPort = &port
+		req.BareUDPSrcPort = &srcPort
+		req.BareUDPEtherType = "0x88be"
+
+		created := h.mustCreate(t, req)
+
+		update := request()
+		update.TunnelInput = mergedInput(created.Tunnel)
+		update.DisplayName = "renamed"
+		if _, err := h.service.Update(ctx, created.Tunnel.TunnelID, update); err != nil {
+			t.Fatalf("the update failed: %v", err)
+		}
+
+		stored, err := h.repo.ByID(ctx, created.Tunnel.TunnelID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.BareUDPPort == nil || *stored.BareUDPPort != port {
+			t.Errorf("bareudp port = %v, want %d", stored.BareUDPPort, port)
+		}
+		if stored.BareUDPSrcPort == nil || *stored.BareUDPSrcPort != srcPort {
+			t.Errorf("bareudp source port = %v, want %d", stored.BareUDPSrcPort, srcPort)
+		}
+		if stored.BareUDPEtherType == nil || *stored.BareUDPEtherType != "0x88be" {
+			t.Errorf("bareudp ethertype = %v, want 0x88be", stored.BareUDPEtherType)
+		}
+	})
+}
+
 func TestUpdateWithNoChangesDoesNothing(t *testing.T) {
 	h := newHarness(t)
 	ctx := context.Background()

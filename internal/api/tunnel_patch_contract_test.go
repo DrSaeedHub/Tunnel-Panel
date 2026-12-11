@@ -102,10 +102,10 @@ func TestTheTunnelFormBodyIsAcceptedByCreateUpdateAndPreview(t *testing.T) {
 	}
 }
 
-// The form used to send a key for every type. ERSPAN is created keyless, so a
-// key in the request must be cleared rather than stored and then compared
-// against a kernel value that does not exist.
-func TestCreatingErspanWithKeysFromAnOldFormSucceeds(t *testing.T) {
+// ERSPAN is a GRE variant and carries the same key, so a key in the request
+// must be preserved rather than cleared; verification compares it against the
+// kernel value like any GRE key.
+func TestCreatingErspanWithKeysSucceeds(t *testing.T) {
 	h := newHarness(t, testWebPath)
 	c, api := session(t, h)
 
@@ -134,18 +134,91 @@ func TestCreatingErspanWithKeysFromAnOldFormSucceeds(t *testing.T) {
 	if !ok {
 		t.Fatalf("the response carries no tunnel: %+v", created)
 	}
-	if tunnel["ikey"] != nil || tunnel["okey"] != nil {
-		t.Fatalf("ERSPAN kept keys the kernel never carries: ikey=%v okey=%v", tunnel["ikey"], tunnel["okey"])
+	if tunnel["ikey"] != float64(42) || tunnel["okey"] != float64(42) {
+		t.Fatalf("ERSPAN lost the keys it carries: ikey=%v okey=%v", tunnel["ikey"], tunnel["okey"])
 	}
 }
 
-// A key is meaningful only to the GRE family. Clearing it on the other kinds
-// keeps the stored tunnel consistent with the kernel, which never has a key to
-// put back, and stops a stale key from being written to the database.
+// A PATCH that changes only a stored field must leave the type-specific ones
+// alone. The update path rewrites the whole row, and mergedInput used to omit
+// the ERSPAN and BareUDP columns, so renaming a tunnel cleared them.
+func TestPatchingATunnelKeepsItsTypeSpecificFields(t *testing.T) {
+	h := newHarness(t, testWebPath)
+	c, api := session(t, h)
+
+	create := func(body map[string]any) map[string]any {
+		t.Helper()
+		resp, raw := c.request(http.MethodPost, api+"/tunnels", body)
+		if resp.StatusCode != http.StatusCreated {
+			t.Fatalf("POST /tunnels = %d, want 201\nbody: %s", resp.StatusCode, raw)
+		}
+		var created map[string]any
+		if err := json.Unmarshal(raw, &created); err != nil {
+			t.Fatalf("decoding the create response failed: %v", err)
+		}
+		return created
+	}
+	patch := func(id string) map[string]any {
+		t.Helper()
+		resp, raw := c.request(http.MethodPatch, api+"/tunnels/"+id, map[string]any{"display_name": "renamed"})
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("PATCH /tunnels/%s = %d, want 200\nbody: %s", id, resp.StatusCode, raw)
+		}
+		var updated map[string]any
+		if err := json.Unmarshal(raw, &updated); err != nil {
+			t.Fatalf("decoding the update response failed: %v", err)
+		}
+		return updated
+	}
+
+	t.Run("erspan", func(t *testing.T) {
+		body := formBody()
+		body["tunnel_type_id"] = model.TunnelTypeERSPAN
+		body["interface_name"] = "erspan-a-1"
+		body["erspan_version"] = 2
+		body["erspan_direction"] = "egress"
+		body["erspan_hardware_id"] = 3
+		body["ikey"] = 42
+		body["okey"] = 42
+		created := create(body)
+		updated := patch(tunnelID(t, created))
+
+		tunnel, _ := updated["tunnel"].(map[string]any)
+		if tunnel["erspan_version"] != float64(2) ||
+			tunnel["erspan_direction"] != "egress" ||
+			tunnel["erspan_hardware_id"] != float64(3) ||
+			tunnel["ikey"] != float64(42) || tunnel["okey"] != float64(42) {
+			t.Fatalf("a PATCH cleared the ERSPAN fields: %+v", tunnel)
+		}
+	})
+
+	t.Run("bareudp", func(t *testing.T) {
+		body := formBody()
+		body["tunnel_type_id"] = model.TunnelTypeBareUDP
+		body["interface_name"] = "bareudp-a-1"
+		body["bareudp_port"] = 4556
+		body["bareudp_src_port"] = 4557
+		body["bareudp_ethertype"] = "0x88be"
+		created := create(body)
+		updated := patch(tunnelID(t, created))
+
+		tunnel, _ := updated["tunnel"].(map[string]any)
+		if tunnel["bareudp_port"] != float64(4556) ||
+			tunnel["bareudp_src_port"] != float64(4557) ||
+			tunnel["bareudp_ethertype"] != "0x88be" {
+			t.Fatalf("a PATCH cleared the BareUDP fields: %+v", tunnel)
+		}
+	})
+}
+
+// A key is meaningful to the GRE family and to ERSPAN, which is a GRE variant.
+// Clearing it on the other kinds keeps the stored tunnel consistent with the
+// kernel, which never has a key to put back, and stops a stale key from being
+// written to the database.
 func TestApplyToClearsKeysForKindsWithoutAKey(t *testing.T) {
 	key := int64(42)
 	for _, typeID := range []int64{
-		model.TunnelTypeIPIP, model.TunnelTypeSIT, model.TunnelTypeERSPAN, model.TunnelTypeBareUDP,
+		model.TunnelTypeIPIP, model.TunnelTypeSIT, model.TunnelTypeBareUDP,
 	} {
 		var in validate.TunnelInput
 		patch := tunnelPatch{
@@ -159,15 +232,16 @@ func TestApplyToClearsKeysForKindsWithoutAKey(t *testing.T) {
 		}
 	}
 
-	gre := model.TunnelTypeGRE
-	var in validate.TunnelInput
-	patch := tunnelPatch{
-		TunnelTypeID: &gre,
-		IKey:         nullableInt{Set: true, Value: &key},
-		OKey:         nullableInt{Set: true, Value: &key},
-	}
-	patch.applyTo(&in)
-	if in.IKey == nil || *in.IKey != key || in.OKey == nil || *in.OKey != key {
-		t.Errorf("a GRE tunnel lost its keys: (%v, %v)", in.IKey, in.OKey)
+	for _, typeID := range []int64{model.TunnelTypeGRE, model.TunnelTypeERSPAN} {
+		var in validate.TunnelInput
+		patch := tunnelPatch{
+			TunnelTypeID: &typeID,
+			IKey:         nullableInt{Set: true, Value: &key},
+			OKey:         nullableInt{Set: true, Value: &key},
+		}
+		patch.applyTo(&in)
+		if in.IKey == nil || *in.IKey != key || in.OKey == nil || *in.OKey != key {
+			t.Errorf("type %d lost its keys: (%v, %v)", typeID, in.IKey, in.OKey)
+		}
 	}
 }

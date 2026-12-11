@@ -120,6 +120,17 @@ type expectation struct {
 // expectationsFor lists what a rule must produce in the kernel, each described
 // in the language ctx carries.
 func expectationsFor(ctx context.Context, spec rules.RouteSpec) []expectation {
+	return expectationsSupported(ctx, spec, true)
+}
+
+// expectationsSupported is expectationsFor for a host whose backend may not
+// carry IPv6. A rule that works only in IPv6 produces nothing when the backend
+// cannot serve it: the rendered payload then holds no IPv6 part, so expecting
+// IPv6 lines would report a correctly applied IPv4 ruleset as incomplete.
+func expectationsSupported(ctx context.Context, spec rules.RouteSpec, ipv6 bool) []expectation {
+	if !ipv6 && spec.Family == rules.FamilyIPv6 {
+		return nil
+	}
 	var out []expectation
 	protocols := spec.Protocol.Expand()
 
@@ -189,6 +200,17 @@ func expectationsFor(ctx context.Context, spec rules.RouteSpec) []expectation {
 	return out
 }
 
+// backendSupportsIPv6 reports whether the backend can carry IPv6 at all. A
+// capability map that does not answer the question is taken as support, so an
+// older backend is never silently exempted from its IPv6 rules.
+func backendSupportsIPv6(backend rules.Backend) bool {
+	features := backend.Capabilities().Features
+	if features == nil {
+		return true
+	}
+	return features[rules.FeatureIPv6]
+}
+
 // MissingRule is one rule a forwarding rule intends that the kernel does not
 // hold.
 type MissingRule struct {
@@ -217,8 +239,15 @@ func MissingRules(spec rules.RouteSpec, live rules.Live) []MissingRule {
 // MissingRulesIn is MissingRules with each Describes said in the language ctx
 // carries.
 func MissingRulesIn(ctx context.Context, spec rules.RouteSpec, live rules.Live) []MissingRule {
+	return missingRulesIn(ctx, spec, live, true)
+}
+
+// missingRulesIn is MissingRulesIn for a backend that may not carry IPv6. When
+// ipv6 is false an IPv6-only rule contributes no expectations, because nothing
+// about it was asked of a kernel that cannot serve it.
+func missingRulesIn(ctx context.Context, spec rules.RouteSpec, live rules.Live, ipv6 bool) []MissingRule {
 	var out []MissingRule
-	for _, want := range expectationsFor(ctx, spec) {
+	for _, want := range expectationsSupported(ctx, spec, ipv6) {
 		if !satisfied(live, want) {
 			out = append(out, MissingRule{Role: want.role, Describes: want.describes})
 		}
@@ -260,9 +289,10 @@ func (s *Service) Verify(ctx context.Context, desired []Record, plan Plan) Verif
 	})
 
 	// 1. Every rule the panel intends is in the chain it belongs to.
+	ipv6 := backendSupportsIPv6(s.backend)
 	var missing []string
 	for _, spec := range ruleset.Sorted() {
-		for _, absent := range MissingRulesIn(ctx, spec, live) {
+		for _, absent := range missingRulesIn(ctx, spec, live, ipv6) {
 			missing = append(missing, i18n.T(ctx, "rule %d (%s): %s",
 				spec.RouteRuleID, spec.Title, absent.Describes))
 		}

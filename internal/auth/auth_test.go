@@ -689,8 +689,47 @@ func TestRefreshRotationRejectsReuse(t *testing.T) {
 	if _, _, _, _, _, err := service.RefreshSession(ctx, refresh); !errors.Is(err, ErrRefreshReused) {
 		t.Errorf("reusing the old refresh token = %v, want ErrRefreshReused", err)
 	}
-	if _, _, _, _, _, err := service.RefreshSession(ctx, rotated); err != nil {
-		t.Errorf("the rotated refresh token was refused: %v", err)
+	// Detecting the reuse revokes the whole family, so the rotated token is
+	// gone too (CR-005). A fresh sign-in is required.
+	if _, _, _, _, _, err := service.RefreshSession(ctx, rotated); !errors.Is(err, ErrRefreshReused) {
+		t.Errorf("the rotated refresh token worked after reuse was detected: %v", err)
+	}
+}
+
+// TestRefreshReuseRevokesTheWholeFamily covers CR-005: presenting a token from
+// an older generation is treated as theft, and the successor that was already
+// issued stops working too. Revoking only the presented token would leave the
+// stolen one alive.
+func TestRefreshReuseRevokesTheWholeFamily(t *testing.T) {
+	ctx, _, _, service := newTestService(t)
+	user, err := service.Setup(ctx, "operator", testPassword)
+	if err != nil {
+		t.Fatalf("Setup returned an unexpected error: %v", err)
+	}
+	_, _, original, _, err := service.IssueSession(user)
+	if err != nil {
+		t.Fatalf("IssueSession returned an unexpected error: %v", err)
+	}
+
+	_, _, _, successor, _, err := service.RefreshSession(ctx, original)
+	if err != nil {
+		t.Fatalf("the first refresh failed: %v", err)
+	}
+	if successor == original {
+		t.Fatal("the refresh token was not rotated")
+	}
+
+	// Reusing the presented token is detected...
+	if _, _, _, _, _, err := service.RefreshSession(ctx, original); !errors.Is(err, ErrRefreshReused) {
+		t.Fatalf("reusing the original refresh token = %v, want ErrRefreshReused", err)
+	}
+	// ...and the whole family is revoked, so the successor cannot be used.
+	if _, _, _, _, _, err := service.RefreshSession(ctx, successor); !errors.Is(err, ErrRefreshReused) {
+		t.Errorf("the successor token still worked after reuse was detected: %v", err)
+	}
+	// And the original stays refused.
+	if _, _, _, _, _, err := service.RefreshSession(ctx, original); !errors.Is(err, ErrRefreshReused) {
+		t.Errorf("the original token was accepted after revocation: %v", err)
 	}
 }
 
@@ -737,8 +776,9 @@ func TestLegacyRefreshTokenIsUpgraded(t *testing.T) {
 	if _, _, _, _, _, err := service.RefreshSession(ctx, legacy); !errors.Is(err, ErrRefreshReused) {
 		t.Errorf("reusing the legacy refresh token = %v, want ErrRefreshReused", err)
 	}
-	if _, _, _, _, _, err := service.RefreshSession(ctx, rotated); err != nil {
-		t.Errorf("the upgraded refresh token was refused: %v", err)
+	// The upgrade belongs to the same family, so detecting the reuse ends it.
+	if _, _, _, _, _, err := service.RefreshSession(ctx, rotated); !errors.Is(err, ErrRefreshReused) {
+		t.Errorf("the upgraded refresh token worked after reuse was detected: %v", err)
 	}
 }
 

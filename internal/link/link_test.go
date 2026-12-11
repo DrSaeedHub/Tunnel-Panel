@@ -156,9 +156,12 @@ func TestCreateArgsForNewTunnelKinds(t *testing.T) {
 		}
 		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
 		// iproute2 accepts erspan_ver/erspan_dir/erspan_hwid; the v2 index is
-		// not a create-time parameter and must not be sent.
+		// not a create-time parameter and must not be sent. ERSPAN is a GRE
+		// variant whose kernel validation requires GRE_SEQ|GRE_KEY, so `seq`
+		// and a key are always present; with no configured key the kernel's
+		// zero satisfies the flag.
 		want := "/sbin/ip link add name erspan-a-1 type erspan erspan_ver 2 erspan_dir egress erspan_hwid 3 " +
-			"local 203.0.113.10 remote 198.51.100.20 ttl 255 tos inherit nopmtudisc"
+			"seq key 0 local 203.0.113.10 remote 198.51.100.20 ttl 255 tos inherit nopmtudisc"
 		if got != want {
 			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
 		}
@@ -173,6 +176,41 @@ func TestCreateArgsForNewTunnelKinds(t *testing.T) {
 		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
 		// Only v1 takes the session index, under the `erspan` keyword.
 		want := "/sbin/ip link add name erspan-a-2 type erspan erspan_ver 1 erspan 1048575 " +
+			"seq key 0 local 203.0.113.10 remote 198.51.100.20 ttl 255 tos inherit nopmtudisc"
+		if got != want {
+			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
+		}
+	})
+
+	t.Run("erspan equal keys", func(t *testing.T) {
+		version, key := 1, 100
+		spec := TunnelSpec{
+			Name: "erspan-a-3", Kind: KindERSPAN, Local: "203.0.113.10", Remote: "198.51.100.20",
+			Ttl: 255, Tos: "inherit", ErspanVersion: &version,
+			IKey: u32(uint32(key)), OKey: u32(uint32(key)),
+		}
+		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
+		// A symmetric pair is the single `key` word, which ips both directions
+		// and raises GRE_KEY on both.
+		want := "/sbin/ip link add name erspan-a-3 type erspan erspan_ver 1 seq key 100 " +
+			"local 203.0.113.10 remote 198.51.100.20 ttl 255 tos inherit nopmtudisc"
+		if got != want {
+			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
+		}
+	})
+
+	t.Run("erspan asymmetric keys", func(t *testing.T) {
+		version := 2
+		spec := TunnelSpec{
+			Name: "erspan-a-4", Kind: KindERSPAN, Local: "203.0.113.10", Remote: "198.51.100.20",
+			Ttl: 255, Tos: "inherit", ErspanVersion: &version,
+			IKey: u32(11), OKey: u32(22),
+		}
+		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
+		// `iseq`/`oseq` are boolean in link_gre.c and carry no key, so the
+		// distinct keys are spelled `ikey`/`okey`; `seq` raises GRE_SEQ and the
+		// key words raise GRE_KEY on both directions.
+		want := "/sbin/ip link add name erspan-a-4 type erspan erspan_ver 2 seq ikey 11 okey 22 " +
 			"local 203.0.113.10 remote 198.51.100.20 ttl 255 tos inherit nopmtudisc"
 		if got != want {
 			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)

@@ -1165,8 +1165,15 @@ func (s *Service) appliedPayload() *rules.Payload {
 // re-enabling it should not look like the traffic never happened.
 func (s *Service) retiredCounters(ctx context.Context, known []Record) []int64 {
 	live, err := s.backend.Counters(ctx)
-	if err != nil || len(live) == 0 {
+	if len(live) == 0 {
+		if err != nil && s.log != nil {
+			s.log.Debug("no route traffic counters could be read", "error", err)
+		}
 		return nil
+	}
+	if err != nil && s.log != nil {
+		// One family was unreadable but the rest is enough to retire counters.
+		s.log.Debug("only part of the route traffic counters could be read", "error", err)
 	}
 	stored := make(map[int64]bool, len(known))
 	for _, rec := range known {

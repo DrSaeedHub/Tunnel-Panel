@@ -164,6 +164,7 @@ func Install(livePath, uploaded string) error {
 		return i18n.Errorf(ctx, "the uploaded database is not there: %w", err)
 	}
 	previous := livePath + ".previous"
+	setAside := false
 	if _, err := os.Stat(livePath); err == nil {
 		if err := os.Remove(previous); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return i18n.Errorf(ctx, "clearing the previous backup: %w", err)
@@ -171,17 +172,39 @@ func Install(livePath, uploaded string) error {
 		if err := os.Rename(livePath, previous); err != nil {
 			return i18n.Errorf(ctx, "setting the current database aside: %w", err)
 		}
+		setAside = true
 	}
+
+	// rollback undoes a half-finished install. The live path is either absent
+	// or holds a partial copy; either way the database that was moved aside is
+	// the only complete one, so it goes back. This is what keeps a failed
+	// restore from leaving the panel with no database at all (A3-001).
+	rollback := func(cause error) error {
+		if !setAside {
+			_ = os.Remove(livePath) // best effort: there was nothing here before
+			return cause
+		}
+		_ = os.Remove(livePath)
+		if err := os.Rename(previous, livePath); err != nil {
+			if copyErr := copyFile(previous, livePath); copyErr != nil {
+				return i18n.Errorf(ctx,
+					"the install failed (%v) and the previous database could not be restored: %w", cause, copyErr)
+			}
+			_ = os.Remove(previous)
+		}
+		return cause
+	}
+
 	for _, suffix := range []string{"-wal", "-shm"} {
 		if err := os.Remove(livePath + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return i18n.Errorf(ctx, "clearing %s: %w", livePath+suffix, err)
+			return rollback(i18n.Errorf(ctx, "clearing %s: %w", livePath+suffix, err))
 		}
 	}
 	if err := os.Rename(uploaded, livePath); err != nil {
 		// Rename fails across filesystems; the upload may be in a temp
 		// directory on another mount, so fall back to a copy.
 		if copyErr := copyFile(uploaded, livePath); copyErr != nil {
-			return i18n.Errorf(ctx, "putting the uploaded database in place: %w", copyErr)
+			return rollback(i18n.Errorf(ctx, "putting the uploaded database in place: %w", copyErr))
 		}
 		os.Remove(uploaded) //nolint:errcheck // best effort
 	}

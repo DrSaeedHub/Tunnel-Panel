@@ -401,7 +401,9 @@ export function TunnelFormDialog({
                     value={String(form.tunnel_type_id)}
                     onValueChange={(value) =>
                       setForm((current) =>
-                        current ? resetTypeSpecificFields(current, Number(value)) : current,
+                        current
+                          ? resetTypeSpecificFields(current, Number(value), usedKeys)
+                          : current,
                       )
                     }
                     // Driven by the backend lookup: more tunnel types are
