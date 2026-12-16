@@ -222,7 +222,30 @@ func trimFloat(v float64) string {
 	return strings.TrimSuffix(s, ".")
 }
 
-// join renders an argv slice for a unit file line. It is display formatting for
-// a file systemd itself will split; nothing in this package ever hands a joined
-// string to a shell (§17.6).
-func join(argv []string) string { return strings.Join(argv, " ") }
+// join renders an argv slice for a unit file line. systemd splits the line on
+// unescaped whitespace and treats backslash as an escape, so every element is
+// escaped before the elements are joined with spaces (§17.6).
+func join(argv []string) string {
+	out := make([]string, 0, len(argv))
+	for _, arg := range argv {
+		out = append(out, escapeSystemd(arg))
+	}
+	return strings.Join(out, " ")
+}
+
+// escapeSystemd renders one argv element so systemd's line splitting cannot
+// break it apart or misread a backslash, double quote, space or tab.
+func escapeSystemd(s string) string {
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch r {
+		case '\\', '"', ' ', '\t':
+			b.WriteRune('\\')
+			b.WriteRune(r)
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
