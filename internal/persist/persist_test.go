@@ -417,6 +417,42 @@ func TestIsPanelOwned(t *testing.T) {
 	}
 }
 
+// TestIsPanelOwnedRequiresTheMarkerAsTheHeaderLine covers A1B-010: the marker
+// is the single thing that says "this file is the panel's to overwrite or
+// delete", so a file that merely quotes the marker in a comment, an example or
+// a manual page body is not owned by the panel, however the marker is spelled
+// elsewhere in the file. The panel itself writes the marker as the first line
+// followed by the key=value attributes, so that is the one accepted form.
+func TestIsPanelOwnedRequiresTheMarkerAsTheHeaderLine(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name    string
+		content string
+		want    bool
+	}{
+		{"marker first line with attributes", OwnershipMarker + " interface=gre-a-1\n[Unit]\n", true},
+		{"marker alone first line", OwnershipMarker + "\n[Unit]\n", true},
+		{"marker quoted in the body", "[Unit]\n# e.g. " + OwnershipMarker + " marks a panel file\n", false},
+		{"marker on a later line", "[Unit]\n" + OwnershipMarker + "\n", false},
+		{"marker as a prefix of another value", "# gre-panel:managed=123\n", false},
+		{"empty file", "", false},
+	}
+	for _, tc := range cases {
+		path := filepath.Join(dir, strings.ReplaceAll(tc.name, " ", "-")+".service")
+		if err := os.WriteFile(path, []byte(tc.content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := IsPanelOwned(path)
+		if err != nil {
+			t.Errorf("%s: reading failed: %v", tc.name, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("%s: IsPanelOwned = %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
 func TestSystemctlQueriesReadTheState(t *testing.T) {
 	store, runner, _ := newStore(t)
 	ctx := context.Background()

@@ -24,10 +24,14 @@ const (
 	// SITOverhead is a bare outer IPv4 header; the IPv6 inner packet is the
 	// payload, not additional encapsulation.
 	SITOverhead = 20
-	// ERSPANOverhead is the outer IPv4 header, the GRE base header and the
-	// ERSPAN v1 header, the default version. ERSPAN v2 carries a larger header;
-	// see erspanOverhead.
-	ERSPANOverhead = OuterIPv4Header + GreBaseHeader + ErspanV1Header
+	// ERSPANOverhead is the overhead of an ERSPAN v1 tunnel, the default
+	// version: the outer IPv4 header, the eight-byte GRE header and the ERSPAN
+	// v1 header. ERSPAN v2 carries a larger header; see erspanOverhead.
+	ERSPANOverhead = OuterIPv4Header + ErspanGreHeader + ErspanV1Header
+	// ErspanGreHeader is the GRE header ERSPAN v1 and v2 write. erspan_validate
+	// requires the sequence number for those versions, and erspan_tunnel_init
+	// sets tun_hlen to 8 accordingly: the base header plus the sequence field.
+	ErspanGreHeader = GreBaseHeader + GreSequenceField
 	// ERSPAN v1 (type II) and v2 (type III) headers, after the GRE header.
 	ErspanV1Header = 8
 	ErspanV2Header = 12
@@ -87,12 +91,33 @@ func Overhead(in OverheadInput) int {
 	return total + OuterIPv4Header
 }
 
-// erspanOverhead is the outer IPv4 header, the GRE base header and the ERSPAN
-// header of the selected version. ERSPAN runs over GRE, so the GRE header is
-// always present; v1 (type II) adds 8 bytes and v2 (type III) adds 12. Version
-// zero (type I) has no ERSPAN header at all.
+// erspanOverhead is the outer IPv4 header, the GRE header and the ERSPAN
+// header of the selected version. ERSPAN runs over GRE with a mandatory
+// sequence number, so the GRE header is eight bytes (base header plus sequence
+// field); only version zero (type I), which carries no ERSPAN header at all,
+// writes the bare four-byte one. A nil version is v1, the kernel default.
 func erspanOverhead(version *int) int {
-	return OuterIPv4Header + GreBaseHeader + erspanHeaderBytes(version)
+	return OuterIPv4Header + erspanGREHeaderBytes(version) + erspanHeaderBytes(version)
+}
+
+// erspanGREHeaderBytes is the size of the GRE header ERSPAN writes for a
+// version, with zero and nil handled as the kernel handles them: nil is v1,
+// the kernel default.
+func erspanGREHeaderBytes(version *int) int {
+	if version == nil {
+		return ErspanGreHeader
+	}
+	return erspanGREHeaderBytesFor(*version)
+}
+
+// erspanGREHeaderBytesFor is erspanGREHeaderBytes for a known version: the
+// base header plus the mandatory sequence field for v1 and v2, the bare base
+// header for v0 (type I).
+func erspanGREHeaderBytesFor(version int) int {
+	if version == 0 {
+		return GreBaseHeader
+	}
+	return ErspanGreHeader
 }
 
 // erspanHeaderBytes is the ERSPAN header size for a version, with zero and nil
@@ -189,14 +214,21 @@ func overheadBreakdown(in TunnelInput) []MtuTerm {
 		}
 	case in.IsERSPAN():
 		header := ErspanV1Header
+		gre := ErspanGreHeader
 		if in.ErspanVersion != nil {
 			header = erspanHeaderBytesFor(int(*in.ErspanVersion))
+			gre = erspanGREHeaderBytesFor(int(*in.ErspanVersion))
 		}
-		return []MtuTerm{
+		terms := []MtuTerm{
 			{Name: i18n.N("outer IPv4 header"), Bytes: OuterIPv4Header},
 			{Name: i18n.N("GRE base header"), Bytes: GreBaseHeader},
-			{Name: i18n.N("ERSPAN header"), Bytes: header},
 		}
+		// v1 and v2 carry the sequence number the kernel requires; v0 (type I)
+		// does not, so its GRE header stays four bytes.
+		if gre != GreBaseHeader {
+			terms = append(terms, MtuTerm{Name: i18n.N("GRE sequence number"), Bytes: GreSequenceField})
+		}
+		return append(terms, MtuTerm{Name: i18n.N("ERSPAN header"), Bytes: header})
 	case in.Kind() == link.KindIPIP:
 		return []MtuTerm{{Name: i18n.N("outer IPv4 header"), Bytes: IPIPOverhead}}
 	case in.Kind() == link.KindSIT:

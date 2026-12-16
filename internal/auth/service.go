@@ -76,7 +76,7 @@ func NewService(ctx context.Context, database *db.DB, store *settings.Store, sig
 		settings: store,
 		signer:   signer,
 		limiter:  NewRateLimiter(),
-		sessions: newSessionStore(),
+		sessions: newSessionStore(database),
 	}
 	if _, err := s.HasUser(ctx); err != nil {
 		return nil, err
@@ -256,49 +256,57 @@ func (s *Service) Authenticate(ctx context.Context, username, password, clientIP
 // reaches the configured threshold. The only active account is never locked:
 // doing so would let anyone who can reach the login endpoint shut the sole
 // administrator out (CR-049).
+//
+// The increment is done by SQLite inside one transaction, and the lockout is
+// decided from the value the increment actually produced (A3-011): parallel
+// attempts must not each count from the same snapshot and lose increments, or
+// a concurrent brute force takes far longer to reach the threshold.
 func (s *Service) recordFailure(ctx context.Context, user *model.AppUser, threshold int) error {
 	now := model.NowUTC()
-	failures := user.FailedLoginCount + 1
+
+	tx, err := s.database.Write.BeginTx(ctx, nil)
+	if err != nil {
+		return i18n.Errorf(ctx, "beginning the failed-login transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op once the commit succeeds
+
+	// The counter is clamped at the threshold so a siege cannot walk it into
+	// numbers nothing meaningfully displays.
+	var failures int
+	if err := tx.QueryRowContext(ctx,
+		`UPDATE AppUser
+		   SET FailedLoginCount = CASE
+		         WHEN ? > 0 AND FailedLoginCount + 1 > ? THEN ?
+		         ELSE FailedLoginCount + 1
+		       END,
+		       UpdatedDate = ?
+		 WHERE UserID = ?
+		 RETURNING FailedLoginCount`,
+		threshold, threshold, threshold, now, user.UserID).Scan(&failures); err != nil {
+		return i18n.Errorf(ctx, "recording failed login: %w", err)
+	}
 
 	lock := threshold > 0 && failures >= threshold
 	if lock {
-		active, err := s.activeAccountCount(ctx)
-		if err != nil {
+		var active int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM AppUser WHERE IsDeleted = 0 AND IsActive = 1`).Scan(&active); err != nil {
 			return i18n.Errorf(ctx, "counting active accounts: %w", err)
 		}
 		lock = active > 1
 	}
 	if lock {
 		until := model.FormatTime(time.Now().Add(s.lockoutDuration()))
-		_, err := s.database.Write.ExecContext(ctx,
+		if _, err := tx.ExecContext(ctx,
 			`UPDATE AppUser SET FailedLoginCount = 0, LockedUntilDate = ?, UpdatedDate = ?
-			 WHERE UserID = ?`, until, now, user.UserID)
-		if err != nil {
+			 WHERE UserID = ?`, until, now, user.UserID); err != nil {
 			return i18n.Errorf(ctx, "locking account: %w", err)
 		}
-		return nil
 	}
-	if failures > threshold && threshold > 0 {
-		failures = threshold
-	}
-	_, err := s.database.Write.ExecContext(ctx,
-		`UPDATE AppUser SET FailedLoginCount = ?, UpdatedDate = ? WHERE UserID = ?`,
-		failures, now, user.UserID)
-	if err != nil {
+	if err := tx.Commit(); err != nil {
 		return i18n.Errorf(ctx, "recording failed login: %w", err)
 	}
 	return nil
-}
-
-// activeAccountCount reports how many undeleted active accounts exist.
-func (s *Service) activeAccountCount(ctx context.Context) (int, error) {
-	var count int
-	err := s.database.Read.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM AppUser WHERE IsDeleted = 0 AND IsActive = 1`).Scan(&count)
-	if err != nil {
-		return 0, err
-	}
-	return count, nil
 }
 
 func (s *Service) recordSuccess(ctx context.Context, user *model.AppUser) error {

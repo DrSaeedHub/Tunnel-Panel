@@ -178,18 +178,22 @@ func Ping(ctx context.Context, dialer Dialer, req PingRequest, onPacket func(Pin
 	sent := 0
 	sequence := 0
 	nextSend := time.Now()
+	// The kernel refuses every packet of the same size for the same reason, so
+	// once one is refused as too large the rest of the count would repeat that
+	// one definite answer rather than measure anything.
+	tooLarge := false
 
 	// One loop drives everything: it sends when the interval says to, records
 	// replies as they arrive, and gives up on probes whose timeout has passed.
 	// Sending is gated on the clock rather than on the previous reply, so a
 	// fast peer cannot make the run go faster than the requested interval.
 	for {
-		if sent >= req.Count && len(outstanding) == 0 {
+		if (sent >= req.Count || tooLarge) && len(outstanding) == 0 {
 			break
 		}
 
 		now := time.Now()
-		if sent < req.Count && !now.Before(nextSend) {
+		if sent < req.Count && !tooLarge && !now.Before(nextSend) {
 			packet, err := Encode(isIPv6, identifier, sequence, req.TunnelID, now, req.PacketSize)
 			if err != nil {
 				return finish(result, rtts, answered, started), err
@@ -204,6 +208,7 @@ func Ping(ctx context.Context, dialer Dialer, req PingRequest, onPacket func(Pin
 					// the outgoing interface allows without fragmenting. That is
 					// the answer the MTU search wants, not a lost packet.
 					result.TooLargeToSend = true
+					tooLarge = true
 					kind = "too_large"
 					detail = i18n.T(ctx, "the kernel refused to send a %d-byte packet without fragmenting it", len(packet))
 				}
@@ -224,7 +229,7 @@ func Ping(ctx context.Context, dialer Dialer, req PingRequest, onPacket func(Pin
 		// Wait for whichever comes first: the next send, the earliest timeout,
 		// or a reply.
 		wait := time.Duration(0)
-		if sent < req.Count {
+		if sent < req.Count && !tooLarge {
 			wait = time.Until(nextSend)
 		}
 		if deadline, ok := earliestDeadline(outstanding); ok {

@@ -435,6 +435,11 @@ func TestErspanBoundsAreCoupledToTheVersion(t *testing.T) {
 	}{
 		{"v1 index at the lower bound", i64(1), i64(1), nil},
 		{"v1 index at the upper bound", i64(1), i64(1048575), nil},
+		// Zero is a valid index for v1: erspan_netlink_parms takes 0..0xFFFFF
+		// and config_parse_erspan_index defaults to 0, and a live v1 tunnel
+		// reads back erspan_index 0 (A1B-008).
+		{"v1 index zero", i64(1), i64(0), nil},
+		{"no version index zero", nil, i64(0), nil},
 		{"no version defaults to v1", nil, i64(1), nil},
 		{"v2 hardware id at the lower bound", i64(2), nil, i64(0)},
 		{"v2 hardware id at the upper bound", i64(2), nil, i64(63)},
@@ -454,9 +459,8 @@ func TestErspanBoundsAreCoupledToTheVersion(t *testing.T) {
 		hwid    *int64
 		field   string
 	}{
-		{"v1 index zero", i64(1), i64(0), nil, "erspan_index"},
+		{"v1 negative index", i64(1), i64(-1), nil, "erspan_index"},
 		{"v1 index above 20 bits", i64(1), i64(1048576), nil, "erspan_index"},
-		{"no version index zero", nil, i64(0), nil, "erspan_index"},
 		{"v2 hardware id above 63", i64(2), nil, i64(64), "erspan_hardware_id"},
 		{"v2 negative hardware id", i64(2), nil, i64(-1), "erspan_hardware_id"},
 	}
@@ -949,10 +953,12 @@ func TestOverheadAcrossEveryCombination(t *testing.T) {
 		{link.KindIP6GRE, true, true, false, 52},
 		{link.KindIP6GRE, true, true, true, 56},
 		{link.KindIP6GRETAP, true, true, true, 56},
-		// The non-GRE kinds carry a fixed overhead.
+		// The non-GRE kinds carry a fixed overhead. ERSPAN's GRE header is the
+		// base header plus the mandatory sequence number (A1B-002).
 		{link.KindIPIP, false, false, false, 20},
 		{link.KindSIT, false, false, false, 20},
-		{link.KindERSPAN, false, false, false, 32},
+		{link.KindERSPAN, false, false, false, 36},
+		{link.KindERSPAN, false, false, true, 36},
 		{link.KindBareUDP, false, false, false, 28},
 	}
 	for _, tc := range cases {
@@ -1128,4 +1134,92 @@ func hasWarning(res Result, code string) bool {
 		}
 	}
 	return false
+}
+
+// TestPmtudConflictsWithIgnoreDfForGREFamily covers A1B-007: with path MTU
+// discovery on, the kernel sets IP_DF on every packet, so also asking it to
+// ignore DF is a contradiction ipgre_netlink_parms answers with -EINVAL, and
+// systemd's netdev_tunnel_verify drops a netdev carrying both for the same
+// reason. The pair is refused for every kind the panel writes both flags to,
+// and left alone for the kinds that never carry ignore-df at all.
+func TestPmtudConflictsWithIgnoreDfForGREFamily(t *testing.T) {
+	ipv6 := func(in TunnelInput) TunnelInput {
+		in.LocalEndpoint = "2001:db8::1"
+		in.RemoteEndpoint = "2001:db8::2"
+		in.Addresses = []AddressInput{{Address: "fd00::1", PrefixLength: 127}}
+		return in
+	}
+	erspan := func(in TunnelInput) TunnelInput {
+		in.InterfaceName = "erspan-a-1"
+		// The GRE fixture's 32-bit key is out of the ERSPAN key range and
+		// would fail this request for a reason unrelated to the one here.
+		in.IKey, in.OKey = nil, nil
+		return in
+	}
+	identity := func(in TunnelInput) TunnelInput { return in }
+
+	// Every kind here has both flags written somewhere: pmtudisc and
+	// ignore-df in the argv, DiscoverPathMTU and IgnoreDontFragment in the
+	// netdev.
+	refused := []struct {
+		typeID int64
+		shape  func(TunnelInput) TunnelInput
+	}{
+		{model.TunnelTypeGRE, identity},
+		{model.TunnelTypeGRETAP, identity},
+		{model.TunnelTypeIP6GRE, ipv6},
+		{model.TunnelTypeIP6GRETAP, ipv6},
+		{model.TunnelTypeERSPAN, erspan},
+	}
+	for _, tc := range refused {
+		in := tc.shape(validInput())
+		in.TunnelTypeID = tc.typeID
+		in.IsPathMtuDiscovery = true
+		in.IsIgnoreDf = true
+		if errs := ValidateStatic(in); !errs.Has("is_ignore_df") {
+			t.Errorf("tunnel type %d accepted pmtud together with ignore-df: %+v",
+				tc.typeID, errs.Fields)
+		}
+		for _, solo := range []struct {
+			name string
+			set  func(*TunnelInput)
+		}{
+			{"pmtud alone", func(in *TunnelInput) { in.IsPathMtuDiscovery = true }},
+			{"ignore-df alone", func(in *TunnelInput) { in.IsIgnoreDf = true }},
+		} {
+			in := tc.shape(validInput())
+			in.TunnelTypeID = tc.typeID
+			solo.set(&in)
+			if errs := ValidateStatic(in); !errs.Empty() {
+				t.Errorf("tunnel type %d refused %s: %+v", tc.typeID, solo.name, errs.Fields)
+			}
+		}
+	}
+
+	// IPIP, SIT and BareUDP carry neither ignore-df in their argv nor
+	// IgnoreDontFragment in their netdev, so both flags are inert there and
+	// the pair is accepted.
+	accepted := []struct {
+		typeID int64
+		shape  func(TunnelInput) TunnelInput
+	}{
+		{model.TunnelTypeIPIP, identity},
+		{model.TunnelTypeSIT, identity},
+		{model.TunnelTypeBareUDP, func(in TunnelInput) TunnelInput {
+			in.InterfaceName = "bareudp-a-1"
+			in.IKey, in.OKey = nil, nil
+			in.BareUDPPort = i64(4556)
+			in.BareUDPEtherType = "0x88be"
+			return in
+		}},
+	}
+	for _, tc := range accepted {
+		in := tc.shape(validInput())
+		in.TunnelTypeID = tc.typeID
+		in.IsPathMtuDiscovery = true
+		in.IsIgnoreDf = true
+		if errs := ValidateStatic(in); !errs.Empty() {
+			t.Errorf("tunnel type %d refused the inert flag pair: %+v", tc.typeID, errs.Fields)
+		}
+	}
 }

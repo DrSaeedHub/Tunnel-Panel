@@ -52,7 +52,20 @@ func (c TCPPeerChecker) Answered(ctx context.Context, source, target string, tim
 		conn.Close()
 		return true
 	}
-	return errors.Is(err, syscall.ECONNREFUSED) || strings.Contains(err.Error(), "refused")
+	return isConnRefused(err)
+}
+
+// isConnRefused reports whether a dial failed because the far end's IP stack
+// sent a reset. The dialer wraps the kernel's errno through net.OpError and
+// os.SyscallError, and errors.As digs it out on every platform the panel builds
+// for, so the comparison is structural: a message that merely mentions
+// "refused" is not an answer.
+func isConnRefused(err error) bool {
+	var errno syscall.Errno
+	if errors.As(err, &errno) {
+		return refusedErrno(errno)
+	}
+	return false
 }
 
 // peerWatch rate-limits the knock.

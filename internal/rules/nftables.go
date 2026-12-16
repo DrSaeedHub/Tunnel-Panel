@@ -347,7 +347,17 @@ func (n *Nftables) Render(rs Ruleset) (Payload, error) {
 		b.WriteString("\n")
 	}
 
-	n.writeSourceSets(&b, rs.SourceSets, retired)
+	// The sets a rule still matches its source against. A set no rule names any
+	// more is the kernel's to be relieved of below; one a rule still names must
+	// never be touched, however empty the panel's copy of it is.
+	referenced := make(map[string]bool, len(routes))
+	for _, route := range routes {
+		if set := strings.TrimSpace(route.SourceSet); set != "" {
+			referenced[set] = true
+		}
+	}
+
+	n.writeSourceSets(&b, rs.SourceSets, retired, referenced)
 
 	// The chains this payload declares, which is what the kernel's inventory is
 	// converged to below. writeChain omits a chain with no rules, so this is the
@@ -1052,7 +1062,7 @@ func (n *Nftables) Flush(ctx context.Context) error {
 // operator's list kept matching for the life of the host, and the allowlist
 // stayed wider than the panel said it was. `add set` is idempotent when the
 // definition is unchanged, which is what makes the file safe to replay at boot.
-func (n *Nftables) writeSourceSets(b *strings.Builder, sets []SourceSet, retired []int64) {
+func (n *Nftables) writeSourceSets(b *strings.Builder, sets []SourceSet, retired []int64, referenced map[string]bool) {
 	desired := make(map[string]bool, len(sets))
 	for _, set := range sets {
 		desired[set.Name] = true
@@ -1102,6 +1112,35 @@ func (n *Nftables) writeSourceSets(b *strings.Builder, sets []SourceSet, retired
 			fmt.Fprintf(b, "destroy set %s %s %s\n", TableFamily, TableName, name)
 		}
 		b.WriteString("\n")
+	}
+
+	// The other way a set outlives its use: the rule it served is still there,
+	// but the list it was built from no longer holds a range of the family the
+	// rule matches on, so the payload above neither declares the set nor names
+	// it in a rule. Flushing the table leaves the last apply's copy of it — its
+	// elements included — sitting in the kernel for the life of the host, so it
+	// goes the way of the retired ones: `destroy` takes it out, the command
+	// does not fail when it is already gone, and an nft too old to spell it
+	// leaves the harmless leftover where it is.
+	if n.canDestroy() {
+		var orphaned []string
+		for _, set := range sets {
+			if len(set.Prefixes) > 0 || referenced[set.Name] {
+				continue
+			}
+			orphaned = append(orphaned, set.Name)
+		}
+		if len(orphaned) > 0 {
+			b.WriteString("# A set this file neither declares nor names in any rule below is an object\n")
+			b.WriteString("# nothing uses any more — typically a list emptied of the family its rule\n")
+			b.WriteString("# matched on. Flushing the table leaves it where it was, elements included,\n")
+			b.WriteString("# so it is removed the way the retired ones are: with a destroy that does\n")
+			b.WriteString("# not fail when it is already gone.\n")
+			for _, name := range orphaned {
+				fmt.Fprintf(b, "destroy set %s %s %s\n", TableFamily, TableName, name)
+			}
+			b.WriteString("\n")
+		}
 	}
 }
 

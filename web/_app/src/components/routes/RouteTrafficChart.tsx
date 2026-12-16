@@ -1,5 +1,6 @@
 import { useMemo, useState } from 'react'
 import { useTranslation } from 'react-i18next'
+import { useQuery } from '@tanstack/react-query'
 import {
   Area,
   CartesianGrid,
@@ -10,7 +11,8 @@ import {
   YAxis,
 } from 'recharts'
 
-import type { RouteTrafficPoint, RouteTrafficSample } from '@/lib/types'
+import { api } from '@/lib/api'
+import type { RouteTrafficPoint, RouteTrafficSample, SettingsResponse } from '@/lib/types'
 import { formatThroughput, formatTime, formatVolume } from '@/lib/format'
 import { usePreferences } from '@/providers/PreferencesProvider'
 import { Button } from '../ui/button'
@@ -43,6 +45,15 @@ export function RouteTrafficChart({
   const { dir, digits, calendar, language, units } = usePreferences()
   const [showTable, setShowTable] = useState(false)
 
+  // The aggregate interval the buckets were built with, as configured on this
+  // panel. Many components read the settings cache; the chart only needs one
+  // number out of it.
+  const settingsQuery = useQuery({
+    queryKey: ['settings'],
+    queryFn: () => api.get<SettingsResponse>('/settings'),
+    staleTime: 60_000,
+  })
+
   const rtl = dir === 'rtl'
 
   const data = useMemo(() => {
@@ -58,18 +69,9 @@ export function RouteTrafficChart({
         connections: point.active_connections,
       }))
     }
-    return samples.map((sample) => {
-      const seconds = Math.max(1, sample.rx_bytes + sample.tx_bytes > 0 ? 60 : 60)
-      return {
-        at: sample.bucket_start_date,
-        rx: sample.rx_bytes / seconds,
-        tx: -(sample.tx_bytes / seconds),
-        rxRaw: sample.rx_bytes / seconds,
-        txRaw: sample.tx_bytes / seconds,
-        connections: sample.active_connections,
-      }
-    })
-  }, [live, points, samples])
+    const aggregate = settingsQuery.data?.settings['routes.aggregate_interval_seconds']
+    return sampleRates(samples, typeof aggregate === 'number' ? aggregate : null)
+  }, [live, points, samples, settingsQuery.data])
 
   const summary = useMemo(() => {
     const rx = data.reduce((total, point) => total + point.rxRaw, 0) / Math.max(1, data.length)
@@ -197,6 +199,33 @@ export function RouteTrafficChart({
       ) : null}
     </div>
   )
+}
+
+/**
+ * Bytes per second from the stored buckets.
+ *
+ * A bucket holds everything that moved during one aggregate interval, so the
+ * rate divides by that interval — the panel's routes.aggregate_interval_seconds
+ * — and not by a hard-coded minute. The backend's minute default stands in
+ * while the setting has not reached the cache or carries nothing usable; the
+ * old hard-coded division made the rate grow with the interval, fivefold at
+ * five minutes, exactly on the panels that had configured it.
+ */
+export function sampleRates(samples: RouteTrafficSample[], aggregateIntervalSeconds: number | null) {
+  const seconds =
+    aggregateIntervalSeconds !== null && Number.isFinite(aggregateIntervalSeconds) && aggregateIntervalSeconds > 0
+      ? aggregateIntervalSeconds
+      : 60
+  return samples.map((sample) => ({
+    at: sample.bucket_start_date,
+    rx: sample.rx_bytes / seconds,
+    // Out is drawn below the axis so the two directions are comparable at a
+    // glance; the sign is presentation and never reaches a figure.
+    tx: -(sample.tx_bytes / seconds),
+    rxRaw: sample.rx_bytes / seconds,
+    txRaw: sample.tx_bytes / seconds,
+    connections: sample.active_connections,
+  }))
 }
 
 interface TooltipPayload {

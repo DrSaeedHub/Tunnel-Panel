@@ -115,12 +115,11 @@ export function useEventStream<T = unknown>(path: string, options: Options<T>): 
       for (const [name, handler] of Object.entries(handlers.current)) {
         source.addEventListener(name, (event) => {
           const message = event as MessageEvent<string>
-          setState((prev) => ({
+          setState({
             status: 'live',
             lastEventAt: Date.now(),
             stale: false,
-            ...(prev.status === 'live' ? {} : {}),
-          }))
+          })
           try {
             handler(JSON.parse(message.data) as T)
           } catch {

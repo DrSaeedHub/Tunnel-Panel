@@ -32,6 +32,7 @@ import (
 	"net/http"
 	"net/url"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/drs/gre-panel/internal/i18n"
@@ -90,10 +91,11 @@ type Notifier struct {
 	now          func() time.Time
 	validateBase func(ctx context.Context, raw string) (string, error)
 
-	queue  chan Message
-	ctx    context.Context
-	cancel context.CancelFunc
-	wg     sync.WaitGroup
+	queue   chan Message
+	dropped atomic.Uint64
+	ctx     context.Context
+	cancel  context.CancelFunc
+	wg      sync.WaitGroup
 
 	mu      sync.Mutex
 	started bool
@@ -196,8 +198,18 @@ func (n *Notifier) Notify(msg Message) {
 	select {
 	case n.queue <- msg:
 	default:
+		n.dropped.Add(1)
 		n.log.Warn("the Telegram notification queue is full; dropping a message", "event", msg.Event)
 	}
+}
+
+// Dropped reports how many messages were discarded because the queue was full,
+// so a silent loss of notifications is visible to the operator.
+func (n *Notifier) Dropped() uint64 {
+	if n == nil {
+		return 0
+	}
+	return n.dropped.Load()
 }
 
 // eventEnabled reports whether the operator wants this event. An empty or test
@@ -242,7 +254,7 @@ func (n *Notifier) deliver(ctx context.Context, msg Message) {
 // test endpoint calls: the operator is waiting for the answer, so a background
 // queue would hide the result. The token is never part of the returned error.
 func (n *Notifier) Send(ctx context.Context, text string) error {
-	if n == nil {
+	if n == nil || n.settings == nil {
 		return i18n.Errorf(ctx, "Telegram notifications are not available on this instance")
 	}
 	return n.send(ctx, text)
@@ -251,6 +263,9 @@ func (n *Notifier) Send(ctx context.Context, text string) error {
 // SendTest sends a test message, rendering the configured template with sample
 // values when no explicit text is given.
 func (n *Notifier) SendTest(ctx context.Context, customText string) error {
+	if n == nil || n.settings == nil {
+		return i18n.Errorf(ctx, "Telegram notifications are not available on this instance")
+	}
 	if customText != "" {
 		return n.Send(ctx, customText)
 	}
@@ -304,10 +319,15 @@ func (n *Notifier) send(ctx context.Context, text string) error {
 	resp, err := n.client.Do(req)
 	if err != nil {
 		// A *url.Error carries the full URL -- and with it the token -- in its
-		// message. Reduce it to the underlying cause before it is ever logged.
+		// message. Reduce it to its cause -- to the last one, since a client
+		// may wrap a *url.Error in another one -- before it is ever logged.
 		var urlErr *url.Error
-		if errors.As(err, &urlErr) {
+		for errors.As(err, &urlErr) {
 			err = urlErr.Err
+		}
+		var netErr net.Error
+		if errors.As(err, &netErr) && netErr.Timeout() {
+			return i18n.Errorf(ctx, "the Telegram API timed out: %v", err)
 		}
 		return i18n.Errorf(ctx, "calling the Telegram API: %v", err)
 	}

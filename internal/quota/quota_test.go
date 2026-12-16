@@ -562,6 +562,141 @@ func TestADirectionalLimitCountsOnlyItsDirection(t *testing.T) {
 	}
 }
 
+// Every date the checker writes carries the panel's own clock, not the wall
+// clock of whatever machine ran the sweep: the tests inject Now, and so does
+// everything downstream of a fake clock.
+func TestTheInjectedClockStampsTheRows(t *testing.T) {
+	h := newHarness(t)
+	h.tunnelBytes["gre-b-1"] = [2]uint64{0, 0}
+	subject := Subject{ScopeID: model.QuotaScopeTunnel, TunnelID: 1}
+	if err := h.checker.Set(h.ctx, subject,
+		Limit{LimitBytes: 10 * gigabyte, ModeID: model.TrafficLimitModeEnforce}); err != nil {
+		t.Fatal(err)
+	}
+	var created, updated string
+	if err := h.checker.deps.DB.Read.QueryRow(
+		`SELECT CreatedDate, UpdatedDate FROM TrafficQuota WHERE TunnelID = 1 AND IsDeleted = 0`,
+	).Scan(&created, &updated); err != nil {
+		t.Fatal(err)
+	}
+	if want := model.FormatTime(h.now); created != want || updated != want {
+		t.Errorf("a new limit is stamped %q / %q, want the panel's clock %q", created, updated, want)
+	}
+
+	h.now = h.now.Add(6 * time.Hour)
+	h.tunnelBytes["gre-b-1"] = [2]uint64{11 * uint64(gigabyte), 0}
+	h.checker.Sweep(h.ctx)
+	if got := atomic.LoadInt64(&h.stopTotal); got != 1 {
+		t.Fatalf("the enforcing sweep did not stop the tunnel")
+	}
+	if err := h.checker.deps.DB.Read.QueryRow(
+		`SELECT UpdatedDate FROM TrafficQuota WHERE TunnelID = 1 AND IsDeleted = 0`,
+	).Scan(&updated); err != nil {
+		t.Fatal(err)
+	}
+	if want := model.FormatTime(h.now); updated != want {
+		t.Errorf("the enforcement stamp is dated %q, want the panel's clock %q", updated, want)
+	}
+
+	h.now = h.now.Add(6 * time.Hour)
+	if err := h.checker.Set(h.ctx, subject, Limit{}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.checker.deps.DB.Read.QueryRow(
+		`SELECT UpdatedDate FROM TrafficQuota WHERE TunnelID = 1 AND IsDeleted = 1`,
+	).Scan(&updated); err != nil {
+		t.Fatal(err)
+	}
+	if want := model.FormatTime(h.now); updated != want {
+		t.Errorf("the removal is dated %q, want the panel's clock %q", updated, want)
+	}
+}
+
+// A limit set while the counter cannot be read starts counting from the first
+// reading, not from zero: the tunnel had a life before the limit, and once its
+// counter appears that life must not count against the limit.
+func TestALimitSetOnAnUnreadableCounterCountsFromTheFirstReading(t *testing.T) {
+	h := newHarness(t)
+	delete(h.tunnelBytes, "gre-b-1")
+	subject := Subject{ScopeID: model.QuotaScopeTunnel, TunnelID: 1}
+	if err := h.checker.Set(h.ctx, subject,
+		Limit{LimitBytes: 10 * gigabyte, ModeID: model.TrafficLimitModeEnforce}); err != nil {
+		t.Fatal(err)
+	}
+	h.checker.Sweep(h.ctx)
+	if status := h.checker.TunnelStatus(1); status == nil || status.Exhausted || status.Stopped {
+		t.Fatalf("an unreadable counter exhausted a fresh limit: %+v", status)
+	}
+
+	// The counter appears, carrying traffic from before the limit existed.
+	h.tunnelBytes["gre-b-1"] = [2]uint64{11 * uint64(gigabyte), 0}
+	h.checker.Sweep(h.ctx)
+	status := h.checker.TunnelStatus(1)
+	if status.Exhausted || len(h.stops) != 0 {
+		t.Errorf("pre-limit traffic counted against the limit: %+v, stops %v", status, h.stops)
+	}
+	if status.UsedBytes != 0 {
+		t.Errorf("used %d at the first reading, want 0", status.UsedBytes)
+	}
+
+	// From there on the count is ordinary.
+	h.tunnelBytes["gre-b-1"] = [2]uint64{25 * uint64(gigabyte), 0}
+	h.checker.Sweep(h.ctx)
+	if status := h.checker.TunnelStatus(1); !status.Exhausted || len(h.stops) != 1 {
+		t.Errorf("14 GB carried under the limit did not stop the tunnel: %+v, stops %v",
+			status, h.stops)
+	}
+}
+
+// The window ends while the counter is down: what the limit stopped runs
+// again, and the new window still counts from the first real reading — the
+// tunnel's whole life must not land in a window that was not running.
+func TestTheWindowRollsOverWhileTheCounterIsUnreadable(t *testing.T) {
+	h := newHarness(t)
+	h.tunnelBytes["gre-b-1"] = [2]uint64{0, 0}
+	subject := Subject{ScopeID: model.QuotaScopeTunnel, TunnelID: 1}
+	if err := h.checker.Set(h.ctx, subject,
+		Limit{LimitBytes: 10 * gigabyte, ModeID: model.TrafficLimitModeEnforce,
+			PeriodID: model.TrafficPeriodMonthly}); err != nil {
+		t.Fatal(err)
+	}
+	h.tunnelBytes["gre-b-1"] = [2]uint64{11 * uint64(gigabyte), 0}
+	h.checker.Sweep(h.ctx)
+	if len(h.stops) != 1 {
+		t.Fatalf("the monthly limit did not stop the tunnel")
+	}
+
+	// September the first, with the counter still gone.
+	delete(h.tunnelBytes, "gre-b-1")
+	h.now = time.Date(2026, 9, 1, 0, 5, 0, 0, time.UTC)
+	h.checker.Sweep(h.ctx)
+	if len(h.starts) != 1 {
+		t.Fatalf("the new month did not start the tunnel again: %v", h.starts)
+	}
+	if status := h.checker.TunnelStatus(1); status == nil || status.Stopped || status.Exhausted {
+		t.Errorf("the new month's status is not a fresh one: %+v", status)
+	}
+
+	// The counter comes back carrying its whole life.
+	h.tunnelBytes["gre-b-1"] = [2]uint64{12 * uint64(gigabyte), 0}
+	h.checker.Sweep(h.ctx)
+	status := h.checker.TunnelStatus(1)
+	if status.Exhausted || len(h.stops) != 1 {
+		t.Errorf("the counter's whole life counted against the new window: %+v, stops %v",
+			status, h.stops)
+	}
+	if status.UsedBytes != 0 {
+		t.Errorf("used %d at the first reading of the new window, want 0", status.UsedBytes)
+	}
+
+	// And the traffic that then flows is counted from there.
+	h.tunnelBytes["gre-b-1"] = [2]uint64{13 * uint64(gigabyte), 0}
+	h.checker.Sweep(h.ctx)
+	if status := h.checker.TunnelStatus(1); status.UsedBytes != gigabyte {
+		t.Errorf("used %d after the rollover, want 1 GB", status.UsedBytes)
+	}
+}
+
 // A ticker sweep and an operator action must not both enforce the same limit.
 // The checker serialises sweeping and writing, so however many sweeps race, an
 // exhausted limit stops once and notifies once — not once per sweep.

@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { AlertTriangle, Pencil, Plus, Trash2 } from 'lucide-react'
@@ -171,18 +171,22 @@ function PoolDialog({
   const [errors, setErrors] = useState<Record<string, string>>({})
 
   // Seeded when the dialog opens, so reopening on a different pool does not
-  // show the previous one's values.
+  // show the previous one's values. Seeded in an effect, like the other
+  // dialogs: the previous render-body version ran six setState calls during
+  // render and converged only because seededFor stabilised.
   const [seededFor, setSeededFor] = useState<number | null | undefined>(undefined)
-  if (open && seededFor !== (pool?.address_pool_id ?? null)) {
-    setSeededFor(pool?.address_pool_id ?? null)
-    setTitle(pool?.address_pool_title ?? '')
-    setCidr(pool?.cidr ?? '')
-    setPrefixLength(pool?.prefix_length ?? 30)
-    setDescription(pool?.description ?? '')
-    setEnabled(pool?.is_enabled ?? true)
-    setErrors({})
-  }
-  if (!open && seededFor !== undefined) setSeededFor(undefined)
+  useEffect(() => {
+    if (open && seededFor !== (pool?.address_pool_id ?? null)) {
+      setSeededFor(pool?.address_pool_id ?? null)
+      setTitle(pool?.address_pool_title ?? '')
+      setCidr(pool?.cidr ?? '')
+      setPrefixLength(pool?.prefix_length ?? 30)
+      setDescription(pool?.description ?? '')
+      setEnabled(pool?.is_enabled ?? true)
+      setErrors({})
+    }
+    if (!open && seededFor !== undefined) setSeededFor(undefined)
+  }, [open, pool, seededFor])
 
   const saveMutation = useMutation({
     mutationFn: () => {

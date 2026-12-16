@@ -70,6 +70,17 @@ func (s *Server) handleBackupLink(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Live could not be read, yet Issue still found the live grant — Issue's
+	// own read succeeded, so the link is out, but only its hash is kept and
+	// `before` is unknown. Answering an empty-token URL would hand out a link
+	// that cannot work (A3-007); a transient read failure is the caller's cue
+	// to retry.
+	if grant.Token == "" {
+		writeError(w, http.StatusServiceUnavailable, CodeUnavailable,
+			i18n.T(r.Context(), "The state of the backup link could not be read; try again in a moment."), "", nil)
+		return
+	}
+
 	path := s.backupPath(grant.Token)
 	writeJSON(w, http.StatusOK, backupLinkResponse{
 		URL:        s.absoluteURL(r, path),
@@ -306,25 +317,29 @@ func (s *Server) handleRestoreUpload(w http.ResponseWriter, r *http.Request) {
 	dir := filepath.Dir(s.db.Path)
 	dst, err := os.CreateTemp(dir, "restore-upload-*.db")
 	if err != nil {
-		state.fail(w, r, s, i18n.T(r.Context(), "The upload could not be written: %v", err))
+		state.failWith(w, r, s, http.StatusInternalServerError, CodeInternal,
+			i18n.T(r.Context(), "The upload could not be written: %v", err), "")
 		return
 	}
 	staged := dst.Name()
 	if _, err := copyInto(dst, file); err != nil {
 		dst.Close() //nolint:errcheck // the write already failed
 		os.Remove(staged)
-		state.fail(w, r, s, i18n.T(r.Context(), "The upload did not finish: %v", err))
+		state.failWith(w, r, s, http.StatusInternalServerError, CodeInternal,
+			i18n.T(r.Context(), "The upload did not finish: %v", err), "")
 		return
 	}
 	if err := dst.Sync(); err != nil {
 		dst.Close() //nolint:errcheck // the write already failed
 		os.Remove(staged)
-		state.fail(w, r, s, i18n.T(r.Context(), "The upload could not be completed: %v", err))
+		state.failWith(w, r, s, http.StatusInternalServerError, CodeInternal,
+			i18n.T(r.Context(), "The upload could not be completed: %v", err), "")
 		return
 	}
 	if err := dst.Close(); err != nil {
 		os.Remove(staged)
-		state.fail(w, r, s, i18n.T(r.Context(), "The upload could not be completed: %v", err))
+		state.failWith(w, r, s, http.StatusInternalServerError, CodeInternal,
+			i18n.T(r.Context(), "The upload could not be completed: %v", err), "")
 		return
 	}
 
@@ -346,7 +361,7 @@ func (s *Server) handleRestoreUpload(w http.ResponseWriter, r *http.Request) {
 	state.set(stageInstalling, i18n.N("Putting the database in place."))
 	if err := backup.Install(s.db.Path, staged); err != nil {
 		os.Remove(staged)
-		state.fail(w, r, s, err.Error())
+		state.failWith(w, r, s, http.StatusInternalServerError, CodeInternal, err.Error(), "")
 		return
 	}
 
@@ -419,11 +434,19 @@ func (s *Server) writeRestoreAudit(r *http.Request, req map[string]any) {
 }
 
 func (rs *restoreState) fail(w http.ResponseWriter, r *http.Request, s *Server, message string) {
+	rs.failWith(w, r, s, http.StatusUnprocessableEntity, CodeValidationFailed, message, "file")
+}
+
+// failWith reports a restore failure under the caller's status and code. The
+// operator's mistakes — a file that is not a database the panel can serve —
+// stay 422 VALIDATION_FAILED; the server's own IO failures become 5xx, because
+// "try a different file" for a disk error is a lie (A3-009).
+func (rs *restoreState) failWith(w http.ResponseWriter, r *http.Request, s *Server, status int, code, message, field string) {
 	rs.mu.Lock()
 	rs.Err = message
 	rs.mu.Unlock()
 	rs.set(stageFailed, message)
-	writeError(w, http.StatusUnprocessableEntity, CodeValidationFailed, message, "file", nil)
+	writeError(w, status, code, message, field, nil)
 }
 
 // userIDOf is the acting operator, when there is one. The download route has

@@ -107,7 +107,22 @@ export function PreferencesProvider({
 
   const saveMutation = useMutation({
     mutationFn: (values: Record<string, unknown>) => api.put<SettingsResponse>('/settings', values),
-    onSuccess: (data) => queryClient.setQueryData(['settings'], data),
+    onSuccess: (data, variables) => {
+      // The response is a full snapshot, but the PUT only wrote the keys it
+      // named: every other key in it was read before this write. Two saves in
+      // quick succession can answer out of order, and applying an older
+      // snapshot whole would hand the previous theme or language back to the
+      // effect that follows the server. Only the written keys come from the
+      // response; the rest of the cache keeps what it already holds.
+      queryClient.setQueryData<SettingsResponse>(['settings'], (previous) => {
+        if (!previous) return data
+        const settings = { ...previous.settings }
+        for (const key of Object.keys(variables)) {
+          settings[key] = data.settings[key]
+        }
+        return { ...data, settings }
+      })
+    },
   })
 
   // Follow the system only while the operator has not chosen for themselves.

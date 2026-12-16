@@ -114,6 +114,11 @@ type Monitor struct {
 
 	mu    sync.RWMutex
 	state map[int64]*destinationState
+
+	// rules is the last read of the ruleset, trusted for rulesListTTL. It is
+	// written and read only from Sample, which runs one at a time.
+	rules   []Record
+	rulesAt time.Time
 }
 
 // destinationState is what the monitor remembers between probes.
@@ -154,6 +159,19 @@ func NewMonitor(d MonitorDeps) *Monitor {
 // those intervals are honoured.
 const monitorTick = time.Second
 
+// rulesListTTL is how long the monitor works from its last read of the
+// ruleset. Ticking every second does not oblige it to read the store every
+// second: the list only decides what is due, and a rule saved or deleted
+// meanwhile is picked up on the read that follows, which is never more than
+// this far away.
+const rulesListTTL = 5 * time.Second
+
+// maxConcurrentProbes is how many destinations may be probed at the same
+// time. A probe against a backend that has stopped listening waits out its
+// whole timeout, so uncapped, a ruleset with many dead destinations turns
+// into that many connection attempts in the same second.
+const maxConcurrentProbes = 6
+
 // Run probes until the context is cancelled.
 func (m *Monitor) Run(ctx context.Context) {
 	ticker := time.NewTicker(monitorTick)
@@ -174,13 +192,13 @@ func (m *Monitor) Sample(ctx context.Context) {
 	if m.repo == nil {
 		return
 	}
-	records, err := m.repo.List(ctx)
+	now := m.now()
+	records, err := m.rulesFor(ctx, now)
 	if err != nil {
 		m.log.Debug("reading the forwarding rules for monitoring failed", "error", err)
 		return
 	}
 
-	now := m.now()
 	live := map[int64]bool{}
 	type job struct {
 		record      Record
@@ -212,19 +230,24 @@ func (m *Monitor) Sample(ctx context.Context) {
 		return
 	}
 
-	// Probes are independent and mostly waiting, so they go together. The
-	// results are folded in afterwards, in a fixed order, so two destinations
-	// answering at the same moment cannot interleave into the state map.
+	// Probes are independent and mostly waiting, so they go together -- but
+	// only maxConcurrentProbes of them, since each can hold a connection
+	// attempt open for a whole timeout. The results are folded in afterwards,
+	// in a fixed order, so two destinations answering at the same moment
+	// cannot interleave into the state map.
 	type answer struct {
 		id     int64
 		result ReachabilityResult
 	}
 	results := make([]answer, len(due))
 	var wg sync.WaitGroup
+	slots := make(chan struct{}, maxConcurrentProbes)
 	for i, item := range due {
 		wg.Add(1)
 		go func(i int, item job) {
 			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
 			results[i] = answer{
 				id: item.destination.RouteDestinationID,
 				result: m.prober.Probe(ctx, ReachabilityParams{
@@ -257,6 +280,32 @@ func (m *Monitor) Sample(ctx context.Context) {
 				"error", err)
 		}
 	}
+}
+
+// rulesFor returns the ruleset to work from. It rereads the store at most
+// once per TTL: the tick only decides what is due, and the rules rarely
+// change between one second and the next. A rule saved or deleted meanwhile
+// is picked up on the read that follows, at most one TTL late. A read that
+// fails leaves the previous list -- and its timestamp -- standing, so the
+// next tick tries again.
+func (m *Monitor) rulesFor(ctx context.Context, now time.Time) ([]Record, error) {
+	m.mu.Lock()
+	if m.rules != nil && now.Sub(m.rulesAt) < rulesListTTL {
+		cached := m.rules
+		m.mu.Unlock()
+		return cached, nil
+	}
+	m.mu.Unlock()
+
+	records, err := m.repo.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	m.rules = records
+	m.rulesAt = now
+	m.mu.Unlock()
+	return records, nil
 }
 
 // monitorConfig is the resolved policy for one destination: the destination's

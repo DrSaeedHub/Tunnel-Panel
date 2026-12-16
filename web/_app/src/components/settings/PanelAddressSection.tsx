@@ -274,6 +274,23 @@ export function PanelAddressSection() {
 }
 
 /**
+ * Only a panel URL may become a link.
+ *
+ * These values arrive from the address API. They are built by the backend out
+ * of its port and path, but nothing on the client guarantees the scheme, and a
+ * compromised or broken answer must not be able to hand the operator a
+ * `javascript:` or `data:` link to click from inside the panel's own page.
+ */
+function safeHref(url: string): string | undefined {
+  try {
+    const protocol = new URL(url).protocol
+    return protocol === 'http:' || protocol === 'https:' ? url : undefined
+  } catch {
+    return undefined
+  }
+}
+
+/**
  * What the operator watches while the panel restarts.
  *
  * It polls the new address's health endpoint — the real one, not a special
@@ -290,6 +307,8 @@ function MovingDialog({ change, onGiveUp }: { change: PanelAddressChange; onGive
   const [elapsed, setElapsed] = useState(0)
   const [gaveUp, setGaveUp] = useState(false)
   const startedAt = useRef(Date.now())
+  const newHref = safeHref(change.url)
+  const previousHref = safeHref(change.previous_url)
 
   useEffect(() => {
     if (!change.restarting) return
@@ -342,24 +361,32 @@ function MovingDialog({ change, onGiveUp }: { change: PanelAddressChange; onGive
         <DialogBody className="space-y-3 text-sm">
           <div>
             <p className="text-xs text-muted-foreground">{t('settings.address.newUrl')}</p>
-            <a
-              className="inline-flex items-center gap-1 text-sm text-accent underline"
-              href={change.url}
-            >
-              <Technical>{change.url}</Technical>
-              <ExternalLink className="size-3" aria-hidden="true" />
-            </a>
+            {newHref ? (
+              <a
+                className="inline-flex items-center gap-1 text-sm text-accent underline"
+                href={newHref}
+              >
+                <Technical>{change.url}</Technical>
+                <ExternalLink className="size-3" aria-hidden="true" />
+              </a>
+            ) : (
+              <Technical className="block text-sm">{change.url}</Technical>
+            )}
           </div>
           {gaveUp || !change.restarting ? (
             <div>
               <p className="text-xs text-muted-foreground">{t('settings.address.oldUrl')}</p>
-              <a
-                className="inline-flex items-center gap-1 text-sm text-accent underline"
-                href={change.previous_url}
-              >
-                <Technical>{change.previous_url}</Technical>
-                <ExternalLink className="size-3" aria-hidden="true" />
-              </a>
+              {previousHref ? (
+                <a
+                  className="inline-flex items-center gap-1 text-sm text-accent underline"
+                  href={previousHref}
+                >
+                  <Technical>{change.previous_url}</Technical>
+                  <ExternalLink className="size-3" aria-hidden="true" />
+                </a>
+              ) : (
+                <Technical className="block text-sm">{change.previous_url}</Technical>
+              )}
             </div>
           ) : null}
           {!change.session_survives ? (

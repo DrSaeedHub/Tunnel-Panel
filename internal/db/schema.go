@@ -604,4 +604,23 @@ var entityDDL = []string{
 		ON BackupGrant (ExpiresDate)`,
 	`CREATE INDEX IF NOT EXISTS IX_AuditLog_User
 		ON AuditLog (UserID, CreatedDate)`,
+
+	// AuthSession is one refresh-token family: the generation that may be
+	// exchanged next and the family's absolute expiry. The rows exist so a
+	// restart does not forget which tokens were already used — in memory
+	// alone, a token rotated out before the restart would be accepted again
+	// afterwards, and the reuse detection that ends a stolen family would
+	// evaporate with the process (A3-012).
+	//
+	// Generation -1 is the tombstone a reuse detection or a sign-out leaves
+	// behind: no issued token carries it, so every later presentation is
+	// refused until the row expires. A stale row is removed when its family
+	// is next presented; a family that is never presented again costs one
+	// small row until it is.
+	`CREATE TABLE IF NOT EXISTS AuthSession (
+		SessionID   TEXT    PRIMARY KEY,
+		Generation  INTEGER NOT NULL,
+		ExpiresDate TEXT    NOT NULL,
+		UpdatedDate TEXT    NOT NULL
+	)`,
 }

@@ -26,20 +26,22 @@ func networkdKind(kind string) string { return kind }
 
 // netdevEtherType spells the ethertype the way systemd.netdev(5) accepts it in
 // the [BareUDP] section: one of the protocol names, not the hexadecimal number
-// iproute2 takes. A value outside that vocabulary is passed through unchanged
-// rather than guessed at.
-func netdevEtherType(ether string) string {
+// iproute2 takes. Those four names are the whole vocabulary systemd accepts;
+// anything else reports false, because a value systemd cannot parse would make
+// it ignore the assignment and drop the netdev, and one the netdev lacks makes
+// it do the same. No value is guessed at.
+func netdevEtherType(ether string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(ether)) {
 	case "0x0800", "ipv4":
-		return "ipv4"
+		return "ipv4", true
 	case "0x86dd", "ipv6":
-		return "ipv6"
+		return "ipv6", true
 	case "0x8847", "mpls-uc":
-		return "mpls-uc"
+		return "mpls-uc", true
 	case "0x8848", "mpls-mc":
-		return "mpls-mc"
+		return "mpls-mc", true
 	}
-	return strings.TrimSpace(ether)
+	return strings.TrimSpace(ether), false
 }
 
 // Netdev renders the <name>.netdev file, which declares the tunnel device
@@ -68,7 +70,18 @@ func (r *Renderer) Netdev(spec link.TunnelSpec) string {
 			fmt.Fprintf(&b, "DestinationPort=%d\n", *spec.BareUDPPort)
 		}
 		if spec.BareUDPEtherType != "" {
-			fmt.Fprintf(&b, "EtherType=%s\n", netdevEtherType(spec.BareUDPEtherType))
+			if ether, ok := netdevEtherType(spec.BareUDPEtherType); ok {
+				fmt.Fprintf(&b, "EtherType=%s\n", ether)
+			} else {
+				// Writing the value as-is would make systemd ignore the whole
+				// netdev, so the file states the problem instead. The tunnel
+				// itself is still created at runtime through the ip command.
+				fmt.Fprintf(&b, "# gre-panel: the ethertype %q is not one systemd-networkd accepts in\n"+
+					"# EtherType= (ipv4, ipv6, mpls-uc, mpls-mc), so no EtherType= is written\n"+
+					"# here and this .netdev will not create the device. Set the ethertype to\n"+
+					"# one of those four, or run the tunnel through a unit file instead.\n",
+					strings.TrimSpace(spec.BareUDPEtherType))
+			}
 		}
 		if spec.BareUDPSrcPort != nil {
 			fmt.Fprintf(&b, "MinSourcePort=%d\n", *spec.BareUDPSrcPort)

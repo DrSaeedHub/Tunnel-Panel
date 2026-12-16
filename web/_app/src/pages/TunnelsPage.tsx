@@ -98,13 +98,19 @@ export default function TunnelsPage() {
     setParams(next, { replace: true })
   }
 
+  // The live map is a new object on every stream event, so only the filters and
+  // sorts that actually read it may depend on it: otherwise every frame would
+  // re-filter and re-sort the whole list to the same result.
+  const needsLiveStates = Boolean(statusFilter) || sortKey === 'status'
+  const liveByTunnel = needsLiveStates ? monitor.byTunnel : null
+
   const rows = useMemo(() => {
     const entries = listQuery.data?.tunnels ?? []
     const needle = search.trim().toLowerCase()
 
     const filtered = entries.filter((entry) => {
       const tunnel = entry.tunnel
-      const snapshot = monitor.byTunnel.get(tunnel.tunnel_id)
+      const snapshot = liveByTunnel?.get(tunnel.tunnel_id)
 
       if (needle) {
         const haystack = [
@@ -132,8 +138,8 @@ export default function TunnelsPage() {
 
     return [...filtered].sort((a, b) => {
       if (sortKey === 'status') {
-        const left = monitor.byTunnel.get(a.tunnel.tunnel_id)?.monitor_state_id ?? MonitorState.Unknown
-        const right = monitor.byTunnel.get(b.tunnel.tunnel_id)?.monitor_state_id ?? MonitorState.Unknown
+        const left = liveByTunnel?.get(a.tunnel.tunnel_id)?.monitor_state_id ?? MonitorState.Unknown
+        const right = liveByTunnel?.get(b.tunnel.tunnel_id)?.monitor_state_id ?? MonitorState.Unknown
         // Worst first: Down before Degraded before Up.
         return right - left
       }
@@ -141,7 +147,7 @@ export default function TunnelsPage() {
       if (sortKey === 'side') return a.tunnel.tunnel_side_id - b.tunnel.tunnel_side_id
       return tunnelLabel(a.tunnel).localeCompare(tunnelLabel(b.tunnel))
     })
-  }, [listQuery.data, monitor.byTunnel, search, statusFilter, typeFilter, sideFilter, applyFilter, sortKey])
+  }, [listQuery.data, liveByTunnel, search, statusFilter, typeFilter, sideFilter, applyFilter, sortKey])
 
   const total = listQuery.data?.total ?? 0
   const filtersActive = Boolean(search || statusFilter || typeFilter || sideFilter || applyFilter)

@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, render, screen, waitFor } from '@testing-library/react'
+import type { ReactNode } from 'react'
 
 import { formFromRoute, looksLikeAddressOrCidr, toPatch } from './RouteFormDialog'
-import { LoadBalanceMode, type RouteRule } from '@/lib/types'
+import { LoadBalanceMode, type RouteRule, type TunnelListResponse } from '@/lib/types'
 
 // Opening a rule for editing seeds the form from the rule. Both child lists
 // were read straight through — route.allowed_sources.map(...) and
@@ -213,5 +216,105 @@ describe('what may become a source token', () => {
     '12345::z',
   ])('refuses %s', (value) => {
     expect(looksLikeAddressOrCidr(value)).toBe(false)
+  })
+})
+
+// vi.mock is hoisted above the static import of RouteFormDialog, so the dialog
+// module is loaded with the mocked `api` as well; the pure-function tests
+// above never reach the network either way.
+vi.mock('@/lib/api', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api')
+  return {
+    ...actual,
+    api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() },
+  }
+})
+
+const { api } = await import('@/lib/api')
+const { TunnelDestination } = await import('./RouteFormDialog')
+
+/**
+ * The peer of a tunnel is what the destination is prefilled with. The prefill
+ * ran off the peer query resolving, without telling a tunnel picked inside the
+ * dialog from a rule that was loaded for editing: the parent's onPick
+ * substitutes the peer into destination_address, so opening the edit of a
+ * rule whose tunnel peer had changed since the rule was written, and pressing
+ * save, rewrote the relay target without the operator touching the field.
+ */
+describe('the tunnel destination peer prefill', () => {
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  const tunnels = [
+    {
+      tunnel: {
+        tunnel_id: 7,
+        interface_name: 'gre-a-1',
+        display_name: null,
+        local_endpoint: '203.0.113.10',
+        remote_endpoint: '198.51.100.20',
+      },
+      observed: null,
+    },
+    {
+      tunnel: {
+        tunnel_id: 8,
+        interface_name: 'gre-b-1',
+        display_name: null,
+        local_endpoint: '203.0.113.10',
+        remote_endpoint: '198.51.100.30',
+      },
+      observed: null,
+    },
+  ] as unknown as TunnelListResponse['tunnels']
+
+  function client() {
+    return new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  }
+
+  function wrap(children: ReactNode) {
+    return <QueryClientProvider client={client()}>{children}</QueryClientProvider>
+  }
+
+  it('leaves the destination of a saved rule alone when its peer loads', async () => {
+    vi.mocked(api.get).mockResolvedValue({ peer_address: '198.51.100.99' } as never)
+    const onPick = vi.fn()
+
+    render(wrap(<TunnelDestination tunnels={tunnels} tunnelId={7} onPick={onPick} />))
+
+    // The peer query ran and the picker rendered with what came back.
+    expect(await screen.findByText(/Prefilled with gre-a-1/)).toBeInTheDocument()
+    expect(api.get).toHaveBeenCalledWith('/tunnels/7/routes')
+    // And still nothing was written over the destination the rule was saved
+    // with: the effect had its chance and took none of it.
+    await act(async () => {})
+    expect(onPick).not.toHaveBeenCalled()
+  })
+
+  it('prefills the destination once a tunnel is picked in the dialog', async () => {
+    vi.mocked(api.get).mockResolvedValue({ peer_address: '198.51.100.99' } as never)
+    const onPick = vi.fn()
+
+    const queryClient = client()
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <TunnelDestination tunnels={tunnels} tunnelId={null} onPick={onPick} />
+      </QueryClientProvider>,
+    )
+    expect(api.get).not.toHaveBeenCalled()
+
+    // The dialog's own onPick stored the picked tunnel; what comes back here
+    // is the dialog rendering the picker with that id.
+    view.rerender(
+      <QueryClientProvider client={queryClient}>
+        <TunnelDestination tunnels={tunnels} tunnelId={7} onPick={onPick} />
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText(/Prefilled with gre-a-1/)).toBeInTheDocument()
+    await act(async () => {})
+    expect(onPick).toHaveBeenCalledWith(7, '198.51.100.99')
   })
 })

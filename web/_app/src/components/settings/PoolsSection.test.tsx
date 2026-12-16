@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 
 import { PreferencesProvider } from '@/providers/PreferencesProvider'
@@ -72,5 +72,63 @@ describe('the address pool dialog', () => {
     expect(screen.getByLabelText('Range')).toHaveAttribute('aria-describedby', cidr.id)
     // The backend's sentence keeps its own direction inside either layout.
     expect(name).toHaveAttribute('dir', 'auto')
+  })
+})
+
+/**
+ * Opening the dialog must seed it from the pool it is opened on, every time:
+ * an edit left in the fields belongs to the previous pool and must not leak
+ * into the next one, and reopening the same pool shows its own stored values
+ * again, not what the operator typed the last time and discarded.
+ */
+describe('seeding the pool dialog', () => {
+  function pool(id: number, title: string, cidr: string) {
+    return {
+      address_pool_id: id,
+      address_pool_title: title,
+      cidr,
+      prefix_length: 16,
+      is_public_range: false,
+      is_enabled: true,
+      description: '',
+      in_use: 0,
+      capacity: {
+        address_pool_id: id,
+        scheme: 'ipv4',
+        prefix_length: 16,
+        capacity: 65536,
+        max_tunnel_number: 16,
+        is_public_range: false,
+      },
+    }
+  }
+
+  it('seeds from the pool on every open, and never carries edits across', async () => {
+    vi.mocked(api.get).mockResolvedValue({
+      pools: [pool(1, 'Alpha', '10.10.0.0/16'), pool(2, 'Beta', '10.20.0.0/16')],
+      total: 2,
+    } as never)
+
+    render(wrap(<PoolsSection />))
+
+    fireEvent.click(await screen.findByRole('button', { name: /edit/i }))
+    expect(await screen.findByLabelText('Name')).toHaveValue('Alpha')
+    fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Changed' } })
+
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    // The second pool's values, not the previous pool's or the typed one.
+    fireEvent.click(screen.getAllByRole('button', { name: /edit/i })[1])
+    expect(await screen.findByLabelText('Name')).toHaveValue('Beta')
+    expect(screen.getByLabelText('Range')).toHaveValue('10.20.0.0/16')
+
+    fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }))
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+
+    // Reopening the first pool shows its stored title again.
+    fireEvent.click(screen.getAllByRole('button', { name: /edit/i })[0])
+    expect(await screen.findByLabelText('Name')).toHaveValue('Alpha')
+    expect(screen.getByLabelText('Range')).toHaveValue('10.10.0.0/16')
   })
 })

@@ -34,6 +34,31 @@ function groupOf(iface: NetInterface): Group {
   return 'other'
 }
 
+/**
+ * One summed throughput series per interface, in the order the history holds
+ * its points, built in a single pass.
+ *
+ * The breakdown used to rebuild these per row on every snapshot: each call
+ * walked the whole history and searched every point's interfaces for one
+ * name. A host with many interfaces paid for that on every frame.
+ */
+export function historySeries(history: MetricsSnapshot[]): Map<string, number[]> {
+  const series = new Map<string, number[]>()
+  history.forEach((point, index) => {
+    for (const iface of point.network.interfaces) {
+      const value = iface.rx_bytes_per_second + iface.tx_bytes_per_second
+      const row = series.get(iface.name)
+      if (row) row[index] = value
+      else {
+        const fresh = new Array<number>(history.length).fill(0)
+        fresh[index] = value
+        series.set(iface.name, fresh)
+      }
+    }
+  })
+  return series
+}
+
 export function TrafficCard({
   snapshot,
   history,
@@ -61,6 +86,7 @@ export function TrafficCard({
   const totals = snapshot.network.totals
   const rxSeries = useMemo(() => history.map((point) => point.network.totals.rx_bytes_per_second), [history])
   const txSeries = useMemo(() => history.map((point) => point.network.totals.tx_bytes_per_second), [history])
+  const seriesByInterface = useMemo(() => historySeries(history), [history])
 
   const volumeRx = basis === 'boot' ? totals.rx_bytes_since_boot : totals.rx_bytes_since_install
   const volumeTx = basis === 'boot' ? totals.tx_bytes_since_boot : totals.tx_bytes_since_install
@@ -88,12 +114,6 @@ export function TrafficCard({
     }
     return groups
   }, [snapshot.network.interfaces, showLoopback, sortKey, basis])
-
-  const historyFor = (name: string) =>
-    history.map((point) => {
-      const iface = point.network.interfaces.find((entry) => entry.name === name)
-      return iface ? iface.rx_bytes_per_second + iface.tx_bytes_per_second : 0
-    })
 
   return (
     <Card>
@@ -178,7 +198,7 @@ export function TrafficCard({
                           key={iface.name}
                           iface={iface}
                           basis={basis}
-                          history={historyFor(iface.name)}
+                          history={seriesByInterface.get(iface.name) ?? []}
                           tunnel={tunnelsByInterface.get(iface.name)}
                         />
                       ))}

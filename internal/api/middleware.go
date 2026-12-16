@@ -68,6 +68,23 @@ func (s *statusRecorder) Flush() {
 func (s *Server) requestContext(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get("X-Request-Id")
+		// A3-019: limit length and allow only safe characters to prevent
+		// log injection or storage issues.
+		if len(id) > 64 {
+			id = ""
+		} else if id != "" {
+			valid := true
+			for i := 0; i < len(id); i++ {
+				c := id[i]
+				if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+					valid = false
+					break
+				}
+			}
+			if !valid {
+				id = ""
+			}
+		}
 		if id == "" {
 			id = newRequestID()
 		}

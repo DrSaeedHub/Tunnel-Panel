@@ -2,6 +2,7 @@ package auth
 
 import (
 	"crypto/subtle"
+	"net"
 	"net/http"
 	"strings"
 	"time"
@@ -43,10 +44,24 @@ func NewCookieWriter(basePath string) *CookieWriter {
 // unconditionally: a browser silently drops a Secure cookie sent over plain
 // HTTP, which would lock an operator out of a panel reached over a private
 // network or an SSH tunnel.
+//
+// The X-Forwarded-Proto header is only trusted when the request originates from
+// a private IP range (RFC1918), which is where a terminating reverse proxy would
+// normally reside. This prevents a client on the public internet from injecting
+// the header and forcing Secure cookies over plain HTTP, which would break the
+// session.
 func isSecureRequest(r *http.Request) bool {
 	if r.TLS != nil {
 		return true
 	}
+
+	// Only trust X-Forwarded-Proto when the request comes from a private IP
+	// range (RFC1918), as would be the case for a terminating reverse proxy.
+	ip := parseClientIP(r.RemoteAddr)
+	if ip == nil || !isPrivateIP(ip) {
+		return false
+	}
+
 	proto := r.Header.Get("X-Forwarded-Proto")
 	if proto == "" {
 		return false
@@ -55,6 +70,28 @@ func isSecureRequest(r *http.Request) bool {
 	// the scheme the client used.
 	first, _, _ := strings.Cut(proto, ",")
 	return strings.EqualFold(strings.TrimSpace(first), "https")
+}
+
+// parseClientIP extracts the IP address from a "host:port" string.
+func parseClientIP(addr string) net.IP {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil
+	}
+	return net.ParseIP(host)
+}
+
+// isPrivateIP reports whether ip is in a private range (RFC1918).
+func isPrivateIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	if ip4 := ip.To4(); ip4 != nil {
+		return ip4[0] == 10 ||
+			(ip4[0] == 172 && ip4[1] >= 16 && ip4[1] <= 31) ||
+			(ip4[0] == 192 && ip4[1] == 168)
+	}
+	return false
 }
 
 func (w *CookieWriter) base(r *http.Request, name, value string, httpOnly bool, expires time.Time) *http.Cookie {

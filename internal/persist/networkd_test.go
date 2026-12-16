@@ -149,6 +149,36 @@ func TestErspanNetdevWritesTheFieldsOfTheSelectedVersion(t *testing.T) {
 	}
 }
 
+// TestBareUDPNetdevDoesNotWriteAnUnsupportedEtherType covers A1B-003: the
+// runtime validation accepts any hexadecimal ethertype iproute2 takes, but
+// systemd.netdev(5) spells EtherType= only as ipv4, ipv6, mpls-uc or mpls-mc.
+// A value outside that vocabulary would make systemd ignore the whole netdev,
+// so it must not be written as-is; the file has to say why instead.
+func TestBareUDPNetdevDoesNotWriteAnUnsupportedEtherType(t *testing.T) {
+	spec := link.TunnelSpec{
+		Name: "bareudp-a-1", Kind: link.KindBareUDP,
+		BareUDPPort:      intPtr(4556),
+		BareUDPEtherType: "0x1234",
+	}
+
+	got := renderer().Netdev(spec)
+
+	if strings.Contains(got, "EtherType=0x1234") {
+		t.Errorf("the netdev must not carry an EtherType= value systemd ignores:\n%s", got)
+	}
+	if strings.Contains(got, "\nEtherType=") {
+		t.Errorf("no EtherType= may be written while the ethertype is unsupported:\n%s", got)
+	}
+	if !strings.Contains(got, "0x1234") {
+		t.Errorf("the unsupported ethertype must be documented in the file itself:\n%s", got)
+	}
+	for _, name := range []string{"ipv4", "ipv6", "mpls-uc", "mpls-mc"} {
+		if !strings.Contains(got, name) {
+			t.Errorf("the comment must name the supported vocabulary, missing %q:\n%s", name, got)
+		}
+	}
+}
+
 // TestBareUDPEtherTypeIsSpelledAsANetdevName locks the four protocol names
 // systemd.netdev(5) accepts onto the hexadecimal ethertypes the model stores.
 func TestBareUDPEtherTypeIsSpelledAsANetdevName(t *testing.T) {

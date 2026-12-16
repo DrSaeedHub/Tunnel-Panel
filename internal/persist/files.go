@@ -1,13 +1,13 @@
 package persist
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"time"
 
 	"github.com/drs/gre-panel/internal/audit"
@@ -89,8 +89,12 @@ func Exists(path string) bool {
 	return err == nil
 }
 
-// IsPanelOwned reports whether a file carries the ownership marker. A file that
-// does not exist counts as owned, because writing it creates it fresh.
+// IsPanelOwned reports whether the file's first line is the ownership marker,
+// the one place the panel writes it. A file that merely quotes the marker
+// somewhere in its body — a comment, an example, a manual page — is not the
+// panel's, and must not be overwritten or deleted without a takeover (§17.3).
+// A file that does not exist counts as owned, because writing it creates it
+// fresh.
 //
 // It is handed no request, so a file it cannot read is reported in the
 // panel's language.
@@ -102,7 +106,16 @@ func IsPanelOwned(path string) (bool, error) {
 	if err != nil {
 		return false, i18n.Errorf(context.Background(), "reading %s: %w", path, err)
 	}
-	return strings.Contains(string(raw), OwnershipMarker), nil
+	head := raw
+	if i := bytes.IndexByte(head, '\n'); i >= 0 {
+		head = head[:i]
+	}
+	head = bytes.TrimSuffix(head, []byte("\r"))
+	// The marker may stand alone or carry the key=value attributes the
+	// renderer appends to it; anything else, including a longer value whose
+	// text merely begins with the marker, is not the panel's.
+	return bytes.Equal(head, []byte(OwnershipMarker)) ||
+		bytes.HasPrefix(head, []byte(OwnershipMarker+" ")), nil
 }
 
 // Write writes a generated file atomically, refusing to overwrite one the panel

@@ -190,6 +190,44 @@ describe('PanelAddressSection', () => {
   })
 })
 
+describe('the moving dialog links', () => {
+  function change(overrides: Record<string, unknown> = {}) {
+    return {
+      url: 'http://203.0.113.10:9000/panel-a1b2c3/',
+      previous_url: 'http://203.0.113.10:8443/panel-a1b2c3/',
+      port: 9000,
+      web_path: 'panel-a1b2c3',
+      health_url: 'http://203.0.113.10:9000/api/v1/system/health',
+      restarting: false,
+      session_survives: true,
+      detail: 'The panel moved.',
+      ...overrides,
+    }
+  }
+
+  /**
+   * The URLs come from the address API. They are built by the backend today,
+   * but a compromised or broken answer must not be able to hand the operator a
+   * javascript: or data: link to click from inside the panel's own page: a
+   * value that is not http(s) renders as text, never as a link.
+   */
+  it('renders a non-http(s) address as text, never as a clickable link', async () => {
+    vi.mocked(api.post).mockResolvedValue(
+      change({ url: 'javascript:alert(1)', previous_url: 'data:text/html,bad' }) as never,
+    )
+
+    const { container } = mount()
+    fireEvent.change(await screen.findByDisplayValue('8443'), { target: { value: '9000' } })
+    fireEvent.click(screen.getByRole('button', { name: /move the panel/i }))
+    await screen.findByRole('dialog')
+
+    expect(screen.getByText('javascript:alert(1)')).toBeTruthy()
+    expect(screen.getByText('data:text/html,bad')).toBeTruthy()
+    expect(container.querySelector('a[href^="javascript:"]')).toBeNull()
+    expect(container.querySelector('a[href^="data:"]')).toBeNull()
+  })
+})
+
 describe('buildURL', () => {
   /**
    * The empty web path is the case that produces `//` in every naive

@@ -137,6 +137,12 @@ type Accounting struct {
 	destVolumes map[destVolumeKey]*DestVolume
 	destDirty   map[destVolumeKey]bool
 
+	// forgotten holds the identifiers of rules whose accounting Forget has
+	// dropped. Identifiers are never reused, so a sample or a write that
+	// still carries one of them belongs to a rule that is gone and must not
+	// start its accounting again.
+	forgotten map[int64]bool
+
 	conn         *conntrackState
 	lastSampleAt time.Time
 	lastConnAt   time.Time
@@ -605,10 +611,15 @@ func (a *Accounting) Flush(ctx context.Context) error {
 
 	if err := a.repo.Save(ctx, pending); err != nil {
 		// The figures stay dirty so the next flush tries again rather than
-		// losing them.
+		// losing them. The destination totals were taken with them and stay
+		// dirty just the same: a failure storing the rule counters must not
+		// cost the per-destination accounting.
 		a.mu.Lock()
 		for _, v := range pending {
 			a.dirty[v.RouteRuleID] = true
+		}
+		for _, v := range pendingDest {
+			a.destDirty[destVolumeKey{routeRuleID: v.RouteRuleID, address: v.Address, port: v.Port}] = true
 		}
 		a.mu.Unlock()
 		return err
@@ -720,13 +731,26 @@ func (a *Accounting) Forget(ctx context.Context, routeRuleID int64) error {
 	delete(a.pending, routeRuleID)
 	delete(a.counts, routeRuleID)
 	delete(a.titles, routeRuleID)
+	for key := range a.destVolumes {
+		if key.routeRuleID == routeRuleID {
+			delete(a.destVolumes, key)
+		}
+	}
+	for key := range a.destDirty {
+		if key.routeRuleID == routeRuleID {
+			delete(a.destDirty, key)
+		}
+	}
 	a.conn.forget(routeRuleID)
 	a.mu.Unlock()
 
 	if a.repo == nil {
 		return nil
 	}
-	return a.repo.Forget(ctx, routeRuleID)
+	if err := a.repo.Forget(ctx, routeRuleID); err != nil {
+		return err
+	}
+	return a.repo.ForgetDestinationVolumes(ctx, routeRuleID)
 }
 
 // ---------------------------------------------------------------- reading

@@ -75,13 +75,27 @@ func Issue(ctx context.Context, database *db.DB, userID *int64, now time.Time) (
 
 	expires := now.Add(Window)
 	stamp := model.FormatTime(now)
+	// The insert is conditional on there still being no live grant, which makes
+	// the check above and the insert one atomic step. Two concurrent calls
+	// would otherwise both read "none" and both mint a link, leaving two live
+	// URLs that can read the database (A3-013). The loser of the race inserts
+	// nothing and falls back to the winner's grant below.
 	res, err := database.Write.ExecContext(ctx,
 		`INSERT INTO BackupGrant
 			(TokenHash, ExpiresDate, CreatedByUserID, DownloadCount, CreatedDate, UpdatedDate, IsDeleted)
-		 VALUES (?, ?, ?, 0, ?, ?, 0)`,
-		hashToken(token), model.FormatTime(expires), userID, stamp, stamp)
+		 SELECT ?, ?, ?, 0, ?, ?, 0
+		 WHERE NOT EXISTS (
+			SELECT 1 FROM BackupGrant WHERE IsDeleted = 0 AND ExpiresDate > ?
+		 )`,
+		hashToken(token), model.FormatTime(expires), userID, stamp, stamp, model.FormatTime(now))
 	if err != nil {
 		return Grant{}, i18n.Errorf(ctx, "recording the download link: %w", err)
+	}
+	if inserted, _ := res.RowsAffected(); inserted == 0 {
+		// A concurrent call created the live link between the check and the
+		// insert. Return theirs: it has no token to show, which is the same
+		// answer a second ask a moment later would have given.
+		return live(ctx, database, now)
 	}
 	id, err := res.LastInsertId()
 	if err != nil {

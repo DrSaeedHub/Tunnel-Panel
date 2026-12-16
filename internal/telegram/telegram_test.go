@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/netip"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -54,6 +55,30 @@ func TestRenderSubstitutesAndKeepsUnknown(t *testing.T) {
 	}
 }
 
+// New accepts Deps without Settings; Send and SendTest must answer with an
+// error instead of dereferencing the missing store.
+func TestSendWithoutSettingsReturnsErrorNotPanic(t *testing.T) {
+	n := New(Deps{})
+	if err := n.Send(context.Background(), "hello"); err == nil {
+		t.Error("Send without settings reported success")
+	}
+	if err := n.SendTest(context.Background(), ""); err == nil {
+		t.Error("SendTest without settings reported success")
+	}
+}
+
+// When two placeholders match at the same position, the longer one must win
+// regardless of the random iteration order of the vars map: {to} is a prefix
+// of {to}}, so both match at the start of "{to}}".
+func TestRenderIsDeterministicWhenPlaceholdersOverlap(t *testing.T) {
+	for i := 0; i < 100; i++ {
+		out := Render("{to}}", map[string]string{"to": "Y", "to}": "X"})
+		if out != "X" {
+			t.Fatalf("Render = %q, want %q", out, "X")
+		}
+	}
+}
+
 func TestNotifyNeverBlocksAndDropsWhenFull(t *testing.T) {
 	ctx, store := newStore(t)
 	setSettings(t, ctx, store, map[string]any{"notifications.telegram.enabled": true})
@@ -65,6 +90,22 @@ func TestNotifyNeverBlocksAndDropsWhenFull(t *testing.T) {
 	}
 	if got := len(n.queue); got != queueDepth {
 		t.Errorf("queue length = %d, want it capped at %d", got, queueDepth)
+	}
+}
+
+// A full queue must be countable, not just logged: the operator needs to see
+// that notifications were lost.
+func TestNotifyCountsDroppedMessages(t *testing.T) {
+	ctx, store := newStore(t)
+	setSettings(t, ctx, store, map[string]any{"notifications.telegram.enabled": true})
+
+	n := New(Deps{Settings: store})
+	// The worker is not started, so nothing drains the queue.
+	for i := 0; i < queueDepth+7; i++ {
+		n.Notify(Message{Event: EventTunnelDown})
+	}
+	if got, want := n.Dropped(), uint64(7); got != want {
+		t.Errorf("Dropped() = %d, want %d", got, want)
 	}
 }
 
@@ -153,6 +194,63 @@ func TestSendFailureDoesNotLeakToken(t *testing.T) {
 	err := n.Send(ctx, "hello")
 	if err == nil {
 		t.Fatal("Send reported success against a closed server")
+	}
+	if strings.Contains(err.Error(), "SECRET123") {
+		t.Errorf("the error leaked the token: %q", err.Error())
+	}
+}
+
+// stubTransport answers every request with the given error, the way a
+// failing dial or a stalled connection surfaces from a real client.
+type stubTransport struct{ err error }
+
+func (t stubTransport) RoundTrip(*http.Request) (*http.Response, error) {
+	return nil, t.err
+}
+
+// A timeout must be reported as a timeout, not only as a bare cause: the
+// operator has to tell a dead network from a refused API call. The URL -- and
+// with it the token -- must stay out of the message either way.
+func TestSendClassifiesTransportErrors(t *testing.T) {
+	ctx, store := newStore(t)
+	setSettings(t, ctx, store, map[string]any{
+		"notifications.telegram.bot_token": "SECRET123",
+		"notifications.telegram.chat_id":   "42",
+	})
+	newNotifier := func(err error) *Notifier {
+		return New(Deps{
+			Settings:   store,
+			HTTPClient: &http.Client{Transport: stubTransport{err: err}},
+			ValidateBase: func(ctx context.Context, raw string) (string, error) {
+				return "https://api.example.invalid", nil
+			},
+		})
+	}
+
+	timeout := &url.Error{
+		Op:  "Post",
+		URL: "https://api.example.invalid/botSECRET123/sendMessage",
+		Err: context.DeadlineExceeded,
+	}
+	err := newNotifier(timeout).Send(ctx, "hello")
+	if err == nil || !strings.Contains(err.Error(), "timed out") {
+		t.Errorf("error = %v, want a timeout classification", err)
+	}
+	if strings.Contains(err.Error(), "SECRET123") {
+		t.Errorf("the error leaked the token: %q", err.Error())
+	}
+
+	refused := &url.Error{
+		Op:  "Post",
+		URL: "https://api.example.invalid/botSECRET123/sendMessage",
+		Err: errors.New("connection refused"),
+	}
+	err = newNotifier(refused).Send(ctx, "hello")
+	if err == nil || !strings.Contains(err.Error(), "connection refused") {
+		t.Errorf("error = %v, want the cause to be reported", err)
+	}
+	if strings.Contains(err.Error(), "timed out") {
+		t.Errorf("a non-timeout failure was reported as a timeout: %q", err.Error())
 	}
 	if strings.Contains(err.Error(), "SECRET123") {
 		t.Errorf("the error leaked the token: %q", err.Error())

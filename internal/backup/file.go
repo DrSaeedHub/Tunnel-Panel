@@ -110,6 +110,23 @@ func Verify(ctx context.Context, path string) error {
 	if users == 0 {
 		return i18n.Errorf(ctx, "this database has no operator account, so restoring it would lock you out")
 	}
+
+	// Refuse a database from a newer panel version: migration only moves the
+	// version forward, so a backup from a newer build would have tables/columns
+	// this build doesn't understand.
+	backupDB, err := db.Open(ctx, path)
+	if err != nil {
+		return i18n.Errorf(ctx, "opening the uploaded database for schema check: %w", err)
+	}
+	defer backupDB.Close() //nolint:errcheck // short-lived
+	ver, err := db.CurrentSchemaVersion(ctx, backupDB)
+	if err != nil {
+		return i18n.Errorf(ctx, "reading the uploaded database's schema version: %w", err)
+	}
+	if ver > db.SchemaVersion {
+		return i18n.Errorf(ctx, "this backup was made by a newer panel version (%d), but this build is %d; update the panel first", ver, db.SchemaVersion)
+	}
+
 	return nil
 }
 

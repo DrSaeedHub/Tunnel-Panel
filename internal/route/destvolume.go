@@ -129,3 +129,15 @@ func (r *CounterRepo) SaveDestinationVolumes(ctx context.Context, volumes []Dest
 	}
 	return nil
 }
+
+// ForgetDestinationVolumes marks one rule's per-destination counters deleted,
+// which the accounting's Forget calls once the rule itself is gone. Without it
+// the rows a rule accumulated stay live in the database forever.
+func (r *CounterRepo) ForgetDestinationVolumes(ctx context.Context, routeRuleID int64) error {
+	if _, err := r.db.Write.ExecContext(ctx,
+		`UPDATE RouteDestinationTrafficCounter SET IsDeleted = 1, UpdatedDate = ? WHERE RouteRuleID = ?`,
+		model.NowUTC(), routeRuleID); err != nil {
+		return fmt.Errorf("forgetting the destination traffic counters of rule %d: %w", routeRuleID, err)
+	}
+	return nil
+}

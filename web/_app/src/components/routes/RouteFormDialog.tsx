@@ -986,7 +986,7 @@ function cnRadio(active: boolean): string {
 }
 
 /** "Through a tunnel": pick one, and the destination prefills with its peer. */
-function TunnelDestination({
+export function TunnelDestination({
   tunnels,
   tunnelId,
   onPick,
@@ -1006,10 +1006,21 @@ function TunnelDestination({
     staleTime: 60_000,
   })
 
+  // The peer prefills the destination only for a tunnel picked here in the
+  // dialog. A rule opened for editing already carries the destination it was
+  // saved with, and applying the tunnel's current peer to it rewrote the
+  // relay target silently: opening the edit and pressing save was enough to
+  // move the rule when the peer changed after the rule was created.
+  const mountedTunnelIdRef = useRef(tunnelId)
+
+  const peerAddress = peerQuery.data?.peer_address
+
   useEffect(() => {
-    if (tunnelId && peerQuery.data?.peer_address) onPick(tunnelId, peerQuery.data.peer_address)
+    if (tunnelId === mountedTunnelIdRef.current) return
+    if (!tunnelId || !peerAddress) return
+    onPick(tunnelId, peerAddress)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [peerQuery.data?.peer_address])
+  }, [tunnelId, peerAddress])
 
   if (!tunnels.length) {
     return <p className="text-xs text-muted-foreground">{t('routeForm.destination.noTunnels')}</p>

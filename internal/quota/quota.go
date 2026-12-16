@@ -68,6 +68,11 @@ type row struct {
 	baselineRx, baselineTx int64
 	periodStart            string
 	quotaDisabled          string
+
+	// destID is the RouteDestinationID of a destination-scope subject, filled
+	// in by the sweep's bulk read so stop and start need no query of their
+	// own. Rows read outside a sweep leave it zero and look it up.
+	destID int64
 }
 
 // Deps is everything the checker needs, as functions rather than packages so
@@ -249,12 +254,19 @@ func (c *Checker) set(ctx context.Context, subject Subject, limit Limit) error {
 	}
 
 	now := c.deps.Now().UTC()
-	rx, tx, _ := c.volume(ctx, subject)
+	rx, tx, readable := c.volume(ctx, subject)
 	if stored == nil {
 		// A new limit starts counting now, not from the beginning of the
 		// counters: traffic carried before anybody asked for a limit was
-		// never against one.
-		return c.insert(ctx, subject, limit, int64(rx), int64(tx), model.FormatTime(windowStart(now, limit.PeriodID)))
+		// never against one. A counter that cannot be read yet gets an
+		// undated window, and the sweep dates it at the first real reading —
+		// a baseline of zero here would count the counter's whole life
+		// against the limit the moment the counter appears.
+		periodStart := ""
+		if readable {
+			periodStart = model.FormatTime(windowStart(now, limit.PeriodID))
+		}
+		return c.insert(ctx, subject, limit, int64(rx), int64(tx), periodStart)
 	}
 
 	// Changing the window changes what "so far" means, so the count restarts.
@@ -338,10 +350,193 @@ func (c *Checker) Sweep(ctx context.Context) {
 	c.sweep(ctx)
 }
 
+// subjectInfo is what the sweep learned about one limited subject from the
+// sweep's own bulk read: whether the subject still exists, whether it is
+// enabled, and the one row each scope needs — a tunnel's interface name, a
+// destination's row id. A row answered here costs the sweep no query of its
+// own (A2B-008).
+type subjectInfo struct {
+	alive   bool
+	enabled bool
+	iface   string
+	destID  int64
+}
+
+// prefetchSubjects answers everything the sweep asks about every subject in
+// one query per kind instead of one per limit. Five queries per limit is the
+// difference between a sweep that finishes while the operator watches and one
+// that keeps the database busy on its own.
+func (c *Checker) prefetchSubjects(ctx context.Context, rows []row) (map[int64]subjectInfo, error) {
+	infos := make(map[int64]subjectInfo, len(rows))
+
+	tunnels := map[int64]bool{}
+	rules := map[int64]bool{}
+	dests := map[Subject]bool{}
+	for _, stored := range rows {
+		switch stored.subject.ScopeID {
+		case model.QuotaScopeTunnel:
+			tunnels[stored.subject.TunnelID] = true
+		case model.QuotaScopeRule:
+			rules[stored.subject.RouteRuleID] = true
+		case model.QuotaScopeDestination:
+			dests[Subject{
+				RouteRuleID: stored.subject.RouteRuleID,
+				Address:    stored.subject.Address,
+				Port:       stored.subject.Port,
+			}] = true
+		}
+	}
+
+	// Tunnels: existence, enablement and the interface in one read.
+	type tunnelState struct {
+		enabled bool
+		iface   string
+	}
+	tunnelStates := map[int64]tunnelState{}
+	if len(tunnels) > 0 {
+		ids := make([]int64, 0, len(tunnels))
+		for id := range tunnels {
+			ids = append(ids, id)
+		}
+		query, args := inClause(`SELECT TunnelID, IsEnabled, InterfaceName
+			FROM Tunnel WHERE IsDeleted = 0 AND TunnelID IN (`, `)`, ids)
+		rs, err := c.deps.DB.Read.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rs.Next() {
+			var id, enabled int64
+			var name string
+			if err := rs.Scan(&id, &enabled, &name); err != nil {
+				rs.Close() //nolint:errcheck // the read already failed
+				return nil, err
+			}
+			tunnelStates[id] = tunnelState{enabled: enabled != 0, iface: name}
+		}
+		if err := rs.Err(); err != nil {
+			rs.Close() //nolint:errcheck // the read already failed
+			return nil, err
+		}
+		rs.Close() //nolint:errcheck // read-only
+	}
+
+	// Rules: existence and enablement in one read.
+	ruleEnabled := map[int64]bool{}
+	if len(rules) > 0 {
+		ids := make([]int64, 0, len(rules))
+		for id := range rules {
+			ids = append(ids, id)
+		}
+		query, args := inClause(`SELECT RouteRuleID, IsEnabled
+			FROM RouteRule WHERE IsDeleted = 0 AND RouteRuleID IN (`, `)`, ids)
+		rs, err := c.deps.DB.Read.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rs.Next() {
+			var id, enabled int64
+			if err := rs.Scan(&id, &enabled); err != nil {
+				rs.Close() //nolint:errcheck // the read already failed
+				return nil, err
+			}
+			ruleEnabled[id] = enabled != 0
+		}
+		if err := rs.Err(); err != nil {
+			rs.Close() //nolint:errcheck // the read already failed
+			return nil, err
+		}
+		rs.Close() //nolint:errcheck // read-only
+	}
+
+	// Destinations: the panel stops and starts one by row id, so the id comes
+	// with the read. The rule join keeps a limit on a destination of a deleted
+	// rule from acting on a row the rule can no longer reach.
+	type destState struct {
+		enabled bool
+		id      int64
+	}
+	destStates := map[Subject]destState{}
+	if len(dests) > 0 {
+		byRule := map[int64]bool{}
+		for subject := range dests {
+			byRule[subject.RouteRuleID] = true
+		}
+		ids := make([]int64, 0, len(byRule))
+		for id := range byRule {
+			ids = append(ids, id)
+		}
+		query, args := inClause(`SELECT d.RouteRuleID, d.Address, d.Port, d.RouteDestinationID, d.IsEnabled
+			FROM RouteDestination d
+			JOIN RouteRule r ON r.RouteRuleID = d.RouteRuleID AND r.IsDeleted = 0
+			WHERE d.IsDeleted = 0 AND d.RouteRuleID IN (`, `)`, ids)
+		rs, err := c.deps.DB.Read.QueryContext(ctx, query, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rs.Next() {
+			var ruleID, destID, enabled int64
+			var address string
+			var port int64
+			if err := rs.Scan(&ruleID, &address, &port, &destID, &enabled); err != nil {
+				rs.Close() //nolint:errcheck // the read already failed
+				return nil, err
+			}
+			destStates[Subject{RouteRuleID: ruleID, Address: address, Port: port}] =
+				destState{enabled: enabled != 0, id: destID}
+		}
+		if err := rs.Err(); err != nil {
+			rs.Close() //nolint:errcheck // the read already failed
+			return nil, err
+		}
+		rs.Close() //nolint:errcheck // read-only
+	}
+
+	for _, stored := range rows {
+		var info subjectInfo
+		switch stored.subject.ScopeID {
+		case model.QuotaScopeTunnel:
+			if state, ok := tunnelStates[stored.subject.TunnelID]; ok {
+				info.alive, info.enabled, info.iface = true, state.enabled, state.iface
+			}
+		case model.QuotaScopeRule:
+			if enabled, ok := ruleEnabled[stored.subject.RouteRuleID]; ok {
+				info.alive, info.enabled = true, enabled
+			}
+		case model.QuotaScopeDestination:
+			key := Subject{
+				RouteRuleID: stored.subject.RouteRuleID,
+				Address:    stored.subject.Address,
+				Port:       stored.subject.Port,
+			}
+			if state, ok := destStates[key]; ok {
+				info.alive, info.enabled, info.destID = true, state.enabled, state.id
+			}
+		}
+		infos[stored.id] = info
+	}
+	return infos, nil
+}
+
+// inClause closes a query's IN (...) over the ids given, so the bulk reads can
+// be built without a helper package.
+func inClause(prefix, suffix string, ids []int64) (string, []any) {
+	placeholders := strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")
+	args := make([]any, len(ids))
+	for i, id := range ids {
+		args[i] = id
+	}
+	return prefix + placeholders + suffix, args
+}
+
 func (c *Checker) sweep(ctx context.Context) {
 	rows, err := c.loadAll(ctx)
 	if err != nil {
 		c.deps.Log.Error("reading the traffic limits failed", "error", err)
+		return
+	}
+	infos, err := c.prefetchSubjects(ctx, rows)
+	if err != nil {
+		c.deps.Log.Error("reading the limited subjects failed", "error", err)
 		return
 	}
 
@@ -351,7 +546,9 @@ func (c *Checker) sweep(ctx context.Context) {
 
 	now := c.deps.Now().UTC()
 	for _, stored := range rows {
-		status, ok := c.check(ctx, stored, now)
+		info := infos[stored.id]
+		stored.destID = info.destID
+		status, ok := c.check(ctx, stored, info, now)
 		if !ok {
 			continue
 		}
@@ -376,29 +573,27 @@ func (c *Checker) sweep(ctx context.Context) {
 }
 
 // check handles one limit: window rollover, usage, and enforcement.
-func (c *Checker) check(ctx context.Context, stored row, now time.Time) (model.QuotaStatus, bool) {
+func (c *Checker) check(ctx context.Context, stored row, info subjectInfo,
+	now time.Time) (model.QuotaStatus, bool) {
+
 	subject := stored.subject
 
 	// A limit whose subject is gone is a leftover, not an error.
-	alive, enabled, err := c.subjectState(ctx, subject)
-	if err != nil {
-		c.deps.Log.Error("reading a limited subject failed", "error", err)
-		return model.QuotaStatus{}, false
-	}
-	if !alive {
+	if !info.alive {
 		if err := c.remove(ctx, stored.id); err != nil {
 			c.deps.Log.Error("removing an orphaned traffic limit failed", "error", err)
 		}
 		return model.QuotaStatus{}, false
 	}
 
-	rx, tx, readable := c.volume(ctx, subject)
+	rx, tx, readable := c.volumeFor(ctx, subject, info)
 
 	// The window rolls over: rebase, and start again what this limit stopped.
 	start := windowStart(now, stored.limit.PeriodID)
 	if stored.limit.PeriodID != model.TrafficPeriodTotal && !start.IsZero() {
 		storedStart, parseErr := model.ParseTime(stored.periodStart)
 		if stored.periodStart == "" || (parseErr == nil && storedStart.Before(start)) {
+			started := false
 			if stored.quotaDisabled != "" {
 				if err := c.start(ctx, stored); err != nil {
 					// Not rolled over: the retry is the next sweep.
@@ -406,16 +601,30 @@ func (c *Checker) check(ctx context.Context, stored row, now time.Time) (model.Q
 					return c.status(stored, rx, tx), true
 				}
 				stored.quotaDisabled = ""
+				started = true
 			}
-			stored.baselineRx, stored.baselineTx = int64(rx), int64(tx)
-			stored.periodStart = model.FormatTime(start)
-			if err := c.update(ctx, stored.id, stored.limit,
-				stored.baselineRx, stored.baselineTx, stored.periodStart, ""); err != nil {
-				c.deps.Log.Error("recording a rolled-over traffic window failed", "error", err)
+			if readable {
+				// A window rebases from a counter that was actually read:
+				// zero here would put the counter's whole life into the new
+				// window the moment the counter comes back.
+				stored.baselineRx, stored.baselineTx = int64(rx), int64(tx)
+				stored.periodStart = model.FormatTime(start)
+				if err := c.update(ctx, stored.id, stored.limit,
+					stored.baselineRx, stored.baselineTx, stored.periodStart, ""); err != nil {
+					c.deps.Log.Error("recording a rolled-over traffic window failed", "error", err)
+				}
+			} else if started {
+				// The subject runs again but nothing can be counted yet: keep
+				// the undated window, and record that it is no longer stopped
+				// so the next sweep does not start it once more.
+				if err := c.update(ctx, stored.id, stored.limit,
+					stored.baselineRx, stored.baselineTx, stored.periodStart, ""); err != nil {
+					c.deps.Log.Error("recording a rolled-over traffic window failed", "error", err)
+				}
 			}
 		}
 	}
-	if stored.periodStart == "" {
+	if stored.periodStart == "" && readable {
 		// First sight of a limit written before the checker ran: the window
 		// starts now.
 		stored.baselineRx, stored.baselineTx = int64(rx), int64(tx)
@@ -431,7 +640,7 @@ func (c *Checker) check(ctx context.Context, stored row, now time.Time) (model.Q
 	// Enforcement. Only on a counter that was actually read, only once, and
 	// only while the subject is still running.
 	if status.Exhausted && stored.limit.ModeID == model.TrafficLimitModeEnforce &&
-		stored.quotaDisabled == "" && readable && enabled {
+		stored.quotaDisabled == "" && readable && info.enabled {
 		stamp := model.FormatTime(c.deps.Now().UTC())
 		// Record the stamp before acting on it. The stamp is what tells the
 		// next sweep that this limit has already been enforced; writing it
@@ -535,6 +744,18 @@ func (c *Checker) volume(ctx context.Context, subject Subject) (rx, tx uint64, o
 	return 0, 0, false
 }
 
+// volumeFor reads a subject's counters from what the sweep already knows: a
+// tunnel's interface came with the bulk read, so it needs no query of its own.
+func (c *Checker) volumeFor(ctx context.Context, subject Subject, info subjectInfo) (rx, tx uint64, ok bool) {
+	if subject.ScopeID == model.QuotaScopeTunnel {
+		if info.iface == "" {
+			return 0, 0, false
+		}
+		return c.deps.TunnelVolume(info.iface)
+	}
+	return c.volume(ctx, subject)
+}
+
 func (c *Checker) stop(ctx context.Context, stored row) error {
 	switch stored.subject.ScopeID {
 	case model.QuotaScopeTunnel:
@@ -542,7 +763,7 @@ func (c *Checker) stop(ctx context.Context, stored row) error {
 	case model.QuotaScopeRule:
 		return c.deps.StopRule(ctx, stored.subject.RouteRuleID)
 	case model.QuotaScopeDestination:
-		id, err := c.destinationID(ctx, stored.subject)
+		id, err := c.destinationIDFor(ctx, stored)
 		if err != nil {
 			return err
 		}
@@ -558,13 +779,22 @@ func (c *Checker) start(ctx context.Context, stored row) error {
 	case model.QuotaScopeRule:
 		return c.deps.StartRule(ctx, stored.subject.RouteRuleID)
 	case model.QuotaScopeDestination:
-		id, err := c.destinationID(ctx, stored.subject)
+		id, err := c.destinationIDFor(ctx, stored)
 		if err != nil {
 			return err
 		}
 		return c.deps.SetDestinationEnabled(ctx, id, true)
 	}
 	return i18n.Errorf(ctx, "unknown scope %d", stored.subject.ScopeID)
+}
+
+// destinationIDFor uses the id the sweep read in bulk when it has one, and
+// asks the database only on the paths that carry no prefetch with them.
+func (c *Checker) destinationIDFor(ctx context.Context, stored row) (int64, error) {
+	if stored.destID != 0 {
+		return stored.destID, nil
+	}
+	return c.destinationID(ctx, stored.subject)
 }
 
 // ---------------------------------------------------------------- storage
@@ -629,11 +859,14 @@ func scanRow(ctx context.Context, scan func(...any) error) (row, error) {
 func subjectWhere(subject Subject) (string, []any) {
 	switch subject.ScopeID {
 	case model.QuotaScopeTunnel:
-		return "ScopeTypeID = 10 AND TunnelID = ?", []any{subject.TunnelID}
+		return fmt.Sprintf("ScopeTypeID = %d AND TunnelID = ?", model.QuotaScopeTunnel),
+			[]any{subject.TunnelID}
 	case model.QuotaScopeRule:
-		return "ScopeTypeID = 20 AND RouteRuleID = ?", []any{subject.RouteRuleID}
+		return fmt.Sprintf("ScopeTypeID = %d AND RouteRuleID = ?", model.QuotaScopeRule),
+			[]any{subject.RouteRuleID}
 	default:
-		return "ScopeTypeID = 30 AND RouteRuleID = ? AND Address = ? AND Port = ?",
+		return fmt.Sprintf("ScopeTypeID = %d AND RouteRuleID = ? AND Address = ? AND Port = ?",
+				model.QuotaScopeDestination),
 			[]any{subject.RouteRuleID, subject.Address, subject.Port}
 	}
 }
@@ -641,7 +874,7 @@ func subjectWhere(subject Subject) (string, []any) {
 func (c *Checker) insert(ctx context.Context, subject Subject, limit Limit,
 	baselineRx, baselineTx int64, periodStart string) error {
 
-	now := model.NowUTC()
+	now := model.FormatTime(c.deps.Now())
 	var tunnelID, ruleID, port any
 	var address any
 	if subject.ScopeID == model.QuotaScopeTunnel {
@@ -682,7 +915,7 @@ func (c *Checker) update(ctx context.Context, id int64, limit Limit,
 		    QuotaDisabledDate = ?, UpdatedDate = ?
 		WHERE TrafficQuotaID = ? AND IsDeleted = 0`,
 		limit.LimitBytes, limit.ModeID, limit.PeriodID, limit.DirectionID,
-		baselineRx, baselineTx, periodStart, disabled, model.NowUTC(), id)
+		baselineRx, baselineTx, periodStart, disabled, model.FormatTime(c.deps.Now()), id)
 	if err != nil {
 		return i18n.Errorf(ctx, "updating a traffic limit: %w", err)
 	}
@@ -692,7 +925,7 @@ func (c *Checker) update(ctx context.Context, id int64, limit Limit,
 func (c *Checker) remove(ctx context.Context, id int64) error {
 	_, err := c.deps.DB.Write.ExecContext(ctx, `
 		UPDATE TrafficQuota SET IsDeleted = 1, UpdatedDate = ? WHERE TrafficQuotaID = ?`,
-		model.NowUTC(), id)
+		model.FormatTime(c.deps.Now()), id)
 	if err != nil {
 		return i18n.Errorf(ctx, "removing a traffic limit: %w", err)
 	}

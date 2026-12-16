@@ -65,11 +65,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   const status: AuthStatus = useMemo(() => {
     if (healthQuery.isLoading) return 'loading'
+    // A health the panel cannot reach is an unusable panel, not a signed-out
+    // one: surfacing it as anonymous sent the operator to the login form to
+    // type a password into a backend that was not there. An established
+    // session still stands while the background poll recovers.
+    if (healthQuery.isError && !meQuery.data) return 'error'
     if (setupRequired) return 'setup-required'
     if (meQuery.isLoading) return 'loading'
     if (meQuery.isError) return 'error'
     return meQuery.data ? 'authenticated' : 'anonymous'
-  }, [healthQuery.isLoading, setupRequired, meQuery.isLoading, meQuery.isError, meQuery.data])
+  }, [healthQuery.isLoading, healthQuery.isError, setupRequired, meQuery.isLoading, meQuery.isError, meQuery.data])
 
   const login = useCallback(
     async (username: string, password: string) => {
@@ -106,7 +111,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const value: AuthContextValue = {
     status,
     user: meQuery.data ?? null,
-    error: meQuery.error,
+    error: meQuery.error ?? healthQuery.error,
     sessionExpired,
     login,
     setup,

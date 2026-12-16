@@ -1,0 +1,221 @@
+package route
+
+import (
+	"context"
+	"testing"
+	"time"
+)
+
+// A2A-005: Flush took the per-destination totals and cleared destDirty before
+// it wrote anything, so a failure storing the rule counters dropped the
+// destination movements on the floor: only the rule counters were re-marked
+// dirty. A failed write must not cost the per-destination accounting.
+func TestFlushKeepsDestinationTotalsWhenSavingCountersFails(t *testing.T) {
+	ctx, accounting, backend, _ := newAccounting(t)
+
+	flow := func(rx, tx uint64) Flow {
+		return Flow{Protocol: "tcp", SourceAddress: "192.0.2.5", SourcePort: 51234,
+			BindAddress: "203.0.113.10", BindPort: 2044,
+			DestinationAddress: "198.51.100.20", DestinationPort: 2044,
+			RxBytes: rx, TxBytes: tx}
+	}
+
+	backend.SetCounters(counter(1, 1_000, 1_000))
+	accounting.Sample(ctx)
+	accounting.conntrack = NewFakeConntrack(flow(1_000, 500))
+	accounting.SampleConnections(ctx)
+
+	// The same connection carried more traffic, so the second reading reports
+	// what moved to the destination since the first one.
+	accounting.conntrack = NewFakeConntrack(flow(9_000, 4_500))
+	accounting.SampleConnections(ctx)
+
+	accounting.mu.RLock()
+	key := destVolumeKey{routeRuleID: 1, address: "198.51.100.20", port: 2044}
+	volume := accounting.destVolumes[key]
+	accounting.mu.RUnlock()
+	if volume == nil || volume.RxBytes != 8_000 || volume.TxBytes != 4_000 {
+		t.Fatalf("the destination total is %+v, want rx=8000 tx=4000", volume)
+	}
+
+	failed, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := accounting.Flush(failed); err == nil {
+		t.Fatal("the flush was expected to fail on the dead database handle")
+	}
+
+	accounting.mu.RLock()
+	_, ruleDirty := accounting.dirty[1]
+	_, destDirty := accounting.destDirty[key]
+	accounting.mu.RUnlock()
+	if !ruleDirty {
+		t.Error("the failed write lost the rule counter")
+	}
+	if !destDirty {
+		t.Error("the failed write lost the destination totals")
+	}
+
+	// The next flush succeeds and writes both kinds of totals.
+	if err := accounting.Flush(ctx); err != nil {
+		t.Fatalf("the retried flush failed: %v", err)
+	}
+	volumes, err := accounting.repo.LoadDestinationVolumes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(volumes) != 1 || volumes[0].RxBytes != 8_000 || volumes[0].TxBytes != 4_000 {
+		t.Fatalf("the stored destination totals are %+v, want rx=8000 tx=4000", volumes)
+	}
+}
+
+// A2A-007: Forget cleaned every per-rule map except destVolumes and destDirty,
+// and the repository never marked the stored per-destination rows deleted: a
+// deleted rule leaked its destinations in memory and in the database forever.
+func TestForgetDropsThePerDestinationAccounting(t *testing.T) {
+	ctx, accounting, _, _ := newAccounting(t)
+
+	flow := func(rx, tx uint64) Flow {
+		return Flow{Protocol: "tcp", SourceAddress: "192.0.2.5", SourcePort: 51234,
+			BindAddress: "203.0.113.10", BindPort: 2044,
+			DestinationAddress: "198.51.100.20", DestinationPort: 2044,
+			RxBytes: rx, TxBytes: tx}
+	}
+	accounting.conntrack = NewFakeConntrack(flow(1_000, 500))
+	accounting.SampleConnections(ctx)
+	accounting.conntrack = NewFakeConntrack(flow(9_000, 4_500))
+	accounting.SampleConnections(ctx)
+	if err := accounting.Flush(ctx); err != nil {
+		t.Fatalf("writing the totals down failed: %v", err)
+	}
+
+	// More movement after the flush, so the totals are dirty again when the
+	// rule is deleted.
+	accounting.conntrack = NewFakeConntrack(flow(10_000, 5_000))
+	accounting.SampleConnections(ctx)
+
+	key := destVolumeKey{routeRuleID: 1, address: "198.51.100.20", port: 2044}
+	accounting.mu.RLock()
+	_, inMemory := accounting.destVolumes[key]
+	_, wasDirty := accounting.destDirty[key]
+	accounting.mu.RUnlock()
+	if !inMemory || !wasDirty {
+		t.Fatalf("the destination total is missing before the delete: %v / %v", inMemory, wasDirty)
+	}
+
+	if err := accounting.Forget(ctx, 1); err != nil {
+		t.Fatalf("Forget returned an unexpected error: %v", err)
+	}
+
+	accounting.mu.RLock()
+	_, memory := accounting.destVolumes[key]
+	_, dirty := accounting.destDirty[key]
+	accounting.mu.RUnlock()
+	if memory {
+		t.Error("the deleted rule's per-destination totals stayed in memory")
+	}
+	if dirty {
+		t.Error("the deleted rule's per-destination totals stayed dirty")
+	}
+
+	volumes, err := accounting.repo.LoadDestinationVolumes(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(volumes) != 0 {
+		t.Errorf("the stored per-destination counters survived the delete: %+v", volumes)
+	}
+}
+
+// A2A-006: a rule that is deleted while its accounting is being written came
+// back. The kernel still carries the deleted rule's counter until the next
+// rebuild, so samples keep seeing it, and a write that was running while the
+// rule was deleted wrote its figures straight back into the database.
+func TestAForgottenRuleIsNotAccountedAgain(t *testing.T) {
+	ctx, accounting, _, _ := newAccounting(t)
+	now := time.Now()
+
+	accounting.Observe(counter(1, 1_000, 1_000), now)
+	if err := accounting.Forget(ctx, 1); err != nil {
+		t.Fatalf("Forget returned an unexpected error: %v", err)
+	}
+
+	// The samples keep seeing the kernel's counter; they must not start
+	// accounting for the deleted rule again.
+	accounting.Observe(counter(1, 2_000, 3_000), now.Add(time.Second))
+	if _, ok := accounting.Traffic(1); ok {
+		t.Error("the deleted rule has live figures again")
+	}
+	if err := accounting.Flush(ctx); err != nil {
+		t.Fatalf("Flush returned an unexpected error: %v", err)
+	}
+	volumes, err := accounting.repo.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(volumes) != 0 {
+		t.Errorf("the deleted rule's counter came back: %+v", volumes)
+	}
+}
+
+// The other half of A2A-006: WriteAggregates puts the buckets of a failed write
+// back into the pending set, and a Forget that ran while the write was under
+// way must not have them resurrected for the deleted rule.
+func TestAggregatesOfAForgottenRuleAreNotRestored(t *testing.T) {
+	ctx, accounting, _, _ := newAccounting(t)
+
+	taken := map[int64]*bucket{
+		1: {start: time.Now(), rxBytes: 4_000, txBytes: 8_000, samples: 1},
+	}
+	if err := accounting.Forget(ctx, 1); err != nil {
+		t.Fatalf("Forget returned an unexpected error: %v", err)
+	}
+	accounting.restoreAggregates(taken)
+
+	accounting.mu.RLock()
+	_, back := accounting.pending[1]
+	accounting.mu.RUnlock()
+	if back {
+		t.Error("the deleted rule's history bucket came back")
+	}
+}
+
+// And the repository half of A2A-006: a Save that was running while the rule
+// was deleted un-deletes its soft-deleted row, so Flush forgets the row again
+// once the write has landed.
+func TestFlushReForgetsARuleDeletedDuringTheWrite(t *testing.T) {
+	ctx, accounting, _, _ := newAccounting(t)
+	now := time.Now()
+
+	accounting.Observe(counter(1, 1_000, 1_000), now)
+	accounting.mu.RLock()
+	volume := *accounting.state[1]
+	accounting.mu.RUnlock()
+	if err := accounting.Forget(ctx, 1); err != nil {
+		t.Fatalf("Forget returned an unexpected error: %v", err)
+	}
+
+	// What the racing Save did: the partial conflict target does not match the
+	// soft-deleted row, so a new live one is inserted.
+	if err := accounting.repo.Save(ctx, []Volume{volume}); err != nil {
+		t.Fatalf("replaying the racing save failed: %v", err)
+	}
+	volumes, err := accounting.repo.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(volumes) != 1 {
+		t.Fatalf("the replayed save did not reproduce the resurrection: %+v", volumes)
+	}
+
+	// The healing step Flush runs after a successful Save.
+	if err := accounting.reforgetForgotten(ctx, 1); err != nil {
+		t.Fatalf("re-forgetting the deleted rule failed: %v", err)
+	}
+	volumes, err = accounting.repo.Load(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(volumes) != 0 {
+		t.Errorf("the deleted rule's counter survived the re-forget: %+v", volumes)
+	}
+}

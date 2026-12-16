@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/drs/gre-panel/internal/db"
+	"github.com/drs/gre-panel/internal/model"
 )
 
 func newDB(t *testing.T) (context.Context, *db.DB) {
@@ -216,5 +217,67 @@ func TestSweepRemovesOnlyExpiredRows(t *testing.T) {
 	}
 	if _, err := Redeem(ctx, database, live.Token, now); err != nil {
 		t.Errorf("the sweep took the live link with it: %v", err)
+	}
+}
+
+// TestConcurrentIssuesProduceOneLiveGrant covers A3-013: two calls that both
+// see "no live grant" must not both mint one. The check-then-insert pair is
+// only safe if the insert itself is conditional, so the test holds the write
+// lock while both callers get past the check and then lets their inserts race.
+func TestConcurrentIssuesProduceOneLiveGrant(t *testing.T) {
+	ctx, database := newDB(t)
+	now := time.Now()
+
+	// Holding the only write connection makes the window deterministic: both
+	// callers complete their check (reads do not block in WAL) and queue for
+	// the write lock their insert needs before either of them can insert.
+	tx, err := database.Write.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatalf("beginning the blocking transaction: %v", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // committed below
+
+	grants := make(chan Grant, 2)
+	errs := make(chan error, 2)
+	for i := 0; i < 2; i++ {
+		go func() {
+			grant, err := Issue(ctx, database, nil, now)
+			if err != nil {
+				errs <- err
+				return
+			}
+			grants <- grant
+		}()
+	}
+	time.Sleep(300 * time.Millisecond)
+	if err := tx.Commit(); err != nil {
+		t.Fatalf("releasing the write lock: %v", err)
+	}
+
+	tokens := 0
+	for i := 0; i < 2; i++ {
+		select {
+		case err := <-errs:
+			t.Fatalf("issuing concurrently: %v", err)
+		case grant := <-grants:
+			if grant.Token != "" {
+				tokens++
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("a concurrent Issue never returned")
+		}
+	}
+
+	var live int
+	if err := database.Read.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM BackupGrant WHERE IsDeleted = 0 AND ExpiresDate > ?`,
+		model.FormatTime(now)).Scan(&live); err != nil {
+		t.Fatalf("counting the grants: %v", err)
+	}
+	if live != 1 {
+		t.Errorf("%d live grants after two concurrent issues, want exactly one", live)
+	}
+	if tokens != 1 {
+		t.Errorf("%d of the concurrent calls returned a token, want exactly one", tokens)
 	}
 }

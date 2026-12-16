@@ -179,3 +179,63 @@ func TestRestoreWithoutAutomaticRestartRefusesToReportSuccess(t *testing.T) {
 		t.Errorf("restore audit entries in the restored database = %d, want 1", audits)
 	}
 }
+
+// restoreUpload builds a multipart body with one file part carrying content.
+func restoreUpload(t *testing.T, content []byte) (*bytes.Buffer, string) {
+	t.Helper()
+	var body bytes.Buffer
+	writer := multipart.NewWriter(&body)
+	part, err := writer.CreateFormFile("file", "panel.db")
+	if err != nil {
+		t.Fatalf("building the multipart body failed: %v", err)
+	}
+	if _, err := part.Write(content); err != nil {
+		t.Fatalf("writing the multipart part failed: %v", err)
+	}
+	if err := writer.Close(); err != nil {
+		t.Fatalf("closing the multipart writer failed: %v", err)
+	}
+	return &body, writer.FormDataContentType()
+}
+
+// TestRestoreServerSideFailureIsA5xx covers A3-009: a failure the server
+// caused — here a staging file it cannot create — is an internal error, not a
+// 422 that tells the operator to try a different file.
+func TestRestoreServerSideFailureIsA5xx(t *testing.T) {
+	s := &Server{db: &db.DB{Path: filepath.Join(t.TempDir(), "missing", "panel.db")}}
+
+	body, contentType := restoreUpload(t, []byte("any bytes"))
+	req := httptest.NewRequest(http.MethodPost, "/", body)
+	req.Header.Set("Content-Type", contentType)
+	rec := httptest.NewRecorder()
+
+	s.handleRestoreUpload(rec, req)
+
+	if rec.Code != http.StatusInternalServerError {
+		t.Fatalf("a restore the server cannot stage = %d, want 500\nbody: %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != CodeInternal {
+		t.Errorf("error code = %q, want %q", env.Error.Code, CodeInternal)
+	}
+}
+
+// TestRestoreUnacceptableFileStaysAValidationError covers the other half of
+// A3-009: a file refused on its content — here one that is not a SQLite
+// database — is still 422 VALIDATION_FAILED.
+func TestRestoreUnacceptableFileStaysAValidationError(t *testing.T) {
+	s := &Server{db: &db.DB{Path: filepath.Join(t.TempDir(), "panel.db")}}
+
+	body, contentType := restoreUpload(t, []byte("not a database at all"))
+	req := httptest.NewRequest(http.MethodPost, "/", body)
+	req.Header.Set("Content-Type", contentType)
+	rec := httptest.NewRecorder()
+
+	s.handleRestoreUpload(rec, req)
+
+	if rec.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("an unacceptable upload = %d, want 422\nbody: %s", rec.Code, rec.Body.String())
+	}
+	if env := decodeError(t, rec); env.Error.Code != CodeValidationFailed {
+		t.Errorf("error code = %q, want %q", env.Error.Code, CodeValidationFailed)
+	}
+}

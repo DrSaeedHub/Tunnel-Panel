@@ -1,5 +1,4 @@
 package auth
-
 import (
 	"context"
 	"database/sql"
@@ -7,6 +6,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -824,5 +824,97 @@ func TestRateLimiterResetAndDisable(t *testing.T) {
 	}
 	if !limiter.Allow("key", 0, time.Minute) {
 		t.Error("a limit of zero should disable the check")
+	}
+}
+
+// TestConcurrentFailuresAreAllCounted covers A3-011: the failure counter is
+// incremented by the database itself, so parallel attempts against one account
+// cannot each count from the same snapshot and lose increments.
+func TestConcurrentFailuresAreAllCounted(t *testing.T) {
+	ctx, database, store, service := newTestService(t)
+	if _, err := service.Setup(ctx, "operator", testPassword); err != nil {
+		t.Fatalf("Setup returned an unexpected error: %v", err)
+	}
+	// A high limit keeps both the throttle and the lockout out of the way:
+	// what is under test is the counting, not the threshold.
+	if _, err := store.Update(ctx, map[string]any{
+		"security.login_rate_limit_per_minute": 1000,
+	}, nil); err != nil {
+		t.Fatalf("configuring the rate limit failed: %v", err)
+	}
+
+	const attempts = 10
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < attempts; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			service.Authenticate(ctx, "operator", "wrong", "") //nolint:errcheck // counted below
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	var failures int
+	if err := database.Read.QueryRowContext(ctx,
+		`SELECT FailedLoginCount FROM AppUser WHERE Username = 'operator'`).Scan(&failures); err != nil {
+		t.Fatalf("reading the failure count failed: %v", err)
+	}
+	if failures != attempts {
+		t.Errorf("FailedLoginCount = %d after %d concurrent failures, want %d",
+			failures, attempts, attempts)
+	}
+}
+
+// TestRefreshRotationSurvivesARestart covers A3-012: the refresh families live
+// in the database, so after a restart the token that was already rotated out
+// is still refused instead of starting a fresh family, and its successor still
+// works.
+func TestRefreshRotationSurvivesARestart(t *testing.T) {
+	ctx, database, store, service := newTestService(t)
+	user, err := service.Setup(ctx, "operator", testPassword)
+	if err != nil {
+		t.Fatalf("Setup returned an unexpected error: %v", err)
+	}
+	_, _, original, _, err := service.IssueSession(user)
+	if err != nil {
+		t.Fatalf("IssueSession returned an unexpected error: %v", err)
+	}
+	_, _, _, successor, _, err := service.RefreshSession(ctx, original)
+	if err != nil {
+		t.Fatalf("the first refresh failed: %v", err)
+	}
+
+	// A restart: a new service over the same database, with the same signing
+	// key and none of the in-memory families.
+	signer, err := NewSigner([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatalf("creating the signer failed: %v", err)
+	}
+	restarted, err := NewService(ctx, database, store, signer)
+	if err != nil {
+		t.Fatalf("restarting the service failed: %v", err)
+	}
+
+	// The successor still works...
+	if _, _, _, _, _, err := restarted.RefreshSession(ctx, successor); err != nil {
+		t.Errorf("the successor token stopped working over a restart: %v", err)
+	}
+	// ...and the token that was already used is refused, not accepted as the
+	// start of a new family.
+	if _, _, _, _, _, err := restarted.RefreshSession(ctx, original); !errors.Is(err, ErrRefreshReused) {
+		t.Errorf("the pre-restart refresh token was accepted after a restart: %v", err)
+	}
+
+	// Detecting the reuse ends the family, and the tombstone survives yet
+	// another restart.
+	third, err := NewService(ctx, database, store, signer)
+	if err != nil {
+		t.Fatalf("restarting the service again failed: %v", err)
+	}
+	if _, _, _, _, _, err := third.RefreshSession(ctx, successor); !errors.Is(err, ErrRefreshReused) {
+		t.Errorf("the successor token worked after the reuse was detected: %v", err)
 	}
 }

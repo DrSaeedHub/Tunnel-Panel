@@ -81,7 +81,13 @@ export function AdvancedSection({
                         max={keyMax}
                         value={form.ikey ?? ''}
                         onChange={(event) => {
-                          const value = event.target.value === '' ? null : Number(event.target.value)
+                          const raw = event.target.value
+                          // Anything that is not a whole number would become
+                          // NaN, which JSON.stringify sends as null -- and the
+                          // backend reads that as "the key is gone". Ignore it
+                          // and let the field keep its value.
+                          if (!/^\d*$/.test(raw)) return
+                          const value = raw === '' ? null : Number(raw)
                           setForm((current) =>
                             current ? { ...current, ...nextGreKeys(current, 'ikey', value) } : current,
                           )
@@ -131,7 +137,11 @@ export function AdvancedSection({
                       max={keyMax}
                       value={form.okey ?? ''}
                       onChange={(event) => {
-                        const value = event.target.value === '' ? null : Number(event.target.value)
+                        const raw = event.target.value
+                        // Same guard as the inbound key: no whole number, no
+                        // NaN, no silent erasure on save.
+                        if (!/^\d*$/.test(raw)) return
+                        const value = raw === '' ? null : Number(raw)
                         setForm((current) =>
                           current ? { ...current, ...nextGreKeys(current, 'okey', value) } : current,
                         )

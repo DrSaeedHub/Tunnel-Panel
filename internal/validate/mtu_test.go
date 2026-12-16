@@ -42,19 +42,25 @@ func TestBareUDPOverheadIsOuterIPv4PlusUDP(t *testing.T) {
 }
 
 // TestERSPANOverheadAccountsForTheGREHeaderAndVersion covers the second half of
-// CR-020. ERSPAN is a GRE variant: the outer IPv4 header (20), the 4-byte GRE
-// base header, and the ERSPAN header, which is 8 bytes for v1 (type II) and 12
-// bytes for v2 (type III). A missing version means v1, the kernel default.
+// CR-020 and A1B-002. ERSPAN is a GRE variant: the outer IPv4 header (20), the
+// GRE header, and the ERSPAN header, which is 8 bytes for v1 (type II) and 12
+// bytes for v2 (type III). The kernel's erspan_tunnel_init sets tun_hlen to 8
+// for v1 and v2, because erspan_validate requires the sequence number: the GRE
+// header is the 4-byte base header plus the 4-byte sequence field, not the bare
+// 4 bytes a keyless GRE writes. Version zero (type I) has no ERSPAN header and
+// keeps the bare GRE header. A missing version means v1, the kernel default.
 func TestERSPANOverheadAccountsForTheGREHeaderAndVersion(t *testing.T) {
 	for _, tc := range []struct {
 		name    string
 		version *int
 		want    int
 		header  int
+		gre     int
 	}{
-		{"no version means v1", nil, 32, 8},
-		{"v1 type II", intPtr(1), 32, 8},
-		{"v2 type III", intPtr(2), 36, 12},
+		{"no version means v1", nil, 36, 8, ErspanGreHeader},
+		{"v1 type II", intPtr(1), 36, 8, ErspanGreHeader},
+		{"v2 type III", intPtr(2), 40, 12, ErspanGreHeader},
+		{"v0 type I keeps the bare GRE header", intPtr(0), 24, 0, GreBaseHeader},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			got := Overhead(OverheadInput{Kind: link.KindERSPAN, ErspanVersion: tc.version})
@@ -77,9 +83,14 @@ func TestERSPANOverheadAccountsForTheGREHeaderAndVersion(t *testing.T) {
 			for _, term := range advice.Breakdown {
 				terms[term.Name] = term.Bytes
 			}
+			wantSequence := 0
+			if tc.gre != GreBaseHeader {
+				wantSequence = GreSequenceField
+			}
 			if terms["outer IPv4 header"] != 20 || terms["GRE base header"] != 4 ||
+				terms["GRE sequence number"] != wantSequence ||
 				terms["ERSPAN header"] != tc.header {
-				t.Fatalf("ERSPAN breakdown = %+v, want 20 + 4 + %d", advice.Breakdown, tc.header)
+				t.Fatalf("ERSPAN breakdown = %+v, want 20 + 4 + %d + %d", advice.Breakdown, wantSequence, tc.header)
 			}
 			sum := 0
 			for _, term := range advice.Breakdown {

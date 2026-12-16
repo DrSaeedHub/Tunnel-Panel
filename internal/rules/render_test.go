@@ -1340,3 +1340,71 @@ func TestNftRetiredSourceSetsAreDestroyed(t *testing.T) {
 			payload.Parts[0].Text)
 	}
 }
+
+// TestNftAnOrphanedSourceSetIsDestroyed covers the state the retired path
+// above cannot see: the rule survives, but the list it allowed no longer holds
+// a range of the family the rule matches on, so the set is neither declared by
+// this payload nor named by any rule in it. Flushing the table leaves such a
+// set — the previous apply's elements included — in the kernel for the life of
+// the host, so the payload has to take it out; and it must never take out a
+// set a surviving rule still names, nor spell `destroy` where nft cannot.
+func TestNftAnOrphanedSourceSetIsDestroyed(t *testing.T) {
+	emptied := func() Ruleset {
+		return Ruleset{
+			Routes: []RouteSpec{baseSpec()},
+			SourceSets: []SourceSet{{
+				Name: "srcallow1", Title: "Office", Family: FamilyIPv4,
+			}},
+		}
+	}
+
+	modern := nftBackend()
+	modern.Version = "nftables v1.0.9 (Old Doc Yak #3)"
+
+	t.Run("emptied_and_unreferenced_is_destroyed", func(t *testing.T) {
+		payload, err := modern.Render(emptied())
+		if err != nil {
+			t.Fatalf("rendering failed: %v", err)
+		}
+		if !strings.Contains(payload.Parts[0].Text, "destroy set inet gre_panel srcallow1") {
+			t.Errorf("the emptied source set nothing refers to any more is left in the table:\n%s",
+				payload.Parts[0].Text)
+		}
+	})
+
+	t.Run("kept_while_a_rule_still_names_it", func(t *testing.T) {
+		spec := baseSpec()
+		spec.SourceSet = "srcallow1"
+		rs := emptied()
+		rs.Routes = []RouteSpec{spec}
+		payload, err := modern.Render(rs)
+		if err != nil {
+			t.Fatalf("rendering failed: %v", err)
+		}
+		if strings.Contains(payload.Parts[0].Text, "destroy set") {
+			t.Errorf("a set a surviving rule still matches against is destroyed:\n%s",
+				payload.Parts[0].Text)
+		}
+	})
+
+	t.Run("left_alone_where_destroy_cannot_be_spelled", func(t *testing.T) {
+		payload, err := nftBackend().Render(emptied())
+		if err != nil {
+			t.Fatalf("rendering failed: %v", err)
+		}
+		if strings.Contains(payload.Parts[0].Text, "destroy set") {
+			t.Errorf("an nft that cannot spell destroy is given the command anyway:\n%s",
+				payload.Parts[0].Text)
+		}
+	})
+
+	t.Run("declared_and_filled_set_is_not_destroyed", func(t *testing.T) {
+		payload, err := modern.Render(sourceSetRuleset("10.0.0.0/8"))
+		if err != nil {
+			t.Fatalf("rendering failed: %v", err)
+		}
+		if strings.Contains(payload.Parts[0].Text, "destroy set") {
+			t.Errorf("a set the payload declares and fills is destroyed:\n%s", payload.Parts[0].Text)
+		}
+	})
+}

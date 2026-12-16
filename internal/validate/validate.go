@@ -25,9 +25,11 @@ const (
 	MaxFwMark       = 4294967295
 	MaxTunnelNumber = 65535
 	MaxQueueLength  = 1000000
-	// ERSPAN v1 carries a 20-bit session index and refuses zero. v2 carries a
-	// hardware identifier whose documented range is six bits.
-	MinErspanIndex      = 1
+	// ERSPAN v1 carries a 20-bit session index whose accepted range starts at
+	// zero: erspan_netlink_parms and config_parse_erspan_index both take
+	// 0..0xFFFFF, with 0 as the default. v2 carries a hardware identifier
+	// whose documented range is six bits.
+	MinErspanIndex      = 0
 	MaxErspanIndex      = 1048575
 	MaxErspanHardwareID = 63
 )
@@ -334,13 +336,39 @@ func validateNumbers(ctx context.Context, in TunnelInput, errs *Errors, partial 
 	validateErspan(ctx, in, errs)
 	validateBareUDP(ctx, in, errs)
 	validateMonitorOverrides(ctx, in, errs)
+	validateDfConflict(ctx, in, errs)
+}
+
+// CodeDfPairConflict refuses the one flag pair the kernel itself refuses. It
+// joins the machine-readable codes of errors.go as part of the same stable
+// API contract.
+const CodeDfPairConflict = "PMTUD_IGNORE_DF_CONFLICT"
+
+// validateDfConflict refuses a tunnel that both discovers the path MTU and
+// ignores the DF bit. With path MTU discovery enabled the kernel sets IP_DF on
+// every packet, so ipgre_netlink_parms answers -EINVAL when ignore_df is also
+// set, and systemd's netdev_tunnel_verify drops the netdev over the same pair.
+// It is checked only for the kinds whose argv or netdev the panel writes both
+// flags to: the GRE variants and ERSPAN. IPIP, SIT and BareUDP never carry
+// ignore-df at all, so there the flags are inert and stay accepted.
+func validateDfConflict(ctx context.Context, in TunnelInput, errs *Errors) {
+	if !in.IsPathMtuDiscovery || !in.IsIgnoreDf {
+		return
+	}
+	kind := in.Kind()
+	if !link.IsGREFamilyKind(kind) && !link.IsERSPANKind(kind) {
+		return
+	}
+	errs.Add("is_ignore_df", CodeDfPairConflict,
+		i18n.T(ctx, "Path MTU discovery and ignore-df cannot both be enabled: with path MTU discovery "+
+			"on, the kernel sets the DF bit on every packet and refuses a tunnel that also ignores it."), nil)
 }
 
 // validateErspan checks the ERSPAN-only fields. Each is optional on its own, but
 // when present must fall in its accepted range or vocabulary. The index and the
 // hardware identifier belong to different versions, so their bounds are applied
-// only to the version that carries them: v1 has a 20-bit index that must not be
-// zero, v2 has a hardware identifier in 0..63. A field of the other version is
+// only to the version that carries them: v1 has a 20-bit index in 0..0xFFFFF,
+// v2 has a hardware identifier in 0..63. A field of the other version is
 // ignored by both iproute2 and networkd, so it is not rejected here either.
 func validateErspan(ctx context.Context, in TunnelInput, errs *Errors) {
 	version := 1

@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 	"fmt"
+	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -158,7 +160,9 @@ func (a *app) backupSave(ctx context.Context, path string) int {
 //
 // The panel is stopped first. Replacing the file under a running panel leaves
 // it holding a handle to a database that is no longer the one on disk, and the
-// next write goes somewhere nobody will look for it again.
+// next write goes somewhere nobody will look for it again. Afterwards the
+// panel is put back the way it was found: one that was running is started
+// again, and one that was already stopped is left stopped.
 func (a *app) restoreFrom(ctx context.Context, path string) int {
 	// Naming the page here as well as in the menu, because this is where an
 	// operator lands when they type the command without knowing it needs a file
@@ -242,11 +246,15 @@ func (a *app) restoreFrom(ctx context.Context, path string) int {
 		return exitRollbackFailed
 	}
 
-	a.sayf("Starting the panel.")
-	if _, err := systemctl(ctx, "start", serviceName); err != nil {
-		a.sayf("The database was restored but the panel did not start: %v", err)
-		a.sayf("The previous database is at %s.previous", env.DBPath)
-		return exitRollbackFailed
+	if restoreShouldStartPanel(wasRunning) {
+		a.sayf("Starting the panel.")
+		if _, err := systemctl(ctx, "start", serviceName); err != nil {
+			a.sayf("The database was restored but the panel did not start: %v", err)
+			a.sayf("The previous database is at %s.previous", env.DBPath)
+			return exitRollbackFailed
+		}
+	} else {
+		a.sayf("The panel was stopped before the restore; leaving it stopped.")
 	}
 
 	a.emit(map[string]any{
@@ -255,11 +263,21 @@ func (a *app) restoreFrom(ctx context.Context, path string) int {
 	}, func() {
 		a.sayf("")
 		a.sayf("  %s", green("Restored."))
-		a.sayf("  Tunnels and forwarding rules are being applied from the restored database.")
+		if wasRunning {
+			a.sayf("  Tunnels and forwarding rules are being applied from the restored database.")
+		} else {
+			a.sayf("  The panel is still stopped; start it when you are ready.")
+		}
 		a.sayf("  Sign in with an account from the backup; the previous ones are gone.")
 		a.sayf("")
 	})
 	return exitOK
+}
+
+// restoreShouldStartPanel is the decision applied after a successful install:
+// the panel comes back only if it was running before the restore.
+func restoreShouldStartPanel(wasRunning bool) bool {
+	return wasRunning
 }
 
 // panelHost is the address to put in a link. The panel binds 0.0.0.0, which is
@@ -268,18 +286,42 @@ func (a *app) restoreFrom(ctx context.Context, path string) int {
 func panelHost() string {
 	if out, err := exec.Command("hostname", "-I").Output(); err == nil {
 		if fields := strings.Fields(string(out)); len(fields) > 0 {
-			return fields[0]
+			return hostInURL(fields[0])
 		}
 	}
 	return "127.0.0.1"
 }
 
+// hostInURL makes an address pasteable inside http://host:port. An IPv6
+// address has to wear brackets, or the port reads as part of the address;
+// only a real address gets them, so a stray colon never breaks the link.
+func hostInURL(host string) string {
+	if strings.Contains(host, ":") {
+		if net.ParseIP(host) != nil {
+			return "[" + host + "]"
+		}
+	}
+	return host
+}
+
+// copyPath copies a file without holding any of it in memory: a database can
+// be large, and a copy needs no more than a buffer.
 func copyPath(from, to string) error {
-	data, err := os.ReadFile(from)
+	src, err := os.Open(from)
 	if err != nil {
 		return fmt.Errorf("reading %s: %w", from, err)
 	}
-	if err := os.WriteFile(to, data, 0o600); err != nil {
+	defer src.Close() //nolint:errcheck // read side of the copy
+
+	dst, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return fmt.Errorf("writing %s: %w", to, err)
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		dst.Close() //nolint:errcheck // the copy has already failed
+		return fmt.Errorf("copying %s to %s: %w", from, to, err)
+	}
+	if err := dst.Close(); err != nil {
 		return fmt.Errorf("writing %s: %w", to, err)
 	}
 	return nil

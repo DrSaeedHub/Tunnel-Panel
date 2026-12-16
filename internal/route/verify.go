@@ -2,6 +2,8 @@ package route
 
 import (
 	"context"
+	"fmt"
+	"net/netip"
 	"os"
 	"strings"
 
@@ -425,8 +427,46 @@ func strayDetail(ctx context.Context, stray []string) string {
 		"report is where that is decided.", strings.Join(stray, "; "))
 }
 
-// satisfied reports whether the live ruleset holds a rule matching one
-// expectation.
+// addressSpellings returns the common spellings a kernel may render the
+// address in. IPv4 returns only the canonical dotted quad. IPv6 returns the
+// canonical compressed form (nftables), the uncompressed 8-group form (ip6tables),
+// and the zero-padded 8-group form (some tools). All forms are lowercase.
+func addressSpellings(addr netip.Addr) []string {
+	if addr.Is4() {
+		return []string{addr.String()}
+	}
+	base := addr.WithZone("").String()
+	out := []string{base}
+	bytes := addr.As16()
+	groups := make([]string, 8)
+	for i := 0; i < 8; i++ {
+		word := uint16(bytes[2*i])<<8 | uint16(bytes[2*i+1])
+		groups[i] = fmt.Sprintf("%x", word)
+	}
+	uncompressed := strings.Join(groups, ":")
+	out = append(out, uncompressed)
+	for i := range groups {
+		groups[i] = fmt.Sprintf("%04x", uint16(bytes[2*i])<<8|uint16(bytes[2*i+1]))
+	}
+	padded := strings.Join(groups, ":")
+	out = append(out, padded)
+	return out
+}
+
+// containsToken checks whether the lowered rule text contains the token.
+// If the token is an IP address, it checks against all spellings the kernel
+// may render it in; otherwise it falls back to plain substring match.
+func containsToken(loweredText, token string) bool {
+	if addr, err := netip.ParseAddr(token); err == nil {
+		for _, spelling := range addressSpellings(addr) {
+			if strings.Contains(loweredText, strings.ToLower(spelling)) {
+				return true
+			}
+		}
+		return false
+	}
+	return strings.Contains(loweredText, token)
+}
 func satisfied(live rules.Live, want expectation) bool {
 	for _, rule := range live.Rules {
 		if rule.RouteRuleID != want.routeRuleID || rule.Role != want.role {
@@ -435,7 +475,7 @@ func satisfied(live rules.Live, want expectation) bool {
 		text := strings.ToLower(rule.Text)
 		matched := true
 		for _, token := range want.contains {
-			if !strings.Contains(text, strings.ToLower(token)) {
+			if !containsToken(text, strings.ToLower(token)) {
 				matched = false
 				break
 			}

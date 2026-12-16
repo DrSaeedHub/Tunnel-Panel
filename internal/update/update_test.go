@@ -76,6 +76,55 @@ func TestVersionSuffixIsRestrictedToVersionCharacters(t *testing.T) {
 	}
 }
 
+// Build metadata is ignored for ordering: v1.2.3-rc.1+build.5 is the rc.1
+// prerelease, and v1.2.3+build.7 is the plain release. A build stamped with
+// metadata must still be told about newer releases, which it is not while the
+// metadata makes it read as a prerelease or fails to parse at all.
+func TestBuildMetadataIsIgnoredForOrdering(t *testing.T) {
+	v, ok := ParseVersion("v1.2.3-rc.1+build.5")
+	if !ok || v.Pre != "rc.1" || v.Raw != "v1.2.3-rc.1+build.5" {
+		t.Fatalf("ParseVersion(v1.2.3-rc.1+build.5) = %+v, %v", v, ok)
+	}
+	v, ok = ParseVersion("v1.2.3+build.7")
+	if !ok || v.Pre != "" || !v.IsRelease() {
+		t.Fatalf("ParseVersion(v1.2.3+build.7) = %+v, %v", v, ok)
+	}
+	if !Newer("v1.2.3+build.7", "v1.2.4") {
+		t.Error("a build with metadata was never told a newer release exists")
+	}
+	if Newer("v1.2.3", "v1.2.3+build.7") {
+		t.Error("build metadata alone counts as an update")
+	}
+	if Newer("v1.2.3", "v1.2.3-rc.1+build.5") {
+		t.Error("a prerelease with metadata counts as an update")
+	}
+}
+
+// Prerelease identifiers order the way semantic versioning orders them:
+// numerically when they are numbers, so rc.10 is newer than rc.9, numbers
+// before words, and more identifiers after fewer equal ones.
+func TestPrereleasesOrderTheWaySemverOrdersThem(t *testing.T) {
+	rc9, _ := ParseVersion("v1.2.3-rc.9")
+	rc10, _ := ParseVersion("v1.2.3-rc.10")
+	if !rc9.Less(rc10) || rc10.Less(rc9) {
+		t.Errorf("rc.9 < rc.10 = %v, rc.10 < rc.9 = %v", rc9.Less(rc10), rc10.Less(rc9))
+	}
+	number, _ := ParseVersion("v1.2.3-1")
+	word, _ := ParseVersion("v1.2.3-alpha")
+	if !number.Less(word) || word.Less(number) {
+		t.Errorf("numeric vs alphanumeric: %v, %v", number.Less(word), word.Less(number))
+	}
+	alpha, _ := ParseVersion("v1.2.3-alpha")
+	alphaDot, _ := ParseVersion("v1.2.3-alpha.1")
+	if !alpha.Less(alphaDot) || alphaDot.Less(alpha) {
+		t.Errorf("alpha vs alpha.1: %v, %v", alpha.Less(alphaDot), alphaDot.Less(alpha))
+	}
+	same, _ := ParseVersion("v1.2.3-rc.9")
+	if rc9.Less(same) || same.Less(rc9) {
+		t.Error("equal prereleases ordered against each other")
+	}
+}
+
 // The check has to follow the installation. A fork's panel that checked this
 // repository would offer its operator a version its own release base does not
 // serve, and the install would then fail on a 404.

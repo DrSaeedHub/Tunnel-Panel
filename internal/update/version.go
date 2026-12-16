@@ -56,11 +56,22 @@ func ParseVersion(s string) (Version, bool) {
 	}
 
 	body := strings.TrimPrefix(raw, "v")
-	pre := ""
+	pre, build := "", ""
 	if cut := strings.IndexAny(body, "-+"); cut >= 0 {
-		pre = body[cut+1:]
+		sep, rest := body[cut], body[cut+1:]
 		body = body[:cut]
-		if !versionSuffix.MatchString(pre) {
+		if sep == '+' {
+			build = rest
+		} else {
+			if plus := strings.IndexByte(rest, '+'); plus >= 0 {
+				build, rest = rest[plus+1:], rest[:plus]
+			}
+			pre = rest
+		}
+		if sep == '-' && !versionSuffix.MatchString(pre) {
+			return Version{}, false
+		}
+		if (sep == '+' || build != "") && !versionSuffix.MatchString(build) {
 			return Version{}, false
 		}
 	}
@@ -105,8 +116,49 @@ func (v Version) Less(other Version) bool {
 	case other.Pre == "":
 		return true
 	default:
-		return v.Pre < other.Pre
+		return preLess(v.Pre, other.Pre)
 	}
+}
+
+// preLess orders two prerelease strings the way semantic versioning orders
+// them: dot-separated identifiers, numeric ones numerically, numeric before
+// alphanumeric, and a longer identifier list after an equal shorter one.
+func preLess(a, b string) bool {
+	as := strings.Split(a, ".")
+	bs := strings.Split(b, ".")
+	for i := 0; i < len(as) && i < len(bs); i++ {
+		an, aNumeric := numericIdentifier(as[i])
+		bn, bNumeric := numericIdentifier(bs[i])
+		switch {
+		case aNumeric && bNumeric:
+			if an != bn {
+				return an < bn
+			}
+		case aNumeric:
+			return true
+		case bNumeric:
+			return false
+		case as[i] != bs[i]:
+			return as[i] < bs[i]
+		}
+	}
+	return len(as) < len(bs)
+}
+
+func numericIdentifier(s string) (int, bool) {
+	if s == "" {
+		return 0, false
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, false
+		}
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, false
+	}
+	return n, true
 }
 
 // Newer reports whether latest is a release this build should be offered.

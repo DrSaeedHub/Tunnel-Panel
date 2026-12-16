@@ -11,6 +11,17 @@ import (
 	"github.com/drs/gre-panel/internal/rules"
 )
 
+// backendSupportsIPv6 reports whether the backend can carry IPv6 at all. A
+// capability map that does not answer the question is taken as support, so an
+// older backend is never silently exempted from its IPv6 rules.
+func backendSupportsIPv6(backend RouteBackend) bool {
+	features := backend.Capabilities().Features
+	if features == nil {
+		return true
+	}
+	return features[rules.FeatureIPv6]
+}
+
 // RouteSource is what reconciliation needs to know about forwarding rules. It
 // is an interface so the report can be produced against a stored set of records
 // without a whole service behind it.
@@ -92,6 +103,7 @@ type RouteBackend interface {
 	Name() string
 	ReadBack(ctx context.Context) (rules.Live, error)
 	Foreign(ctx context.Context) (rules.ForeignView, error)
+	Capabilities() rules.Capabilities
 }
 
 // ForwardingSource reports the kernel parameters.
@@ -243,7 +255,8 @@ func (s *Service) classifyRoutes(ctx context.Context, records []route.Record, li
 				"to install them again, or forget the rule to drop the record.", rec.RouteRuleTitle)
 
 		default:
-			if diffs := missingRuleDiffs(ctx, rec, live); len(diffs) > 0 {
+			ipv6 := backendSupportsIPv6(s.ruleBackend)
+		if diffs := missingRuleDiffs(ctx, rec, live, ipv6); len(diffs) > 0 {
 				item.ReconcileStatusID = model.ReconcileStatusDrifted
 				item.Status = StatusDrifted
 				item.Diffs = diffs
@@ -274,9 +287,9 @@ func (s *Service) classifyRoutes(ctx context.Context, records []route.Record, li
 //
 // It asks the route package the same question verification asks after an apply,
 // so drift and a failed apply can never disagree about what "installed" means.
-func missingRuleDiffs(ctx context.Context, rec route.Record, live rules.Live) []FieldDiff {
+func missingRuleDiffs(ctx context.Context, rec route.Record, live rules.Live, ipv6 bool) []FieldDiff {
 	var diffs []FieldDiff
-	for _, absent := range route.MissingRulesIn(ctx, rec.Spec(), live) {
+	for _, absent := range route.MissingRulesForBackend(ctx, rec.Spec(), live, ipv6) {
 		diffs = append(diffs, FieldDiff{
 			Field: absent.Role, Desired: absent.Describes, Actual: i18n.T(ctx, "missing from the kernel"),
 		})
