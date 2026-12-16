@@ -79,12 +79,17 @@ func unsupported(ctx context.Context, spec TunnelSpec) error {
 	switch {
 	case IsIPv6Kind(spec.Kind):
 		return i18n.Errorf(ctx, "%w: the netlink library does not carry the IPv6 GRE attributes", ErrUnsupported)
-	case !IsGREFamilyKind(spec.Kind):
+	case !IsGREFamilyKind(spec.Kind) && spec.Kind != KindIPIP && spec.Kind != KindSIT:
+		// IPIP and SIT are carried by the library via netlink.Iptun/netlink.Sittun;
+		// everything else falls back to the ip command.
 		return i18n.Errorf(ctx, "%w: the netlink library does not carry the %s tunnel type", ErrUnsupported, spec.Kind)
 	case spec.FwMark != nil:
 		return i18n.Errorf(ctx, "%w: the netlink library does not carry the tunnel firewall mark", ErrUnsupported)
 	case spec.IsIgnoreDf:
 		return i18n.Errorf(ctx, "%w: the netlink library does not carry the ignore-df attribute", ErrUnsupported)
+	case (spec.Kind == KindIPIP || spec.Kind == KindSIT) && (spec.IKey != nil || spec.OKey != nil):
+		// Iptun and Sittun carry no key fields, so a key cannot be expressed.
+		return i18n.Errorf(ctx, "%w: the netlink library does not carry tunnel keys for %s", ErrUnsupported, spec.Kind)
 	case spec.IKey != nil && *spec.IKey == 0, spec.OKey != nil && *spec.OKey == 0:
 		// The library treats a zero key as "no key", so an explicit key of zero
 		// cannot be distinguished from its absence on this path.
@@ -138,6 +143,16 @@ func (n *Netlink) Create(ctx context.Context, spec TunnelSpec) error {
 
 	var link netlink.Link
 	switch spec.Kind {
+	case KindIPIP:
+		link = &netlink.Iptun{
+			LinkAttrs: attrs, Local: local, Remote: remote,
+			Ttl: uint8(spec.Ttl), Tos: tos, PMtuDisc: pmtudisc, Link: bindIndex,
+		}
+	case KindSIT:
+		link = &netlink.Sittun{
+			LinkAttrs: attrs, Local: local, Remote: remote,
+			Ttl: uint8(spec.Ttl), Tos: tos, PMtuDisc: pmtudisc, Link: bindIndex,
+		}
 	case KindGRE:
 		link = &netlink.Gretun{
 			LinkAttrs: attrs, Local: local, Remote: remote,

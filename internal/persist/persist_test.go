@@ -215,6 +215,24 @@ func TestKeepaliveArgs(t *testing.T) {
 	}
 }
 
+func TestJoinEscapesSystemdArguments(t *testing.T) {
+	// Ordinary arguments pass through unchanged.
+	if got := join([]string{"/sbin/ip", "link", "add", "name", "gre-a-7"}); got !=
+		"/sbin/ip link add name gre-a-7" {
+		t.Fatalf("join = %q, want %q", got, "/sbin/ip link add name gre-a-7")
+	}
+	// A space inside an argument is escaped so systemd keeps it one element.
+	if got := join([]string{"ip", "link", "add", "name", "my tunnel"}); got !=
+		`ip link add name my\ tunnel` {
+		t.Fatalf("join = %q, want escaped space", got)
+	}
+	// A double quote and a backslash are escaped too.
+	if got := join([]string{"ip", `a"b`, `c\d`}); got !=
+		`ip a\"b c\\d` {
+		t.Fatalf("join = %q, want escaped quote and backslash", got)
+	}
+}
+
 // -------------------------------------------------------------- file handling
 
 func newStore(t *testing.T) (*Store, *exec.FakeRunner, string) {
