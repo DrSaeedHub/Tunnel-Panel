@@ -327,9 +327,9 @@ function MovingDialog({ change, onGiveUp }: { change: PanelAddressChange; onGive
         try {
           // no-store, because a cached answer from before the restart would
           // report the panel as back when it has not moved yet.
-          const response = await fetch(change.health_url, { cache: 'no-store', mode: 'cors' })
+          const response = await fetch(healthHref, { cache: 'no-store', mode: 'cors' })
           if (response.ok && !cancelled && newHref) {
-            window.location.assign(change.url)
+            window.location.assign(newHref)
             return
           }
         } catch {
