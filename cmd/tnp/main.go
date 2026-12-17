@@ -120,6 +120,12 @@ func (a *app) dispatch(ctx context.Context, command string, args []string) int {
 		for _, arg := range args {
 			if arg == "--new" {
 				newLink = true
+				continue
+			}
+			if strings.HasPrefix(arg, "-") {
+				a.sayf("tnp backup: unknown flag %q", arg)
+				a.usage()
+				return exitUsage
 			}
 		}
 		if newLink {
@@ -139,9 +145,13 @@ func (a *app) dispatch(ctx context.Context, command string, args []string) int {
 	case "restore":
 		path := ""
 		for _, arg := range args {
-			if !strings.HasPrefix(arg, "-") {
+			if strings.HasPrefix(arg, "-") {
+				a.sayf("tnp restore: unknown flag %q", arg)
+				a.usage()
+				return exitUsage
+			}
+			if path == "" {
 				path = arg
-				break
 			}
 		}
 		return a.restoreFrom(ctx, path)

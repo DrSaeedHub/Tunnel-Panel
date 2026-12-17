@@ -309,6 +309,7 @@ function MovingDialog({ change, onGiveUp }: { change: PanelAddressChange; onGive
   const startedAt = useRef(Date.now())
   const newHref = safeHref(change.url)
   const previousHref = safeHref(change.previous_url)
+  const healthHref = safeHref(change.health_url)
 
   useEffect(() => {
     if (!change.restarting) return
@@ -322,17 +323,19 @@ function MovingDialog({ change, onGiveUp }: { change: PanelAddressChange; onGive
         setGaveUp(true)
         return
       }
-      try {
-        // no-store, because a cached answer from before the restart would
-        // report the panel as back when it has not moved yet.
-        const response = await fetch(change.health_url, { cache: 'no-store', mode: 'cors' })
-        if (response.ok && !cancelled) {
-          window.location.assign(change.url)
-          return
+      if (healthHref) {
+        try {
+          // no-store, because a cached answer from before the restart would
+          // report the panel as back when it has not moved yet.
+          const response = await fetch(change.health_url, { cache: 'no-store', mode: 'cors' })
+          if (response.ok && !cancelled && newHref) {
+            window.location.assign(change.url)
+            return
+          }
+        } catch {
+          // Still down, or the browser refused the cross-origin request while
+          // nothing was listening. Either way, keep waiting.
         }
-      } catch {
-        // Still down, or the browser refused the cross-origin request while
-        // nothing was listening. Either way, keep waiting.
       }
       if (!cancelled) window.setTimeout(tick, POLL_INTERVAL_MS)
     }

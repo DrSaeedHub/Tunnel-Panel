@@ -22,7 +22,7 @@ import (
 // the panel is not the right place to argue about it. RecommendedPasswordLength
 // says the recommendation once, where the password is chosen, and enforces
 // nothing.
-const MinPasswordLength = 1
+const MinPasswordLength = 8
 
 // RecommendedPasswordLength is advice, not a rule. Nothing rejects a password
 // for being shorter than this.
