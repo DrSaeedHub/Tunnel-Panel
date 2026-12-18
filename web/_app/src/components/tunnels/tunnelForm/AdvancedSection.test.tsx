@@ -10,15 +10,17 @@ import { defaultsFrom, type FormSet, type FormState } from './model'
 
 /** Renders the section against a live form and prints the key values beside it. */
 function Harness() {
-  const [form, setForm] = useState<FormState>(() => ({ ...defaultsFrom({}), ikey: 12, okey: 12 }))
+  const [form, setForm] = useState<FormState | null>(() => ({ ...defaultsFrom({}), ikey: 12, okey: 12 }))
   const set: FormSet = (key, value) =>
     setForm((current) => (current ? { ...current, [key]: value } : current))
+  // form is never null in this test (initialized with value, never set to null)
+  const currentForm = form!
   return (
     <div>
-      <output data-testid="ikey">{form.ikey === null ? 'none' : String(form.ikey)}</output>
-      <output data-testid="okey">{form.okey === null ? 'none' : String(form.okey)}</output>
+      <output data-testid="ikey">{currentForm.ikey === null ? 'none' : String(currentForm.ikey)}</output>
+      <output data-testid="okey">{currentForm.okey === null ? 'none' : String(currentForm.okey)}</output>
       <AdvancedSection
-        form={form}
+        form={currentForm}
         set={set}
         setForm={setForm}
         fieldErrors={{}}
