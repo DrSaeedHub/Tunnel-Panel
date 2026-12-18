@@ -205,6 +205,7 @@ func init() {
 		"HoneyPot usernames": "نام‌های کاربری تله",
 		"Comma-free list of decoy usernames. A sign-in attempt using one immediately blocks only that client address.": "فهرست نام‌های کاربری ساختگی برای تله. تلاش برای ورود با یکی از آن‌ها فوراً فقط نشانی همان کلاینت را مسدود می‌کند.",
 		"a HoneyPot username was used":      "از نام کاربری تله استفاده شده است",
+		"account lockout state is invalid":  "وضعیت قفل حساب نامعتبر است",
 		"must be a list of usernames":       "باید فهرستی از نام‌های کاربری باشد",
 		"entry %d must be a valid username": "مدخل %d باید نام کاربری معتبری باشد",
 		"entry %d duplicates a username":    "مدخل %d نام کاربری تکراری دارد",

@@ -471,6 +471,20 @@ func TestTheOnlyActiveAccountIsNotLockedOut(t *testing.T) {
 	}
 }
 
+func TestMalformedLockoutDateFailsClosed(t *testing.T) {
+	ctx, database, _, service := newTestService(t)
+	if _, err := service.Setup(ctx, "operator", testPassword); err != nil {
+		t.Fatalf("creating the operator failed: %v", err)
+	}
+	if _, err := database.Write.ExecContext(ctx,
+		`UPDATE AppUser SET LockedUntilDate = ? WHERE Username = ?`, "not-a-time", "operator"); err != nil {
+		t.Fatalf("corrupting the lockout date failed: %v", err)
+	}
+	if _, err := service.Authenticate(ctx, "operator", testPassword, "192.0.2.30"); !errors.Is(err, ErrLockoutStateCorrupt) {
+		t.Fatalf("authentication with malformed lockout date returned %v, want ErrLockoutStateCorrupt", err)
+	}
+}
+
 func TestRateLimitingBlocksBeforeTheHashingWork(t *testing.T) {
 	ctx, _, store, service := newTestService(t)
 	if _, err := service.Setup(ctx, "operator", testPassword); err != nil {

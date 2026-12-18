@@ -130,7 +130,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, auth.ErrAccountInactive):
 			writeError(w, http.StatusForbidden, CodeAccountInactive,
 				i18n.T(ctx, "This account is not active."), "", nil)
-		case errors.Is(err, auth.ErrHoneyPotAttempt), errors.Is(err, auth.ErrInvalidCredentials):
+		case errors.Is(err, auth.ErrHoneyPotAttempt), errors.Is(err, auth.ErrLockoutStateCorrupt), errors.Is(err, auth.ErrInvalidCredentials):
 			// Deliberately identical for an unknown username and a wrong
 			// password: telling them apart would enumerate accounts (§18).
 			writeError(w, http.StatusUnauthorized, CodeInvalidCredentials,

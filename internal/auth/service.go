@@ -26,16 +26,17 @@ import (
 // -- are marked with i18n.N and said in the operator's language where they
 // become that message.
 var (
-	ErrInvalidCredentials = errors.New(i18n.N("invalid username or password"))
-	ErrAccountLocked      = errors.New("account is temporarily locked")
-	ErrIPBlocked          = ErrInvalidCredentials
-	ErrHoneyPotAttempt    = errors.New(i18n.N("a HoneyPot username was used"))
-	ErrRateLimited        = errors.New(i18n.N("too many login attempts"))
-	ErrAccountInactive    = errors.New(i18n.N("account is not active"))
-	ErrSetupComplete      = errors.New("setup has already been completed")
-	ErrUsernameTaken      = errors.New("username is already in use")
-	ErrUserNotFound       = errors.New("user not found")
-	ErrInvalidUsername    = errors.New(i18n.N("username must be 1-64 characters from A-Z a-z 0-9 . _ - and " +
+	ErrInvalidCredentials  = errors.New(i18n.N("invalid username or password"))
+	ErrAccountLocked       = errors.New("account is temporarily locked")
+	ErrIPBlocked           = ErrInvalidCredentials
+	ErrHoneyPotAttempt     = errors.New(i18n.N("a HoneyPot username was used"))
+	ErrLockoutStateCorrupt = errors.New(i18n.N("account lockout state is invalid"))
+	ErrRateLimited         = errors.New(i18n.N("too many login attempts"))
+	ErrAccountInactive     = errors.New(i18n.N("account is not active"))
+	ErrSetupComplete       = errors.New("setup has already been completed")
+	ErrUsernameTaken       = errors.New("username is already in use")
+	ErrUserNotFound        = errors.New("user not found")
+	ErrInvalidUsername     = errors.New(i18n.N("username must be 1-64 characters from A-Z a-z 0-9 . _ - and " +
 		"start with a letter or digit"))
 )
 
@@ -250,10 +251,8 @@ func (s *Service) Authenticate(ctx context.Context, username, password, clientIP
 	if user != nil && user.LockedUntilDate != nil {
 		until, perr := model.ParseTime(*user.LockedUntilDate)
 		if perr != nil {
-			// The stored lock time cannot be read: log the error and treat as
-			// if the lockout has expired rather than extending it indefinitely.
 			s.log.Error("failed to parse LockedUntilDate", "user_id", user.UserID, "error", perr)
-			// Don't extend lockout; proceed to rate limiting.
+			return nil, ErrLockoutStateCorrupt
 		} else if until.After(time.Now()) {
 			return nil, &LockedError{Until: until}
 		}
