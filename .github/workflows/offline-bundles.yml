@@ -220,9 +220,7 @@ jobs:
       - name: Create or update the release
         run: |
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            # --latest is explicit because the installer's default version is
-            # "latest", which GitHub resolves to whichever release carries that
-            # flag rather than to the newest tag.
-            gh release create "$TAG" --title "$TAG" --latest --notes "Static binaries for amd64 and arm64, installed by the one-liner in the README, plus offline installation bundles for Ubuntu 22.04 and 24.04 (amd64). See README_OFFLINE.md inside each bundle."
+            gh release create "$TAG" --title "$TAG" --notes "Static binaries for amd64 and arm64, installed by the one-liner in the README, plus offline installation bundles for Ubuntu 22.04 and 24.04 (amd64). See README_OFFLINE.md inside each bundle."
           fi
           gh release upload "$TAG" upload/* --clobber
+          gh release edit "$TAG" --latest

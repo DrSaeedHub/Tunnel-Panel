@@ -47,23 +47,39 @@ published="$(curl -fsSL "$MANIFEST_URL")" || {
 }
 printf '%s\n' "$published" | sed 's/^/    /' >&2
 
-want_panel="$(printf '%s\n' "$published" | awk '$2 ~ /gre-panel-linux-amd64$/ || $2 ~ /^\*?gre-panel-linux-amd64$/ {print $1}' | head -n1)"
-want_cli="$(printf '%s\n' "$published" | awk '$2 ~ /tnp-linux-amd64$/ {print $1}' | head -n1)"
-[[ -n "$want_panel" ]] || { echo "the published manifest names no gre-panel-linux-amd64" >&2; exit 1; }
-
 failures=0
 for host in "${HOSTS[@]}"; do
   step "$host"
   # shellcheck disable=SC2029  # the remote command is deliberately expanded here
-  read -r got_panel got_cli version commit < <(ssh -o ConnectTimeout=20 "$host" '
+  read -r arch got_panel got_cli version commit < <(ssh -o ConnectTimeout=20 "$host" '
+    arch=$(dpkg --print-architecture 2>/dev/null || uname -m)
+    case "$arch" in
+      x86_64|amd64) arch=amd64 ;;
+      aarch64|arm64) arch=arm64 ;;
+      *) arch=unsupported ;;
+    esac
     panel=$(sha256sum /usr/local/bin/gre-panel 2>/dev/null | awk "{print \$1}")
     cli=$(sha256sum /usr/local/bin/tnp 2>/dev/null | awk "{print \$1}")
     v=$(/usr/local/bin/gre-panel --version 2>/dev/null | head -1 | awk "{print \$NF}")
     c=$(/usr/local/bin/gre-panel --version 2>/dev/null | sed -n "s/^commit:[[:space:]]*//p")
-    printf "%s %s %s %s\n" "${panel:-none}" "${cli:-none}" "${v:-none}" "${c:-none}"
+    printf "%s %s %s %s %s\n" "${arch:-unknown}" "${panel:-none}" "${cli:-none}" "${v:-none}" "${c:-none}"
   ')
 
-  printf '    running   %s %s\n' "${version}" "${commit}" >&2
+  # The manifest uses the same architecture labels as the release builder.
+  want_panel="$(printf '%s\n' "$published" | awk -v suffix="gre-panel-linux-$arch" '$2 ~ (suffix "$") || $2 ~ ("^\\*?" suffix "$" ) {print $1}' | head -n1)"
+  want_cli="$(printf '%s\n' "$published" | awk -v suffix="tnp-linux-$arch" '$2 ~ (suffix "$" ) || $2 ~ ("^\\*?" suffix "$" ) {print $1}' | head -n1)"
+  if [[ "$arch" == unsupported ]]; then
+    printf '    unsupported host architecture\n' >&2
+    failures=$((failures + 1))
+    continue
+  fi
+  if [[ -z "$want_panel" ]]; then
+    printf '    no published panel binary for architecture %s\n' "$arch" >&2
+    failures=$((failures + 1))
+    continue
+  fi
+
+  printf '    architecture %s; running %s %s\n' "$arch" "${version}" "${commit}" >&2
   if [[ "$got_panel" == "$want_panel" ]]; then
     printf '    panel     matches what latest/ serves\n' >&2
   else

@@ -87,6 +87,23 @@ func TestTheWrapperRunsNoDownloader(t *testing.T) {
 	}
 }
 
+func TestOfflineInstallerEnsuresCACertificatesIndependently(t *testing.T) {
+	script := readOfflineScript(t, "install_offline.sh")
+	if !strings.Contains(script, "dpkg-query -W -f='${Status}' ca-certificates") {
+		t.Fatal("offline installer does not verify the ca-certificates package is installed")
+	}
+	if !strings.Contains(script, "missing+=(ca-certificates)") {
+		t.Fatal("missing ca-certificates is not installed from the offline repository")
+	}
+}
+
+func TestBundleValidatorChecksPerBinarySidecars(t *testing.T) {
+	script := readOfflineScript(t, "validate_bundle.sh")
+	if !strings.Contains(script, `sha256sum --check "$(basename "$BINARY").sha256" "$(basename "$CLI").sha256"`) {
+		t.Fatal("bundle validation only checks that per-binary checksum files exist, not their contents")
+	}
+}
+
 // TestAptIsConfinedToTheBundleRepository: every apt-get the wrapper runs
 // goes through one function that overrides apt's source configuration, so
 // the system's real sources — and the mirrors behind them — cannot be
@@ -249,6 +266,7 @@ func TestTheWorkflowBuildsEachReleaseInItsOwnContainer(t *testing.T) {
 		{"validate_bundle.sh", "bundles are no longer validated before upload"},
 		{"--install-test", "validation no longer performs the in-container offline install"},
 		{"if: startsWith(github.ref, 'refs/tags/')", "release publishing is no longer gated to tags"},
+		{"gh release edit \"$TAG\" --latest", "rerunning an existing release no longer updates the moving latest pointer"},
 	} {
 		if !strings.Contains(workflow, needed.fragment) {
 			t.Errorf("%s (missing %q)", needed.why, needed.fragment)

@@ -162,6 +162,22 @@ func TestTheReleaseBuildAcceptsAStampFromTheEnvironment(t *testing.T) {
 	}
 }
 
+func TestDeployedCheckSelectsPublishedChecksumsByRemoteArchitecture(t *testing.T) {
+	script := readScript(t, "check-deployed.sh")
+	for _, fragment := range []string{
+		`read -r arch got_panel got_cli version commit`,
+		`dpkg --print-architecture 2>/dev/null || uname -m`,
+		`x86_64|amd64) arch=amd64`,
+		`aarch64|arm64) arch=arm64`,
+		`gre-panel-linux-$arch`,
+		`tnp-linux-$arch`,
+	} {
+		if !strings.Contains(script, fragment) {
+			t.Errorf("deployed check does not select release artefacts by remote architecture (missing %q)", fragment)
+		}
+	}
+}
+
 // TestTheStaticCheckIsActuallyInvoked pins finding 11 at the integration point:
 // check-static.sh classifies correctly (see check_static_test.go), but only if
 // the release build still calls it.

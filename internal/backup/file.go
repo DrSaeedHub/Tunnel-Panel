@@ -176,20 +176,42 @@ func Describe(ctx context.Context, path string) (Counts, error) {
 // Install is handed no request to speak for, so what goes wrong is said in the
 // panel's own language.
 func Install(livePath, uploaded string) error {
+	return install(livePath, uploaded, os.Chmod)
+}
+
+func install(livePath, uploaded string, chmod func(string, os.FileMode) error) error {
 	ctx := context.Background()
 	if _, err := os.Stat(uploaded); err != nil {
 		return i18n.Errorf(ctx, "the uploaded database is not there: %w", err)
 	}
 	previous := livePath + ".previous"
-	setAside := false
-	if _, err := os.Stat(livePath); err == nil {
-		if err := os.Remove(previous); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return i18n.Errorf(ctx, "clearing the previous backup: %w", err)
+	previousWAL := previous + "-wal"
+	previousSHM := previous + "-shm"
+	for _, path := range []string{previous, previousWAL, previousSHM} {
+		if err := removeIfExists(path); err != nil {
+			return i18n.Errorf(ctx, "clearing the previous backup %s: %w", path, err)
 		}
-		if err := os.Rename(livePath, previous); err != nil {
+	}
+
+	// Preserve the SQLite file and its journals as one logical database. A
+	// committed transaction may still live only in -wal; keeping only the main
+	// file would make rollback lose data even though the file rename succeeded.
+	pairs := [][2]string{
+		{livePath, previous},
+		{livePath + "-wal", previousWAL},
+		{livePath + "-shm", previousSHM},
+	}
+	movedAside := make([]bool, len(pairs))
+	for i, pair := range pairs {
+		if err := renameIfExists(pair[0], pair[1]); err != nil {
+			if rollbackErr := restorePrevious(livePath, pairs, movedAside); rollbackErr != nil {
+				return i18n.Errorf(ctx, "setting the current database aside failed (%v), and its previous files could not be restored: %w", err, rollbackErr)
+			}
 			return i18n.Errorf(ctx, "setting the current database aside: %w", err)
 		}
-		setAside = true
+		if _, err := os.Stat(pair[1]); err == nil {
+			movedAside[i] = true
+		}
 	}
 
 	// rollback undoes a half-finished install. The live path is either absent
@@ -197,26 +219,13 @@ func Install(livePath, uploaded string) error {
 	// the only complete one, so it goes back. This is what keeps a failed
 	// restore from leaving the panel with no database at all (A3-001).
 	rollback := func(cause error) error {
-		if !setAside {
-			_ = os.Remove(livePath) // best effort: there was nothing here before
-			return cause
-		}
-		_ = os.Remove(livePath)
-		if err := os.Rename(previous, livePath); err != nil {
-			if copyErr := copyFile(previous, livePath); copyErr != nil {
-				return i18n.Errorf(ctx,
-					"the install failed (%v) and the previous database could not be restored: %w", cause, copyErr)
-			}
-			_ = os.Remove(previous)
+		if err := restorePrevious(livePath, pairs, movedAside); err != nil {
+			return i18n.Errorf(ctx,
+				"the install failed (%v) and the previous database could not be restored: %w", cause, err)
 		}
 		return cause
 	}
 
-	for _, suffix := range []string{"-wal", "-shm"} {
-		if err := os.Remove(livePath + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return rollback(i18n.Errorf(ctx, "clearing %s: %w", livePath+suffix, err))
-		}
-	}
 	if err := os.Rename(uploaded, livePath); err != nil {
 		// Rename fails across filesystems; the upload may be in a temp
 		// directory on another mount, so fall back to a copy.
@@ -225,7 +234,43 @@ func Install(livePath, uploaded string) error {
 		}
 		os.Remove(uploaded) //nolint:errcheck // best effort
 	}
-	return os.Chmod(livePath, 0o600)
+	if err := chmod(livePath, 0o600); err != nil {
+		return rollback(i18n.Errorf(ctx, "setting permissions on the restored database: %w", err))
+	}
+	return nil
+}
+
+func removeIfExists(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func renameIfExists(from, to string) error {
+	if _, err := os.Stat(from); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return os.Rename(from, to)
+}
+
+func restorePrevious(livePath string, pairs [][2]string, movedAside []bool) error {
+	for _, path := range []string{livePath, livePath + "-wal", livePath + "-shm"} {
+		if err := removeIfExists(path); err != nil {
+			return err
+		}
+	}
+	for i, pair := range pairs {
+		if i >= len(movedAside) || !movedAside[i] {
+			continue
+		}
+		if err := os.Rename(pair[1], pair[0]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func copyFile(from, to string) error {

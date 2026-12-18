@@ -64,21 +64,13 @@ func TestInstallRollsBackWhenTheSwapFails(t *testing.T) {
 		t.Fatalf("writing the uploaded database failed: %v", err)
 	}
 
-	// A non-empty directory where the -wal sidecar belongs makes the removal
-	// step fail, which happens after the live file was moved aside.
-	wal := live + "-wal"
-	if err := os.Mkdir(wal, 0o700); err != nil {
-		t.Fatalf("creating the blocking sidecar directory failed: %v", err)
-	}
-	if err := os.WriteFile(filepath.Join(wal, "keep"), []byte("x"), 0o600); err != nil {
-		t.Fatalf("filling the blocking sidecar directory failed: %v", err)
-	}
-
-	err := Install(live, uploaded)
+	err := install(live, uploaded, func(string, os.FileMode) error {
+		return errors.New("injected chmod failure")
+	})
 	if err == nil {
 		t.Fatal("Install reported success although the swap could not finish")
 	}
-	if !strings.Contains(err.Error(), "clearing") {
+	if !strings.Contains(err.Error(), "setting permissions") {
 		t.Fatalf("Install failed for an unexpected reason: %v", err)
 	}
 
@@ -91,6 +83,104 @@ func TestInstallRollsBackWhenTheSwapFails(t *testing.T) {
 	}
 	if _, statErr := os.Stat(live + ".previous"); !errors.Is(statErr, os.ErrNotExist) {
 		t.Errorf("the previous database was left at .previous instead of being put back: %v", statErr)
+	}
+}
+
+func TestInstallRollbackRestoresCommittedWAL(t *testing.T) {
+	dir := t.TempDir()
+	live := filepath.Join(dir, "panel.db")
+	database, err := db.Open(context.Background(), live)
+	if err != nil {
+		t.Fatalf("opening the live database failed: %v", err)
+	}
+	if _, err := database.Write.Exec(`CREATE TABLE preserved (value TEXT)`); err != nil {
+		t.Fatalf("creating the live table failed: %v", err)
+	}
+	if _, err := database.Write.Exec(`PRAGMA wal_checkpoint(TRUNCATE)`); err != nil {
+		t.Fatalf("checkpointing the initial schema failed: %v", err)
+	}
+	if _, err := database.Write.Exec(`INSERT INTO preserved (value) VALUES ('committed in wal')`); err != nil {
+		t.Fatalf("committing the live row failed: %v", err)
+	}
+	walInfo, err := os.Stat(live + "-wal")
+	if err != nil || walInfo.Size() == 0 {
+		database.Close() //nolint:errcheck // fail below
+		t.Fatalf("expected committed data to remain in a non-empty WAL, info=%v err=%v", walInfo, err)
+	}
+	if err := database.Close(); err != nil {
+		t.Fatalf("closing the live database failed: %v", err)
+	}
+
+	uploaded := filepath.Join(dir, "upload.db")
+	if err := os.WriteFile(uploaded, []byte("replacement database"), 0o600); err != nil {
+		t.Fatalf("writing replacement database failed: %v", err)
+	}
+
+	if err := install(live, uploaded, func(string, os.FileMode) error {
+		return errors.New("injected chmod failure")
+	}); err == nil {
+		t.Fatal("Install succeeded although chmod was forced to fail")
+	}
+
+	rolledBack, err := db.Open(context.Background(), live)
+	if err != nil {
+		t.Fatalf("opening the rolled-back database failed: %v", err)
+	}
+	defer rolledBack.Close() //nolint:errcheck // test fixture
+	var got string
+	if err := rolledBack.Read.QueryRow(`SELECT value FROM preserved`).Scan(&got); err != nil {
+		t.Fatalf("reading the row committed in the original WAL failed: %v", err)
+	}
+	if got != "committed in wal" {
+		t.Fatalf("restored row = %q, want committed WAL data", got)
+	}
+	if _, err := os.Stat(live + ".previous-wal"); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("WAL sidecar was left at its recovery path: %v", err)
+	}
+}
+
+func TestInstallPreservesSidecarsOnSuccessAsPrevious(t *testing.T) {
+	dir := t.TempDir()
+	live := filepath.Join(dir, "panel.db")
+	for path, content := range map[string]string{
+		live: "main database", live + "-wal": "wal bytes", live + "-shm": "shm bytes",
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatalf("writing %s failed: %v", path, err)
+		}
+	}
+	uploaded := filepath.Join(dir, "upload.db")
+	if err := os.WriteFile(uploaded, []byte("replacement"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := Install(live, uploaded); err != nil {
+		t.Fatalf("Install failed: %v", err)
+	}
+	for original, previous := range map[string]string{
+		live: "panel.db.previous", live + "-wal": "panel.db.previous-wal", live + "-shm": "panel.db.previous-shm",
+	} {
+		got, err := os.ReadFile(filepath.Join(dir, previous))
+		if err != nil || string(got) == "" {
+			t.Errorf("previous sidecar %s was not retained: value=%q error=%v", original, got, err)
+		}
+	}
+}
+
+func TestInstallFailureWithoutPreviousDatabaseRemovesPartialReplacement(t *testing.T) {
+	dir := t.TempDir()
+	live := filepath.Join(dir, "panel.db")
+	uploaded := filepath.Join(dir, "upload.db")
+	if err := os.WriteFile(uploaded, []byte("replacement"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	err := install(live, uploaded, func(string, os.FileMode) error {
+		return errors.New("injected chmod failure")
+	})
+	if err == nil {
+		t.Fatal("Install succeeded despite injected chmod failure")
+	}
+	if _, err := os.Stat(live); !errors.Is(err, os.ErrNotExist) {
+		t.Errorf("partial replacement was left at live path: %v", err)
 	}
 }
 
