@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -824,6 +825,32 @@ func TestRateLimiterResetAndDisable(t *testing.T) {
 	}
 	if !limiter.Allow("key", 0, time.Minute) {
 		t.Error("a limit of zero should disable the check")
+	}
+}
+
+func TestForwardedHTTPSRequiresExplicitTrustedProxy(t *testing.T) {
+	tests := []struct {
+		name   string
+		remote string
+		trust  []string
+		want   bool
+	}{
+		{name: "untrusted loopback", remote: "127.0.0.1:44321"},
+		{name: "untrusted IPv6 loopback", remote: "[::1]:44321"},
+		{name: "untrusted private IPv4", remote: "10.0.0.1:44321"},
+		{name: "trusted IPv4", remote: "10.0.0.1:44321", trust: []string{"10.0.0.1"}, want: true},
+		{name: "trusted IPv6 CIDR", remote: "[fd00::1]:44321", trust: []string{"fd00::/8"}, want: true},
+		{name: "outside trusted CIDR", remote: "10.0.1.1:44321", trust: []string{"10.0.0.0/24"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest("GET", "/", nil)
+			r.RemoteAddr = tt.remote
+			r.Header.Set("X-Forwarded-Proto", "https")
+			if got := secureRequestFromTrustedProxy(r, tt.trust); got != tt.want {
+				t.Errorf("secureRequestFromTrustedProxy() = %v, want %v", got, tt.want)
+			}
+		})
 	}
 }
 

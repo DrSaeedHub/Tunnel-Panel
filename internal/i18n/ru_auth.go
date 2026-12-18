@@ -11,5 +11,10 @@ func init() {
 		"HoneyPot usernames": "Приманочные имена пользователей",
 		"Comma-free list of decoy usernames. A sign-in attempt using one immediately blocks only that client address.": "Список фиктивных имён пользователей. Попытка входа с таким именем немедленно блокирует только адрес этого клиента.",
 		"a HoneyPot username was used": "использовано приманочное имя пользователя",
+		"Trusted reverse proxies":      "Доверенные обратные прокси",
+		"IP addresses or CIDR ranges of reverse proxies allowed to set X-Forwarded-Proto. Empty means forwarded headers are ignored.": "IP-адреса или CIDR-диапазоны обратных прокси, которым разрешено задавать X-Forwarded-Proto. Пустое значение игнорирует forwarded-заголовки.",
+		"must be a list of IP addresses or CIDR ranges": "должен быть список IP-адресов или CIDR-диапазонов",
+		"entry %d must be an IP address or CIDR range":  "элемент %d должен быть IP-адресом или CIDR-диапазоном",
+		"entry %d duplicates a proxy address":           "элемент %d дублирует адрес прокси",
 	})
 }

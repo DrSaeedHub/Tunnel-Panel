@@ -235,17 +235,11 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		// Only assert HSTS when the request actually arrived over TLS; sending it
 		// over plain HTTP would be ignored at best and lock out a panel reached
 		// by IP at worst.
-		if r.TLS != nil || strings.EqualFold(firstForwardedProto(r), "https") {
+		if auth.SecureRequest(r, s.settings.StringSlice("security.trusted_proxies")) {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
 		next.ServeHTTP(w, r)
 	})
-}
-
-func firstForwardedProto(r *http.Request) string {
-	proto := r.Header.Get("X-Forwarded-Proto")
-	first, _, _ := strings.Cut(proto, ",")
-	return strings.TrimSpace(first)
 }
 
 // noStore marks API responses as uncacheable. Settings, status and metrics all

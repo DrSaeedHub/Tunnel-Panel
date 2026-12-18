@@ -102,6 +102,7 @@ var specifiedKeys = []string{
 	"security.login_ip_window_minutes",
 	"security.login_ip_block_minutes",
 	"security.login_honeypot_usernames",
+	"security.trusted_proxies",
 	"security.allowed_origins",
 
 	"system.reconcile_interval_seconds",

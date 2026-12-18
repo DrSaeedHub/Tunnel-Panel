@@ -225,7 +225,7 @@ func New(d Deps) (*Server, error) {
 		settings:      d.Settings,
 		auth:          d.Auth,
 		audit:         d.Audit,
-		cookies:       auth.NewCookieWriter(d.Config.BasePath()),
+		cookies:       auth.NewCookieWriterWithTrustedProxies(d.Config.BasePath(), d.Settings.StringSlice("security.trusted_proxies")),
 		log:           log,
 		build:         d.Build,
 		health:        health,

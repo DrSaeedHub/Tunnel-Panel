@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -756,6 +757,15 @@ var definitions = []Definition{
 		validate:    validateHoneyPotUsernames,
 	},
 	{
+		Key: "security.trusted_proxies", Type: KindJSON, Category: CategorySecurity,
+		Label: i18n.N("Trusted reverse proxies"),
+		Description: i18n.N("IP addresses or CIDR ranges of reverse proxies allowed to set X-Forwarded-Proto. " +
+			"Empty means forwarded headers are ignored."),
+		Default:     []any{},
+		Constraints: Constraints{JsonShape: "array", Pattern: "IP address or CIDR range"},
+		validate:    validateTrustedProxies,
+	},
+	{
 		Key: "security.allowed_origins", Type: KindJSON, Category: CategorySecurity,
 		Label: i18n.N("Allowed cross-origin origins"),
 		Description: i18n.N("Cross-origin request origins allowed to call the API, for example " +
@@ -1102,6 +1112,33 @@ func validateHoneyPotUsernames(ctx context.Context, v any) error {
 			return i18n.Errorf(ctx, "entry %d duplicates a username", i)
 		}
 		seen[key] = struct{}{}
+	}
+	return nil
+}
+
+func validateTrustedProxies(ctx context.Context, v any) error {
+	list, ok := v.([]any)
+	if !ok {
+		return i18n.Errorf(ctx, "must be a list of IP addresses or CIDR ranges")
+	}
+	seen := make(map[string]struct{}, len(list))
+	for i, raw := range list {
+		value, ok := raw.(string)
+		if !ok || strings.TrimSpace(value) != value || value == "" {
+			return i18n.Errorf(ctx, "entry %d must be an IP address or CIDR range", i)
+		}
+		canonical := value
+		if prefix, err := netip.ParsePrefix(value); err == nil {
+			canonical = prefix.Masked().String()
+		} else if ip, err := netip.ParseAddr(value); err == nil {
+			canonical = ip.Unmap().String()
+		} else {
+			return i18n.Errorf(ctx, "entry %d must be an IP address or CIDR range", i)
+		}
+		if _, duplicate := seen[canonical]; duplicate {
+			return i18n.Errorf(ctx, "entry %d duplicates a proxy address", i)
+		}
+		seen[canonical] = struct{}{}
 	}
 	return nil
 }
