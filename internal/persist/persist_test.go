@@ -221,15 +221,15 @@ func TestJoinEscapesSystemdArguments(t *testing.T) {
 		"/sbin/ip link add name gre-a-7" {
 		t.Fatalf("join = %q, want %q", got, "/sbin/ip link add name gre-a-7")
 	}
-	// A space inside an argument is escaped so systemd keeps it one element.
+	// A space inside an argument is quoted so systemd keeps it one element.
 	if got := join([]string{"ip", "link", "add", "name", "my tunnel"}); got !=
-		`ip link add name my\ tunnel` {
-		t.Fatalf("join = %q, want escaped space", got)
+		`ip link add name "my tunnel"` {
+		t.Fatalf("join = %q, want quoted argument", got)
 	}
-	// A double quote and a backslash are escaped too.
+	// Quotes and backslashes inside a quoted argument are escaped too.
 	if got := join([]string{"ip", `a"b`, `c\d`}); got !=
-		`ip a\"b c\\d` {
-		t.Fatalf("join = %q, want escaped quote and backslash", got)
+		`ip "a\"b" "c\\d"` {
+		t.Fatalf("join = %q, want quoted arguments with escaped quote and backslash", got)
 	}
 }
 

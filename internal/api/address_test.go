@@ -424,8 +424,11 @@ func TestAFallbackIsVisibleInTheAddressEndpointAndInHealth(t *testing.T) {
 		if component.Status != StatusDegraded {
 			t.Errorf("the listen_address component is %q, want %q", component.Status, StatusDegraded)
 		}
-		if !strings.Contains(component.Detail, "9999") {
-			t.Errorf("the detail does not name the port that failed: %q", component.Detail)
+		if !strings.Contains(component.Detail, "fallback port") {
+			t.Errorf("the detail does not explain that the panel is using a fallback port: %q", component.Detail)
+		}
+		if strings.Contains(component.Detail, "9999") {
+			t.Errorf("the public health detail exposes the failed port: %q", component.Detail)
 		}
 	}
 	if !found {
