@@ -56,7 +56,7 @@ func (a *app) resetPassword(ctx context.Context, username, password string) (*ac
 	if err != nil {
 		return nil, err
 	}
-	if err := auth.ValidatePassword(password, user.Username); err != nil {
+	if err := auth.ValidatePassword(password); err != nil {
 		return nil, fmt.Errorf("that password is not acceptable: %w", err)
 	}
 	hash, err := auth.HashPassword(password)

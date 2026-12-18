@@ -1,4 +1,5 @@
 package auth
+
 import (
 	"context"
 	"database/sql"
@@ -122,14 +123,14 @@ func TestValidatePassword(t *testing.T) {
 		t.Fatalf("RecommendedPasswordLength = %d, want 12", RecommendedPasswordLength)
 	}
 	// Anything at or above the floor is explicitly allowed.
-	if err := ValidatePassword("aB3xY7zQ", "operator"); err != nil {
+	if err := ValidatePassword("aB3xY7zQ"); err != nil {
 		t.Errorf("an 8-character password was refused: %v; 12 is a recommendation, not a rule", err)
 	}
 	tooShort := "" // 0 characters, under the floor
-	if err := ValidatePassword(tooShort, "operator"); !errors.Is(err, ErrPasswordTooShort) {
+	if err := ValidatePassword(tooShort); !errors.Is(err, ErrPasswordTooShort) {
 		t.Errorf("ValidatePassword(%q) = %v, want ErrPasswordTooShort", tooShort, err)
 	}
-	if err := ValidatePassword(strings.Repeat("a", MaxPasswordLength+1), "operator"); !errors.Is(err, ErrPasswordTooLong) {
+	if err := ValidatePassword(strings.Repeat("a", MaxPasswordLength+1)); !errors.Is(err, ErrPasswordTooLong) {
 		t.Error("an over-long password was accepted")
 	}
 
@@ -141,20 +142,19 @@ func TestValidatePassword(t *testing.T) {
 		"aaaaaaaaaaaa",
 	}
 	for _, pw := range weak {
-		if err := ValidatePassword(pw, "operator"); !errors.Is(err, ErrPasswordWeak) &&
+		if err := ValidatePassword(pw); !errors.Is(err, ErrPasswordWeak) &&
 			!errors.Is(err, ErrPasswordTooShort) {
 			t.Errorf("ValidatePassword(%q) = %v, want it rejected as weak", pw, err)
 		}
 	}
 
-	if err := ValidatePassword("administrator", "administrator"); !errors.Is(err, ErrPasswordWeak) {
+	if err := ValidatePassword("administrator"); !errors.Is(err, ErrPasswordWeak) {
 		t.Error("a password on the weak list was accepted")
 	}
-	// A password identical to the username is allowed, as long as it clears
-	// the other checks: the panel no longer treats username reuse as weak on
-	// its own.
-	if err := ValidatePassword("a", "a"); err != nil {
-		t.Errorf("username equal to password was refused: %v", err)
+	// Username reuse is not part of the password policy; it is left to the
+	// configured credential-strength rules above.
+	if err := ValidatePassword("operator"); err != nil {
+		t.Errorf("a password matching a non-weak username was refused: %v", err)
 	}
 
 	good := []string{
@@ -163,7 +163,7 @@ func TestValidatePassword(t *testing.T) {
 		"a-perfectly-fine-passphrase",
 	}
 	for _, pw := range good {
-		if err := ValidatePassword(pw, "operator"); err != nil {
+		if err := ValidatePassword(pw); err != nil {
 			t.Errorf("ValidatePassword(%q) = %v, want nil", pw, err)
 		}
 	}

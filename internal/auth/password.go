@@ -87,9 +87,8 @@ var weakPasswords = map[string]struct{}{
 	"passwordpassword": {},
 }
 
-// ValidatePassword applies the password policy. The username is compared
-// against the password because reusing it is the most common weak choice.
-func ValidatePassword(password, username string) error {
+// ValidatePassword applies the password policy.
+func ValidatePassword(password string) error {
 	if len(password) < MinPasswordLength {
 		return ErrPasswordTooShort
 	}

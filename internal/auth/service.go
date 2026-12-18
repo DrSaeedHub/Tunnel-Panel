@@ -148,7 +148,7 @@ func (s *Service) Setup(ctx context.Context, username, password string) (*model.
 	if err := ValidateUsername(username); err != nil {
 		return nil, err
 	}
-	if err := ValidatePassword(password, username); err != nil {
+	if err := ValidatePassword(password); err != nil {
 		return nil, err
 	}
 
@@ -401,7 +401,7 @@ func (s *Service) ChangePassword(ctx context.Context, userID int64, currentPassw
 	if !ok {
 		return nil, ErrInvalidCredentials
 	}
-	if err := ValidatePassword(newPassword, user.Username); err != nil {
+	if err := ValidatePassword(newPassword); err != nil {
 		return nil, err
 	}
 
@@ -468,7 +468,7 @@ func (s *Service) UpdateAccount(ctx context.Context, userID int64, currentPasswo
 	}
 	var passwordHash string
 	if newPassword != nil {
-		if err := ValidatePassword(*newPassword, username); err != nil {
+		if err := ValidatePassword(*newPassword); err != nil {
 			return nil, err
 		}
 		passwordHash, err = HashPassword(*newPassword)
