@@ -219,12 +219,10 @@ describe('the moving dialog links', () => {
     const { container } = mount()
     fireEvent.change(await screen.findByDisplayValue('8443'), { target: { value: '9000' } })
     fireEvent.click(screen.getByRole('button', { name: /move the panel/i }))
-    await screen.findByRole('dialog')
+    const dialog = await screen.findByRole('dialog')
 
-    const hasAlert: (content: string, element?: HTMLElement) => boolean = (_, element) => element?.textContent?.includes('javascript:alert(1)') ?? false
-    const hasData: (content: string, element?: HTMLElement) => boolean = (_, element) => element?.textContent?.includes('data:text/html,bad') ?? false
-    expect(screen.getByText(hasAlert)).toBeTruthy()
-    expect(screen.getByText(hasData)).toBeTruthy()
+    expect(dialog.textContent).toContain('javascript:alert(1)')
+    expect(dialog.textContent).toContain('data:text/html,bad')
     expect(container.querySelector('a[href^="javascript:"]')).toBeNull()
     expect(container.querySelector('a[href^="data:"]')).toBeNull()
   })
