@@ -30,35 +30,6 @@ afterEach(() => {
 
 type MonitorContext = ReturnType<typeof useMonitorSummary>
 
-function tunnel(id: number, name: string) {
-  return {
-    tunnel: {
-      tunnel_id: id,
-      tunnel_type_id: 10,
-      tunnel_side_id: 10,
-      persistence_type_id: 10,
-      interface_name: name,
-      display_name: null,
-      tunnel_number: 1,
-      local_endpoint: '203.0.113.10',
-      remote_endpoint: '203.0.113.20',
-      bind_device: null,
-      ttl: 255,
-      tos: 'inherit',
-      mtu: 1472,
-      ikey: null,
-      okey: null,
-      is_enabled: true,
-      apply_status_id: 20,
-      addresses: [],
-      created_date: '2026-08-16T10:00:00.000Z',
-      updated_date: '2026-08-16T10:00:00.000Z',
-      is_deleted: false,
-    },
-    observed: null,
-  }
-}
-
 function snapshot(id: number, monitorStateId: number): MonitorSnapshot {
   return {
     tunnel_id: id,
