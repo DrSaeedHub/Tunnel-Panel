@@ -1,7 +1,7 @@
 // Note: these tests were not run -- the environment has no Node/npm/bun.
 // They follow the vitest + testing-library style of the suite and are meant
 // to be run once a Node environment is available (`npx vitest run src/pages`).
-import { afterEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { useState } from 'react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { act, cleanup, render, screen, waitFor } from '@testing-library/react'

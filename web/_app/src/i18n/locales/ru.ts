@@ -734,8 +734,6 @@ export default {
       ignoreDf: 'Игнорировать DF',
       fwmark: 'Firewall mark',
       txQueueLength: 'Длина очереди передачи',
-      ikey: 'Входящий ключ',
-      okey: 'Исходящий ключ',
       hopLimit: 'Hop limit',
       encapLimit: 'Encapsulation limit',
       trafficClass: 'Класс трафика',

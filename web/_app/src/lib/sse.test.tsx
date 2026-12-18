@@ -1,8 +1,8 @@
 // Note: these tests were not run -- the environment has no Node/npm/bun.
 // They follow the vitest + testing-library style of the suite and are meant
 // to be run once a Node environment is available (`npx vitest run src/lib`).
-import { act, afterEach, describe, expect, it, vi } from 'vitest'
-import { cleanup, render, screen } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { act, cleanup, render, screen } from '@testing-library/react'
 
 import { useEventStream } from './sse'
 

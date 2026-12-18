@@ -478,8 +478,6 @@ export default {
       ignoreDf: 'نادیده گرفتن DF',
       fwmark: 'نشان دیواره آتش',
       txQueueLength: 'طول صف ارسال',
-      ikey: 'کلید ورودی',
-      okey: 'کلید خروجی',
       hopLimit: 'حد پرش',
       encapLimit: 'حد کپسوله‌سازی',
       trafficClass: 'کلاس ترافیک',

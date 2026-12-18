@@ -478,8 +478,6 @@ export default {
       ignoreDf: 'Ignore DF',
       fwmark: 'Firewall mark',
       txQueueLength: 'Transmit queue length',
-      ikey: 'Inbound key',
-      okey: 'Outbound key',
       hopLimit: 'Hop limit',
       encapLimit: 'Encapsulation limit',
       trafficClass: 'Traffic class',
