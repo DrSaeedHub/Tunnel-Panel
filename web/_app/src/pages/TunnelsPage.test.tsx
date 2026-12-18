@@ -10,6 +10,7 @@ import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom'
 import type { useMonitorSummary } from '@/hooks/useMonitorSummary'
 import type { MonitorSnapshot } from '@/lib/types'
 import { PreferencesProvider } from '@/providers/PreferencesProvider'
+import { ToastProvider } from '@/providers/ToastProvider'
 
 vi.mock('@/lib/api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api')
@@ -114,7 +115,9 @@ function setup(initial: MonitorContext, search = '') {
   render(
     <QueryClientProvider client={client}>
       <PreferencesProvider authenticated={false}>
-        <Host />
+        <ToastProvider>
+          <Host />
+        </ToastProvider>
       </PreferencesProvider>
     </QueryClientProvider>,
   )

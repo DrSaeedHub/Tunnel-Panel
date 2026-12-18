@@ -111,7 +111,7 @@ describe('seeding the pool dialog', () => {
 
     render(wrap(<PoolsSection />))
 
-    fireEvent.click(await screen.findByRole('button', { name: /edit/i }))
+    fireEvent.click((await screen.findAllByRole('button', { name: /edit/i }))[0])
     expect(await screen.findByLabelText('Name')).toHaveValue('Alpha')
     fireEvent.change(screen.getByLabelText('Name'), { target: { value: 'Changed' } })
 

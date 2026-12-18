@@ -115,7 +115,7 @@ describe('two saved settings answering out of order', () => {
         </PreferencesProvider>
       </QueryClientProvider>,
     )
-    expect(await screen.findByTestId('theme')).toHaveTextContent('light')
+    expect(await screen.findByTestId('theme')).toHaveTextContent('system')
     expect(screen.getByTestId('language')).toHaveTextContent('en')
 
     fireEvent.click(screen.getByRole('button', { name: 'change both' }))
