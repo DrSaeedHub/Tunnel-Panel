@@ -98,6 +98,10 @@ var specifiedKeys = []string{
 	"security.refresh_ttl_days",
 	"security.login_rate_limit_per_minute",
 	"security.login_lockout_minutes",
+	"security.login_ip_attempt_limit",
+	"security.login_ip_window_minutes",
+	"security.login_ip_block_minutes",
+	"security.login_honeypot_usernames",
 	"security.allowed_origins",
 
 	"system.reconcile_interval_seconds",
@@ -395,6 +399,9 @@ func TestDefaultsMatchTheSpecification(t *testing.T) {
 		"security.refresh_ttl_days":            30,
 		"security.login_rate_limit_per_minute": 5,
 		"security.login_lockout_minutes":       15,
+		"security.login_ip_attempt_limit":      5,
+		"security.login_ip_window_minutes":     15,
+		"security.login_ip_block_minutes":      15,
 		"system.reconcile_interval_seconds":    300,
 		"system.audit_retention_days":          90,
 	}

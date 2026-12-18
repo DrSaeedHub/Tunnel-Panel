@@ -827,6 +827,49 @@ func TestRateLimiterResetAndDisable(t *testing.T) {
 	}
 }
 
+func TestLoginFailuresBlockOnlyTheClientIPAfterFiveAttempts(t *testing.T) {
+	ctx, _, store, service := newTestService(t)
+	if _, err := service.Setup(ctx, "operator", testPassword); err != nil {
+		t.Fatalf("creating the operator failed: %v", err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := service.Authenticate(ctx, "missing", "wrong", "192.0.2.10"); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("failed attempt %d returned %v, want invalid credentials", i+1, err)
+		}
+	}
+	if _, err := service.Authenticate(ctx, "operator", testPassword, "192.0.2.10"); !errors.Is(err, ErrIPBlocked) {
+		t.Fatalf("valid credentials from a blocked IP returned %v, want ErrIPBlocked", err)
+	}
+	if _, err := service.Authenticate(ctx, "operator", testPassword, "192.0.2.11"); err != nil {
+		t.Fatalf("valid credentials from another IP returned %v", err)
+	}
+	if got := store.Int("security.login_ip_attempt_limit"); got != 5 {
+		t.Errorf("default IP attempt limit = %d, want 5", got)
+	}
+}
+
+func TestHoneyPotLoginBlocksOnlyTheClientIP(t *testing.T) {
+	ctx, _, store, service := newTestService(t)
+	if _, err := service.Setup(ctx, "operator", testPassword); err != nil {
+		t.Fatalf("creating the operator failed: %v", err)
+	}
+	if _, err := store.Update(ctx, map[string]any{
+		"security.login_honeypot_usernames": []any{"admin", "support"},
+	}, nil); err != nil {
+		t.Fatalf("configuring HoneyPot usernames failed: %v", err)
+	}
+
+	if _, err := service.Authenticate(ctx, "ADMIN", "anything", "198.51.100.20"); !errors.Is(err, ErrHoneyPotAttempt) {
+		t.Fatalf("HoneyPot attempt returned %v, want ErrHoneyPotAttempt", err)
+	}
+	if _, err := service.Authenticate(ctx, "operator", testPassword, "198.51.100.20"); !errors.Is(err, ErrIPBlocked) {
+		t.Fatalf("real login from HoneyPot IP returned %v, want ErrIPBlocked", err)
+	}
+	if _, err := service.Authenticate(ctx, "operator", testPassword, "198.51.100.21"); err != nil {
+		t.Fatalf("real login from another IP returned %v", err)
+	}
+}
+
 // TestConcurrentFailuresAreAllCounted covers A3-011: the failure counter is
 // incremented by the database itself, so parallel attempts against one account
 // cannot each count from the same snapshot and lose increments.

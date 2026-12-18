@@ -28,6 +28,8 @@ import (
 var (
 	ErrInvalidCredentials = errors.New(i18n.N("invalid username or password"))
 	ErrAccountLocked      = errors.New("account is temporarily locked")
+	ErrIPBlocked          = ErrInvalidCredentials
+	ErrHoneyPotAttempt    = errors.New(i18n.N("a HoneyPot username was used"))
 	ErrRateLimited        = errors.New(i18n.N("too many login attempts"))
 	ErrAccountInactive    = errors.New(i18n.N("account is not active"))
 	ErrSetupComplete      = errors.New("setup has already been completed")
@@ -133,6 +135,26 @@ func (s *Service) lockoutDuration() time.Duration {
 	return time.Duration(s.settings.Int("security.login_lockout_minutes")) * time.Minute
 }
 
+func (s *Service) loginIPWindow() time.Duration {
+	return time.Duration(s.settings.Int("security.login_ip_window_minutes")) * time.Minute
+}
+
+func (s *Service) loginIPBlockDuration() time.Duration {
+	return time.Duration(s.settings.Int("security.login_ip_block_minutes")) * time.Minute
+}
+
+func (s *Service) recordIPFailure(clientIP string) bool {
+	if clientIP == "" {
+		return false
+	}
+	limit := int(s.settings.Int("security.login_ip_attempt_limit"))
+	if s.limiter.RecordFailure("ip-block:"+clientIP, limit, s.loginIPWindow()) {
+		s.limiter.Block("ip-block:"+clientIP, s.loginIPBlockDuration())
+		return true
+	}
+	return false
+}
+
 // ValidateUsername applies the username policy.
 func ValidateUsername(username string) error {
 	if !usernameRe.MatchString(username) {
@@ -200,12 +222,26 @@ func (s *Service) Setup(ctx context.Context, username, password string) (*model.
 
 // Authenticate verifies credentials and applies rate limiting and lockout.
 func (s *Service) Authenticate(ctx context.Context, username, password, clientIP string) (*model.AppUser, error) {
+	ipKey := "ip-block:" + clientIP
+	if clientIP != "" && s.limiter.IsBlocked(ipKey) {
+		return nil, ErrIPBlocked
+	}
 	username = strings.TrimSpace(username)
 	limit := s.loginLimit()
 
 	user, err := s.userByUsername(ctx, username)
 	if err != nil && !errors.Is(err, ErrUserNotFound) {
 		return nil, err
+	}
+	if user == nil {
+		for _, honey := range s.settings.StringSlice("security.login_honeypot_usernames") {
+			if strings.EqualFold(username, honey) {
+				if clientIP != "" {
+					s.limiter.Block(ipKey, s.loginIPBlockDuration())
+				}
+				return nil, ErrHoneyPotAttempt
+			}
+		}
 	}
 
 	// The lockout is reported before the rate limit, because a locked account
@@ -238,6 +274,9 @@ func (s *Service) Authenticate(ctx context.Context, username, password, clientIP
 		// Do NOT burn password time for non-existent users — that would allow
 		// DoS via username enumeration. Return identical error to avoid
 		// distinguishing unknown user from wrong password.
+		if s.recordIPFailure(clientIP) {
+			return nil, ErrIPBlocked
+		}
 		return nil, ErrInvalidCredentials
 	}
 
@@ -253,6 +292,9 @@ func (s *Service) Authenticate(ctx context.Context, username, password, clientIP
 		if err := s.recordFailure(ctx, user, limit); err != nil {
 			return nil, err
 		}
+		if s.recordIPFailure(clientIP) {
+			return nil, ErrIPBlocked
+		}
 		return nil, ErrInvalidCredentials
 	}
 	if !user.IsActive {
@@ -263,6 +305,9 @@ func (s *Service) Authenticate(ctx context.Context, username, password, clientIP
 		return nil, err
 	}
 	s.limiter.Reset("user:" + strings.ToLower(username))
+	if clientIP != "" {
+		s.limiter.Reset(ipKey)
+	}
 	return user, nil
 }
 

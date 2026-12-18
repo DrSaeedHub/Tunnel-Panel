@@ -44,16 +44,16 @@ const (
 
 // Categories group settings in the UI.
 const (
-	CategoryTunnel      = "tunnel"
-	CategoryAddressing  = "addressing"
-	CategoryKeepalive   = "keepalive"
-	CategoryMonitor     = "monitor"
-	CategoryDiagnostics = "diagnostics"
-	CategoryMetrics     = "metrics"
-	CategoryRoutes      = "routes"
-	CategoryDisplay     = "display"
-	CategorySecurity    = "security"
-	CategorySystem      = "system"
+	CategoryTunnel        = "tunnel"
+	CategoryAddressing    = "addressing"
+	CategoryKeepalive     = "keepalive"
+	CategoryMonitor       = "monitor"
+	CategoryDiagnostics   = "diagnostics"
+	CategoryMetrics       = "metrics"
+	CategoryRoutes        = "routes"
+	CategoryDisplay       = "display"
+	CategorySecurity      = "security"
+	CategorySystem        = "system"
 	CategoryNotifications = "notifications"
 )
 
@@ -146,6 +146,7 @@ var (
 	languageRe  = regexp.MustCompile(`^[a-z]{2}(-[A-Za-z0-9]{2,8})?$`)
 	tosRe       = regexp.MustCompile(`^(inherit|0x[0-9a-fA-F]{1,2}|[0-9]{1,3})$`)
 	sideLabelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,7}$`)
+	usernameRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	// Interface names are capped at 15 characters by Linux (IFNAMSIZ is 16
 	// including the NUL); §7.1 spells out the full rule.
 	ifNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$`)
@@ -725,6 +726,36 @@ var definitions = []Definition{
 		Constraints: Constraints{Min: f64(1), Max: f64(43200)},
 	},
 	{
+		Key: "security.login_ip_attempt_limit", Type: KindInt, Category: CategorySecurity, Unit: unitAttempts,
+		Label: i18n.N("Failed login attempts per address"),
+		Description: i18n.N("Failed sign-in attempts allowed from one client address in the configured window. " +
+			"Further attempts from that address are refused even with valid credentials."),
+		Default:     int64(5),
+		Constraints: Constraints{Min: f64(1), Max: f64(1000)},
+	},
+	{
+		Key: "security.login_ip_window_minutes", Type: KindInt, Category: CategorySecurity, Unit: unitMinutes,
+		Label:       i18n.N("Failed login counting window"),
+		Description: i18n.N("Time window used to count failed sign-in attempts from one client address."),
+		Default:     int64(15),
+		Constraints: Constraints{Min: f64(1), Max: f64(1440)},
+	},
+	{
+		Key: "security.login_ip_block_minutes", Type: KindInt, Category: CategorySecurity, Unit: unitMinutes,
+		Label:       i18n.N("Client address block duration"),
+		Description: i18n.N("How long an address is refused after exceeding the failed sign-in limit or using a HoneyPot username."),
+		Default:     int64(15),
+		Constraints: Constraints{Min: f64(1), Max: f64(43200)},
+	},
+	{
+		Key: "security.login_honeypot_usernames", Type: KindJSON, Category: CategorySecurity,
+		Label:       i18n.N("HoneyPot usernames"),
+		Description: i18n.N("Comma-free list of decoy usernames. A sign-in attempt using one immediately blocks only that client address."),
+		Default:     []any{},
+		Constraints: Constraints{JsonShape: "array", Pattern: "list of usernames"},
+		validate:    validateHoneyPotUsernames,
+	},
+	{
 		Key: "security.allowed_origins", Type: KindJSON, Category: CategorySecurity,
 		Label: i18n.N("Allowed cross-origin origins"),
 		Description: i18n.N("Cross-origin request origins allowed to call the API, for example " +
@@ -1051,6 +1082,26 @@ func validateAllowedOrigins(ctx context.Context, v any) error {
 		if s != strings.TrimSuffix(s, "/") {
 			return i18n.Errorf(ctx, "entry %d (%q): drop the trailing slash", i, s)
 		}
+	}
+	return nil
+}
+
+func validateHoneyPotUsernames(ctx context.Context, v any) error {
+	list, ok := v.([]any)
+	if !ok {
+		return i18n.Errorf(ctx, "must be a list of usernames")
+	}
+	seen := make(map[string]struct{}, len(list))
+	for i, raw := range list {
+		username, ok := raw.(string)
+		if !ok || !usernameRe.MatchString(username) {
+			return i18n.Errorf(ctx, "entry %d must be a valid username", i)
+		}
+		key := strings.ToLower(username)
+		if _, duplicate := seen[key]; duplicate {
+			return i18n.Errorf(ctx, "entry %d duplicates a username", i)
+		}
+		seen[key] = struct{}{}
 	}
 	return nil
 }
