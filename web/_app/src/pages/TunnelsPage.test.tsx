@@ -112,10 +112,10 @@ describe('the tunnel list rows', () => {
             { tunnel: { tunnel_id: 2, interface_name: 'gre-b-2', tunnel_number: 2, local_endpoint: '203.0.113.30', remote_endpoint: '203.0.113.40', is_enabled: true, apply_status_id: 20, addresses: [], created_date: '2026-08-16T10:00:00.000Z', updated_date: '2026-08-16T10:00:00.000Z', is_deleted: false } },
           ],
           total: 2,
-        } as never
+        }
       }
-      if (path === '/quota') return { quotas: [], total: 0 } as never
-      return {} as never
+      if (path === '/quota') return { quotas: [], total: 0 }
+      return {}
     })
   })
 
