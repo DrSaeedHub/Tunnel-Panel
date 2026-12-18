@@ -37,7 +37,7 @@ import { usePreferences } from '@/providers/PreferencesProvider'
 import { formatMs, hasDisplayName, tunnelLabel } from '@/lib/format'
 import { FORCEABLE_ROUTE_CODES, describeRouteWarning } from '@/lib/routeWarnings'
 import { describeError } from '../ui/feedback'
-import { routeVerificationFailures, routeVerificationPassed } from '@/hooks/useRouteActions'
+import { verificationFailures, verificationPassed } from '@/lib/verification'
 import { Button } from '../ui/button'
 import { Checkbox, Field, Input, Select, SwitchField, TechnicalInput } from '../ui/form'
 import { DisclosurePanel } from '../ui/disclosure'
@@ -268,8 +268,8 @@ export function RouteFormDialog({
     },
     onSuccess: async (result) => {
       // Success is reported only once the backend's read-back agrees.
-      if (!routeVerificationPassed(result.verification)) {
-        const detail = routeVerificationFailures(result.verification).join(' · ')
+      if (!verificationPassed(result.verification)) {
+        const detail = verificationFailures(result.verification).join(' · ')
         toast({
           tone: 'error',
           title: route ? t('routeForm.updatedTitle') : t('routeForm.createdTitle'),

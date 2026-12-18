@@ -120,6 +120,8 @@ function attemptedWithinCooldown(store: MarkStorage, now: number): boolean {
   // A mark that is not a number, or is dated in the future because the clock
   // moved, is treated as spent rather than trusted into a loop.
   if (!Number.isFinite(at)) return true
+  // If the timestamp is in the future (clock skew), don't treat it as a recent attempt.
+  if (at > now + RELOAD_COOLDOWN_MS) return false
   return now - at < RELOAD_COOLDOWN_MS
 }
 

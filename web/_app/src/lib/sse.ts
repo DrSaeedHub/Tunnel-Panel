@@ -137,7 +137,7 @@ export function useEventStream<T = unknown>(path: string, options: Options<T>): 
       source?.close()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, enabled])
+  }, [path, enabled, i18n.language])
 
   return state
 }

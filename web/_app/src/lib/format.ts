@@ -93,6 +93,9 @@ function formatNumber(value: number): string {
 }
 
 const PERSIAN_DIGITS = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '۹']
+const DIGIT_MAP: Record<string, string> = Object.fromEntries(
+  '0123456789'.split('').map((d, i) => [d, PERSIAN_DIGITS[i]])
+)
 
 /**
  * Converts Latin digits to the operator's preferred digit system.
@@ -103,7 +106,7 @@ const PERSIAN_DIGITS = ['۰', '۱', '۲', '۳', '۴', '۵', '۶', '۷', '۸', '�
  */
 export function toDigits(text: string, digits: 'latin' | 'persian'): string {
   if (digits !== 'persian') return text
-  return text.replace(/[0-9]/g, (d) => PERSIAN_DIGITS[Number(d)])
+  return text.replace(/[0-9]/g, (d) => DIGIT_MAP[d])
 }
 
 /** A percentage, with its sign. */

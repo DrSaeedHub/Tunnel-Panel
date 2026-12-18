@@ -10,9 +10,9 @@ import { defaultsFrom, type FormSet, type FormState } from './model'
 
 /** Renders the section against a live form and prints the key values beside it. */
 function Harness() {
-  const [form, setForm] = useState<FormState | null>(() => ({ ...defaultsFrom({}), ikey: 12, okey: 12 }))
+  const [form, setForm] = useState<FormState>(() => ({ ...defaultsFrom({}), ikey: 12, okey: 12 }))
   const set: FormSet = (key, value) =>
-    setForm((current) => (current ? { ...current, [key]: value } : current))
+    setForm((current) => ({ ...current, [key]: value }))
   return (
     <div>
       <output data-testid="ikey">{form.ikey === null ? 'none' : String(form.ikey)}</output>

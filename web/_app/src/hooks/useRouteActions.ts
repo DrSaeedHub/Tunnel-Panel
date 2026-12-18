@@ -11,6 +11,7 @@ import type {
 } from '@/lib/types'
 import { useToast } from '@/providers/ToastProvider'
 import { describeError } from '@/components/ui/feedback'
+import { verificationFailures, verificationPassed } from '@/lib/verification'
 
 export type RouteAction = 'enable' | 'disable' | 'reapply'
 
@@ -57,11 +58,11 @@ export function useRouteActions(): RouteActionState {
       try {
         const result = await api.post<RouteActionResponse>(`/routes/${routeRuleId}/${action}`, {})
 
-        if (!routeVerificationPassed(result.verification)) {
+        if (!verificationPassed(result.verification)) {
           toast({
             tone: 'error',
             title: describeAction(action, name, t),
-            description: routeVerificationFailures(result.verification).join(' · ') || t('errors.title'),
+            description: verificationFailures(result.verification).join(' · ') || t('errors.title'),
           })
           return false
         }
@@ -144,11 +145,11 @@ export function useRouteActions(): RouteActionState {
         const result = await api.post<{ verification: RouteVerifyReport }>('/routes/reorder', {
           route_rule_ids: routeRuleIds,
         })
-        if (!routeVerificationPassed(result.verification)) {
+        if (!verificationPassed(result.verification)) {
           toast({
             tone: 'error',
             title: t('routes.order.title'),
-            description: routeVerificationFailures(result.verification).join(' · '),
+            description: verificationFailures(result.verification).join(' · '),
           })
           return false
         }
@@ -200,27 +201,6 @@ export function useRouteActions(): RouteActionState {
   }, [invalidate, t, toast])
 
   return { pending, bulkPending, run, remove, duplicate, reorder, applyAll }
-}
-
-/**
- * Whether an apply actually succeeded.
- *
- * A skipped check is neither a pass nor a failure — a disabled rule installs
- * nothing, so its rules-present check is skipped rather than failed — and a
- * non-fatal check that failed is reported without failing the operation.
- */
-export function routeVerificationPassed(report: RouteVerifyReport | undefined): boolean {
-  if (!report) return true
-  if (report.ok) return true
-  return !(report.checks ?? []).some((check) => check.fatal && !check.ok && !check.skipped)
-}
-
-export function routeVerificationFailures(report: RouteVerifyReport | undefined): string[] {
-  if (!report) return []
-  if (report.failures?.length) return report.failures
-  return report.checks
-    .filter((check) => check.fatal && !check.ok && !check.skipped)
-    .map((check) => check.detail || check.name)
 }
 
 function describeAction(

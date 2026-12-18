@@ -6,6 +6,7 @@ import { ApiError, api } from '@/lib/api'
 import type { ActionResponse, DeleteReport, VerifyReport } from '@/lib/types'
 import { useToast } from '@/providers/ToastProvider'
 import { describeError } from '@/components/ui/feedback'
+import { verificationFailures, verificationPassed } from '@/lib/verification'
 
 export type TunnelAction = 'up' | 'down' | 'restart' | 'reapply'
 
@@ -143,27 +144,6 @@ export function useTunnelActions(): ActionState {
   )
 
   return { pending, run, remove, setMonitoring }
-}
-
-/**
- * Whether an apply actually succeeded.
- *
- * A skipped check is neither a pass nor a failure and must not be counted as
- * either, and a non-fatal check that failed — peer reachability, which depends
- * on the far end existing yet — is reported without failing the operation.
- */
-export function verificationPassed(report: VerifyReport | undefined): boolean {
-  if (!report) return true
-  if (report.ok) return true
-  return !(report.checks ?? []).some((check) => check.fatal && !check.ok && !check.skipped)
-}
-
-export function verificationFailures(report: VerifyReport | undefined): string[] {
-  if (!report) return []
-  if (report.failures?.length) return report.failures
-  return report.checks
-    .filter((check) => check.fatal && !check.ok && !check.skipped)
-    .map((check) => check.detail || check.name)
 }
 
 function describeAction(

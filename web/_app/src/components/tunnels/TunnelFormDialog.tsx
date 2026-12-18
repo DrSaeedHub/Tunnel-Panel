@@ -20,7 +20,7 @@ import {
 } from '@/lib/types'
 import { useToast } from '@/providers/ToastProvider'
 import { describeError } from '../ui/feedback'
-import { verificationFailures, verificationPassed } from '@/hooks/useTunnelActions'
+import { verificationFailures, verificationPassed } from '@/lib/verification'
 import { Button } from '../ui/button'
 import { Checkbox, Field, Input, Select } from '../ui/form'
 import { DisclosurePanel } from '../ui/disclosure'
@@ -205,7 +205,7 @@ export function TunnelFormDialog({
   const usedKeys = useMemo(() => new Set(keyOwners.keys()), [keyOwners])
 
   const previewQuery = useQuery({
-    queryKey: ['tunnels', 'preview', patch],
+    queryKey: ['tunnels', 'preview', patch ? JSON.stringify(patch) : ''],
     queryFn: () =>
       api.post<PreviewResponse>('/tunnels/preview', {
         ...patch,
@@ -301,7 +301,10 @@ export function TunnelFormDialog({
   }
 
   const set = <K extends keyof FormState>(key: K, value: FormState[K]) =>
-    setForm((current) => (current ? { ...current, [key]: value } : current))
+    setForm((current) => {
+      if (!current) return current
+      return { ...current, [key]: value }
+    })
 
   const tunnelTypes = (capabilitiesQuery.data?.tunnel_types ?? []).filter((type) => type.supported)
   const persistenceOptions = capabilitiesQuery.data?.persistence ?? []

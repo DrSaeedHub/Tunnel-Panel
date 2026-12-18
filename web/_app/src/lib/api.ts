@@ -96,6 +96,8 @@ const CSRF_COOKIE = 'gre_panel_csrf'
 const CSRF_HEADER = 'X-CSRF-Token'
 /** Must match i18n.Header in the Go package internal/i18n. */
 const LANGUAGE_HEADER = 'X-Panel-Language'
+/** Maximum response body size to read (10 MiB). */
+const MAX_RESPONSE_SIZE = 10 * 1024 * 1024
 
 /**
  * The header naming the language this page is showing, for a request made
@@ -145,8 +147,10 @@ const SESSION_PROBES = ['/auth/me', '/auth/login', '/auth/refresh', '/auth/logou
 
 export function buildQuery(query: RequestOptions['query']): string {
   if (!query) return ''
+  const entries = Object.entries(query)
+  if (entries.length === 0) return ''
   const params = new URLSearchParams()
-  for (const [key, value] of Object.entries(query)) {
+  for (const [key, value] of entries) {
     if (value === undefined || value === null || value === '') continue
     params.set(key, String(value))
   }
@@ -181,6 +185,16 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   }
 
   if (response.status === 204) return undefined as T
+
+  const contentLength = response.headers.get('Content-Length')
+  if (contentLength && parseInt(contentLength, 10) > MAX_RESPONSE_SIZE) {
+    throw new ApiError(response.status, {
+      code: 'RESPONSE_TOO_LARGE',
+      message: 'Response exceeds maximum allowed size',
+      field: '',
+      details: {},
+    })
+  }
 
   const text = await response.text()
   const parsed = parseJson(text)
