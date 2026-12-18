@@ -14,8 +14,10 @@ func init() {
 		"account lockout state is invalid": "состояние блокировки учётной записи недействительно",
 		"Trusted reverse proxies":          "Доверенные обратные прокси",
 		"IP addresses or CIDR ranges of reverse proxies allowed to set X-Forwarded-Proto. Empty means forwarded headers are ignored.": "IP-адреса или CIDR-диапазоны обратных прокси, которым разрешено задавать X-Forwarded-Proto. Пустое значение игнорирует forwarded-заголовки.",
-		"must be a list of IP addresses or CIDR ranges": "должен быть список IP-адресов или CIDR-диапазонов",
-		"entry %d must be an IP address or CIDR range":  "элемент %d должен быть IP-адресом или CIDR-диапазоном",
-		"entry %d duplicates a proxy address":           "элемент %d дублирует адрес прокси",
+		"must be a list of IP addresses or CIDR ranges":    "должен быть список IP-адресов или CIDR-диапазонов",
+		"entry %d must be an IP address or CIDR range":     "элемент %d должен быть IP-адресом или CIDR-диапазоном",
+		"entry %d duplicates a proxy address":              "элемент %d дублирует адрес прокси",
+		"Restart the panel to load the restored database.": "Перезапустите панель, чтобы загрузить восстановленную базу данных.",
+		"The restored database is in place, but this panel is still serving the old one. Restart the panel to load it; until then the restore has not taken effect.": "Восстановленная база данных установлена, но панель всё ещё использует старую. Перезапустите панель, чтобы загрузить её; до этого восстановление не применено.",
 	})
 }

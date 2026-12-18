@@ -150,8 +150,16 @@ func TestRestoreWithoutAutomaticRestartRefusesToReportSuccess(t *testing.T) {
 	if strings.Contains(rec.Body.String(), `"restored":true`) {
 		t.Error("the response claims the restore succeeded although the panel still serves the old database")
 	}
-	if env := decodeError(t, rec); env.Error.Code != CodeConflict {
+	env := decodeError(t, rec)
+	if env.Error.Code != CodeConflict {
 		t.Errorf("error code = %q, want %q", env.Error.Code, CodeConflict)
+	}
+	if required, ok := env.Error.Details["restart_required"].(bool); !ok || !required {
+		t.Errorf("restart_required detail = %#v, want true", env.Error.Details["restart_required"])
+	}
+	status := h.server.restoreStatus(ctx)
+	if status["stage"] != string(stageRestartRequired) {
+		t.Fatalf("restore status stage = %v, want %q", status["stage"], stageRestartRequired)
 	}
 
 	// The install itself did happen, and the replaced database is kept.

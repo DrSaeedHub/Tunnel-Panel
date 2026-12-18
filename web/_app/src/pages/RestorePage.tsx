@@ -23,6 +23,7 @@ type Phase =
   | 'verifying'
   | 'installing'
   | 'restarting'
+  | 'restart_required'
   | 'done'
   | 'failed'
 
@@ -32,7 +33,7 @@ interface Counts {
   routes: number
 }
 
-const PHASE_ORDER: Phase[] = ['uploading', 'verifying', 'installing', 'restarting', 'done']
+const PHASE_ORDER: Phase[] = ['uploading', 'verifying', 'installing', 'restarting', 'restart_required', 'done']
 
 export default function RestorePage() {
   const { t } = useTranslation()
@@ -113,15 +114,20 @@ export default function RestorePage() {
       xhr.upload.onload = () => setPhase('verifying')
 
       xhr.onload = () => {
-        let body: { detail?: string; counts?: Counts; restarting?: boolean; error?: { message?: string } } = {}
+        let body: { detail?: string; counts?: Counts; restarting?: boolean; restart_required?: boolean; error?: { message?: string; details?: { restart_required?: boolean } } } = {}
         try {
           body = JSON.parse(xhr.responseText)
         } catch {
           // Falls through to the status check below.
         }
-        if (xhr.status >= 200 && xhr.status < 300) {
+        if (body.error?.details?.restart_required) {
+          setPhase('restart_required')
           if (body.counts) setCounts(body.counts)
-          if (body.restarting) {
+        } else if (xhr.status >= 200 && xhr.status < 300) {
+          if (body.counts) setCounts(body.counts)
+          if (body.restart_required) {
+            setPhase('restart_required')
+          } else if (body.restarting) {
             setPhase('restarting')
             void waitForPanel()
           } else {
@@ -290,6 +296,8 @@ function defaultStepLabel(step: Phase): string {
       return 'Putting it in place'
     case 'restarting':
       return 'Restarting the panel and applying tunnels and rules'
+    case 'restart_required':
+      return 'Restart the panel manually to apply the restored database'
     case 'done':
       return 'Done — opening the panel'
     default:

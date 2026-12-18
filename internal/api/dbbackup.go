@@ -185,11 +185,12 @@ func (s *Server) handleBackupDownload(w http.ResponseWriter, r *http.Request) {
 type restoreStage string
 
 const (
-	stageVerifying  restoreStage = "verifying"
-	stageInstalling restoreStage = "installing"
-	stageRestarting restoreStage = "restarting"
-	stageDone       restoreStage = "done"
-	stageFailed     restoreStage = "failed"
+	stageVerifying       restoreStage = "verifying"
+	stageInstalling      restoreStage = "installing"
+	stageRestarting      restoreStage = "restarting"
+	stageRestartRequired restoreStage = "restart_required"
+	stageDone            restoreStage = "done"
+	stageFailed          restoreStage = "failed"
 )
 
 type restoreState struct {
@@ -209,7 +210,7 @@ func (rs *restoreState) set(stage restoreStage, message string) {
 	defer rs.mu.Unlock()
 	rs.Stage = stage
 	rs.Message = message
-	if stage == stageDone || stage == stageFailed {
+	if stage == stageDone || stage == stageFailed || stage == stageRestartRequired {
 		rs.Finished = time.Now()
 	}
 }
@@ -376,11 +377,11 @@ func (s *Server) handleRestoreUpload(w http.ResponseWriter, r *http.Request) {
 	// taken effect and must not be reported as successful (CR-004, A3-003).
 	restarting := s.underSystemd && s.restart != nil
 	if !restarting {
-		state.set(stageRestarting, i18n.N("Restart the panel to load the restored database."))
+		state.set(stageRestartRequired, i18n.N("Restart the panel to load the restored database."))
 		writeError(w, http.StatusConflict, CodeConflict,
 			i18n.T(r.Context(), "The restored database is in place, but this panel is still serving "+
 				"the old one. Restart the panel to load it; until then the restore has not taken effect."),
-			"", nil)
+			"", map[string]any{"restart_required": true})
 		return
 	}
 
