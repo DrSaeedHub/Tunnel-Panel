@@ -16,6 +16,7 @@ import { Badge, describeError } from '../ui/feedback'
 import { Technical } from '../ui/technical'
 
 const MIN_PASSWORD_LENGTH = 1
+const RECOMMENDED_PASSWORD_LENGTH = 12
 
 export function AccountSection() {
   const { t } = useTranslation()
@@ -84,7 +85,11 @@ export function AccountSection() {
               />
             )}
           </Field>
-          <Field label={t('settings.account.newPassword')} error={errors['new_password']}>
+          <Field
+            label={t('settings.account.newPassword')}
+            description={t('setup.passwordHint', { count: RECOMMENDED_PASSWORD_LENGTH })}
+            error={errors['new_password']}
+          >
             {(props) => (
               <Input
                 {...props}
