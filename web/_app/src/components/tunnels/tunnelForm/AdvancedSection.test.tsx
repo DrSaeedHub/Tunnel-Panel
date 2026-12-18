@@ -2,6 +2,7 @@
 // They follow the vitest + testing-library style of the suite and are meant
 // to be run once a Node environment is available (`npx vitest run src/components/tunnels`).
 import { afterEach, describe, expect, it } from 'vitest'
+import { useState } from 'react'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
 
 import { AdvancedSection } from './AdvancedSection'
@@ -9,19 +10,20 @@ import { defaultsFrom, type FormSet, type FormState } from './model'
 
 /** Renders the section against a live form and prints the key values beside it. */
 function Harness() {
-  // Use a ref-like pattern to avoid TypeScript narrowing the state type
-  const formRef = { current: { ...defaultsFrom({}), ikey: 12, okey: 12 } as FormState }
-  const setForm = (value: FormState | null | ((prev: FormState | null) => FormState | null)) => {
-    formRef.current = typeof value === 'function' ? value(formRef.current)! : value!
-  }
+  // Use real React state so the component re-renders on changes.
+  // The component's setForm expects FormState | null, so we use that type,
+  // but initialize with a non-null value that the test never changes to null.
+  const [form, setForm] = useState<FormState | null>(() => ({ ...defaultsFrom({}), ikey: 12, okey: 12 }))
   const set: FormSet = (key, value) =>
     setForm((current) => (current ? { ...current, [key]: value } : current))
+  // form is initialized non-null and never set to null in this test
+  const currentForm = form!
   return (
     <div>
-      <output data-testid="ikey">{formRef.current.ikey === null ? 'none' : String(formRef.current.ikey)}</output>
-      <output data-testid="okey">{formRef.current.okey === null ? 'none' : String(formRef.current.okey)}</output>
+      <output data-testid="ikey">{currentForm.ikey === null ? 'none' : String(currentForm.ikey)}</output>
+      <output data-testid="okey">{currentForm.okey === null ? 'none' : String(currentForm.okey)}</output>
       <AdvancedSection
-        form={formRef.current}
+        form={currentForm}
         set={set}
         setForm={setForm}
         fieldErrors={{}}
