@@ -209,7 +209,7 @@ func run() error {
 	// What the panel says with no request behind it -- a monitor's reason, a
 	// background apply's error -- is said in the language the operator chose.
 	i18n.SetPanelLanguage(func() string { return store.String("display.language") })
-	authService, err := auth.NewService(startupCtx, database, store, signer)
+	authService, err := auth.NewService(startupCtx, database, store, signer, log)
 	if err != nil {
 		return err
 	}

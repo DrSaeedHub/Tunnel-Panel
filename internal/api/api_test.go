@@ -114,7 +114,7 @@ func newHarnessWith(t *testing.T, webPath string, adjust func(*Deps)) *harness {
 	if err != nil {
 		t.Fatalf("creating the signer failed: %v", err)
 	}
-	authService, err := auth.NewService(ctx, database, store, signer)
+	authService, err := auth.NewService(ctx, database, store, signer, slog.Default())
 	if err != nil {
 		t.Fatalf("creating the auth service failed: %v", err)
 	}

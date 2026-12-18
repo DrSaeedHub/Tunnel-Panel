@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"fmt"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"strings"
@@ -60,7 +61,7 @@ func seedPanelDatabase(t *testing.T, dbPath, username, password string) *db.DB {
 	if err != nil {
 		t.Fatalf("signer: %v", err)
 	}
-	service, err := auth.NewService(ctx, database, store, signer)
+	service, err := auth.NewService(ctx, database, store, signer, slog.Default())
 	if err != nil {
 		t.Fatalf("auth service: %v", err)
 	}

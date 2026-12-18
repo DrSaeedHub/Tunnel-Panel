@@ -18,6 +18,46 @@ import (
 	"github.com/drs/gre-panel/internal/i18n"
 )
 
+// netlinkErr maps common kernel/netlink errors to human-readable messages.
+func netlinkErr(ctx context.Context, operation string, err error) error {
+	if err == nil {
+		return nil
+	}
+	var unixErr unix.Errno
+	if errors.As(err, &unixErr) {
+		switch unixErr {
+		case unix.EINVAL:
+			return i18n.Errorf(ctx, "%s: invalid argument (MTU too large, key out of range, or unsupported attribute)", operation)
+		case unix.ENOSPC:
+			return i18n.Errorf(ctx, "%s: no space left (too many tunnels or routing table full)", operation)
+		case unix.ENOBUFS:
+			return i18n.Errorf(ctx, "%s: kernel buffer space exhausted", operation)
+		case unix.EPERM:
+			return i18n.Errorf(ctx, "%s: permission denied (need CAP_NET_ADMIN)", operation)
+		case unix.EEXIST:
+			return i18n.Errorf(ctx, "%s: already exists", operation)
+		case unix.ENODEV:
+			return i18n.Errorf(ctx, "%s: no such device", operation)
+		case unix.ENOENT:
+			return i18n.Errorf(ctx, "%s: not found", operation)
+		case unix.EADDRNOTAVAIL:
+			return i18n.Errorf(ctx, "%s: address not available", operation)
+		case unix.EADDRINUSE:
+			return i18n.Errorf(ctx, "%s: address already in use", operation)
+		case unix.EOPNOTSUPP:
+			return i18n.Errorf(ctx, "%s: operation not supported (kernel module missing or kernel too old)", operation)
+		case unix.EPROTO:
+			return i18n.Errorf(ctx, "%s: protocol error", operation)
+		}
+	}
+	// Check for netlink.LinkNotFoundError
+	var notFound netlink.LinkNotFoundError
+	if errors.As(err, &notFound) {
+		return i18n.Errorf(ctx, "%s: interface not found", operation)
+	}
+	return i18n.Errorf(ctx, "%s: %w", operation, err)
+}
+
 // Netlink is the primary LinkManager (§8.1). It talks to the kernel directly,
 // so it spawns no process, returns typed errors, and cannot be confused by a
 // change in the output format of a command.
@@ -177,7 +217,7 @@ func (n *Netlink) Create(ctx context.Context, spec TunnelSpec) error {
 		if errors.Is(err, unix.EEXIST) {
 			return fmt.Errorf("%w: %s", ErrExists, spec.Name)
 		}
-		return i18n.Errorf(ctx, "creating %s: %w", spec.Name, err)
+		return netlinkErr(ctx, "creating "+spec.Name, err)
 	}
 	return nil
 }
@@ -248,11 +288,11 @@ func (n *Netlink) Delete(ctx context.Context, name string) error {
 		if isLinkNotFound(err) {
 			return nil // already gone, which is the requested end state
 		}
-		return i18n.Errorf(ctx, "looking up %s: %w", name, err)
+		return netlinkErr(ctx, "looking up "+name, err)
 	}
 	trace(ctx, "LinkDel "+name, nil)
 	if err := netlink.LinkDel(l); err != nil {
-		return i18n.Errorf(ctx, "deleting %s: %w", name, err)
+		return netlinkErr(ctx, "deleting "+name, err)
 	}
 	return nil
 }
@@ -264,7 +304,7 @@ func (n *Netlink) SetMTU(ctx context.Context, name string, mtu int) error {
 	}
 	trace(ctx, fmt.Sprintf("LinkSetMTU %s %d", name, mtu), nil)
 	if err := netlink.LinkSetMTU(l, mtu); err != nil {
-		return i18n.Errorf(ctx, "setting the MTU of %s to %d: %w", name, mtu, err)
+		return netlinkErr(ctx, fmt.Sprintf("setting the MTU of %s to %d", name, mtu), err)
 	}
 	return nil
 }
@@ -276,7 +316,7 @@ func (n *Netlink) SetTxQueueLength(ctx context.Context, name string, length int)
 	}
 	trace(ctx, fmt.Sprintf("LinkSetTxQLen %s %d", name, length), nil)
 	if err := netlink.LinkSetTxQLen(l, length); err != nil {
-		return i18n.Errorf(ctx, "setting the transmit queue length of %s: %w", name, err)
+		return netlinkErr(ctx, fmt.Sprintf("setting the transmit queue length of %s", name), err)
 	}
 	return nil
 }
@@ -288,7 +328,7 @@ func (n *Netlink) SetUp(ctx context.Context, name string) error {
 	}
 	trace(ctx, "LinkSetUp "+name, nil)
 	if err := netlink.LinkSetUp(l); err != nil {
-		return i18n.Errorf(ctx, "bringing %s up: %w", name, err)
+		return netlinkErr(ctx, "bringing "+name+" up", err)
 	}
 	return nil
 }
@@ -300,7 +340,7 @@ func (n *Netlink) SetDown(ctx context.Context, name string) error {
 	}
 	trace(ctx, "LinkSetDown "+name, nil)
 	if err := netlink.LinkSetDown(l); err != nil {
-		return i18n.Errorf(ctx, "bringing %s down: %w", name, err)
+		return netlinkErr(ctx, "bringing "+name+" down", err)
 	}
 	return nil
 }
@@ -319,7 +359,7 @@ func (n *Netlink) AddAddress(ctx context.Context, name string, addr Address) err
 		if errors.Is(err, unix.EEXIST) {
 			return i18n.Errorf(ctx, "%w: %s already has %s", ErrExists, name, addr)
 		}
-		return i18n.Errorf(ctx, "adding %s to %s: %w", addr, name, err)
+		return netlinkErr(ctx, fmt.Sprintf("adding %s to %s", addr, name), err)
 	}
 	return nil
 }
@@ -330,7 +370,7 @@ func (n *Netlink) RemoveAddress(ctx context.Context, name string, addr Address) 
 		if isLinkNotFound(err) {
 			return nil
 		}
-		return i18n.Errorf(ctx, "looking up %s: %w", name, err)
+		return netlinkErr(ctx, "looking up "+name, err)
 	}
 	na, err := toNetlinkAddr(ctx, addr)
 	if err != nil {
@@ -341,7 +381,7 @@ func (n *Netlink) RemoveAddress(ctx context.Context, name string, addr Address) 
 		if errors.Is(err, unix.EADDRNOTAVAIL) || errors.Is(err, unix.ENOENT) {
 			return nil
 		}
-		return i18n.Errorf(ctx, "removing %s from %s: %w", addr, name, err)
+		return netlinkErr(ctx, fmt.Sprintf("removing %s from %s", addr, name), err)
 	}
 	return nil
 }
@@ -375,7 +415,7 @@ func (n *Netlink) byName(ctx context.Context, name string) (netlink.Link, error)
 		if isLinkNotFound(err) {
 			return nil, fmt.Errorf("%w: %s", ErrNotFound, name)
 		}
-		return nil, i18n.Errorf(ctx, "looking up %s: %w", name, err)
+		return nil, netlinkErr(ctx, "looking up "+name, err)
 	}
 	return l, nil
 }

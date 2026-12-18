@@ -347,7 +347,7 @@ func needsRestart(current, next Config) bool {
 // (§10.3).
 func (s *Supervisor) startProber(ctx context.Context, cfg Config) {
 	probeCtx, cancel := context.WithCancel(ctx)
-	p := newProber(cfg, s.dialer, s.hub, s, s.aggregator, s.peer)
+	p := newProber(cfg, s.dialer, s.hub, s, s.aggregator, s.peer, s.log)
 	w := &worker{prober: p, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
 
 	s.mu.Lock()

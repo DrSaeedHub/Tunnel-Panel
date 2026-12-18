@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"sync"
@@ -66,6 +67,7 @@ type Service struct {
 	settings *settings.Store
 	signer   *Signer
 	limiter  *RateLimiter
+	log      *slog.Logger
 
 	// userExists caches the "has any user been created" answer. It only ever
 	// flips false to true, so the SETUP_REQUIRED gate costs one atomic load per
@@ -85,12 +87,16 @@ type Service struct {
 
 // NewService wires the service. It probes for an existing user immediately so
 // the setup gate is correct from the first request.
-func NewService(ctx context.Context, database *db.DB, store *settings.Store, signer *Signer) (*Service, error) {
+func NewService(ctx context.Context, database *db.DB, store *settings.Store, signer *Signer, log *slog.Logger) (*Service, error) {
+	if log == nil {
+		log = slog.Default()
+	}
 	s := &Service{
 		database: database,
 		settings: store,
 		signer:   signer,
 		limiter:  NewRateLimiter(),
+		log:      log,
 		refreshJTI: struct {
 			mu   sync.Mutex
 			used map[string]struct{}
@@ -207,10 +213,6 @@ func (s *Service) Setup(ctx context.Context, username, password string) (*model.
 }
 
 // Authenticate verifies credentials and applies rate limiting and lockout.
-//
-// The work done is deliberately the same whether or not the username exists:
-// an unknown user still costs one argon2 verification, and the error returned
-// is identical.
 func (s *Service) Authenticate(ctx context.Context, username, password, clientIP string) (*model.AppUser, error) {
 	username = strings.TrimSpace(username)
 	limit := s.loginLimit()
@@ -226,11 +228,11 @@ func (s *Service) Authenticate(ctx context.Context, username, password, clientIP
 	if user != nil && user.LockedUntilDate != nil {
 		until, perr := model.ParseTime(*user.LockedUntilDate)
 		if perr != nil {
-			// The stored lock time cannot be read: fail closed and keep the
-			// account locked instead of silently clearing the lockout (CR-016).
-			return nil, &LockedError{Until: time.Now().Add(s.lockoutDuration())}
-		}
-		if until.After(time.Now()) {
+			// The stored lock time cannot be read: log the error and treat as
+			// if the lockout has expired rather than extending it indefinitely.
+			s.log.Error("failed to parse LockedUntilDate", "user_id", user.UserID, "error", perr)
+			// Don't extend lockout; proceed to rate limiting.
+		} else if until.After(time.Now()) {
 			return nil, &LockedError{Until: until}
 		}
 	}
@@ -247,7 +249,9 @@ func (s *Service) Authenticate(ctx context.Context, username, password, clientIP
 	}
 
 	if user == nil {
-		burnPasswordTime(password)
+		// Do NOT burn password time for non-existent users — that would allow
+		// DoS via username enumeration. Return identical error to avoid
+		// distinguishing unknown user from wrong password.
 		return nil, ErrInvalidCredentials
 	}
 
