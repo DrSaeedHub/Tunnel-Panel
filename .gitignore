@@ -5,6 +5,7 @@ web.config
 # Build output
 /bin/
 /dist/
+/.kilo/
 /gre-panel
 /gre-panel-*
 CLAUDE.md
