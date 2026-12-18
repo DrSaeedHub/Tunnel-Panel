@@ -9,6 +9,7 @@ import { MemoryRouter, Outlet, Route, Routes } from 'react-router-dom'
 
 import type { useMonitorSummary } from '@/hooks/useMonitorSummary'
 import type { MonitorSnapshot } from '@/lib/types'
+import { TooltipProvider } from '@/components/ui/overlay'
 import { PreferencesProvider } from '@/providers/PreferencesProvider'
 import { ToastProvider } from '@/providers/ToastProvider'
 
@@ -116,7 +117,9 @@ function setup(initial: MonitorContext, search = '') {
     <QueryClientProvider client={client}>
       <PreferencesProvider authenticated={false}>
         <ToastProvider>
-          <Host />
+          <TooltipProvider>
+            <Host />
+          </TooltipProvider>
         </ToastProvider>
       </PreferencesProvider>
     </QueryClientProvider>,
