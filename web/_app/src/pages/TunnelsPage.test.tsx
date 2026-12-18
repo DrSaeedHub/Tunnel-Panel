@@ -21,7 +21,7 @@ vi.mock('@/lib/api', async () => {
 })
 
 const { api } = await import('@/lib/api')
-const { TunnelsPage } = await import('./TunnelsPage')
+const { default: TunnelsPage } = await import('./TunnelsPage')
 
 afterEach(() => {
   cleanup()
