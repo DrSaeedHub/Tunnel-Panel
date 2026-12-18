@@ -219,7 +219,12 @@ describe('the moving dialog links', () => {
     const { container } = mount()
     fireEvent.change(await screen.findByDisplayValue('8443'), { target: { value: '9000' } })
     fireEvent.click(screen.getByRole('button', { name: /move the panel/i }))
-    const dialog = await screen.findByRole('dialog')
+    await screen.findByRole('dialog')
+    fireEvent.click(screen.getByRole('button', { name: /move it/i }))
+    await waitFor(() => {
+      expect(screen.getByRole('dialog').textContent).toContain('javascript:alert(1)')
+    })
+    const dialog = screen.getByRole('dialog')
 
     expect(dialog.textContent).toContain('javascript:alert(1)')
     expect(dialog.textContent).toContain('data:text/html,bad')

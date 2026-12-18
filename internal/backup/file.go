@@ -123,11 +123,8 @@ func Verify(ctx context.Context, path string) error {
 	if err != nil {
 		return i18n.Errorf(ctx, "reading the uploaded database's schema version: %w", err)
 	}
-	// Require exact schema version match. The schema uses CREATE TABLE IF NOT EXISTS
-	// for forward compatibility, but restoring an older version would be missing
-	// columns/tables added in later versions, causing runtime errors.
-	if ver != db.SchemaVersion {
-		return i18n.Errorf(ctx, "backup schema version %d does not match current version %d; cannot restore", ver, db.SchemaVersion)
+	if ver > db.SchemaVersion {
+		return i18n.Errorf(ctx, "this backup was made by a newer panel version (%d), but this build is %d; update the panel first", ver, db.SchemaVersion)
 	}
 
 	return nil

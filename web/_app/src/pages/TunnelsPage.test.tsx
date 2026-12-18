@@ -30,6 +30,35 @@ afterEach(() => {
 
 type MonitorContext = ReturnType<typeof useMonitorSummary>
 
+function tunnel(id: number, name: string) {
+  return {
+    tunnel: {
+      tunnel_id: id,
+      tunnel_type_id: 10,
+      tunnel_side_id: 10,
+      persistence_type_id: 10,
+      interface_name: name,
+      display_name: null,
+      tunnel_number: id,
+      local_endpoint: '203.0.113.10',
+      remote_endpoint: '203.0.113.20',
+      bind_device: null,
+      ttl: 255,
+      tos: 'inherit',
+      mtu: 1472,
+      ikey: null,
+      okey: null,
+      is_enabled: true,
+      apply_status_id: 20,
+      addresses: [],
+      created_date: '2026-08-16T10:00:00.000Z',
+      updated_date: '2026-08-16T10:00:00.000Z',
+      is_deleted: false,
+    },
+    observed: null,
+  }
+}
+
 function snapshot(id: number, monitorStateId: number): MonitorSnapshot {
   return {
     tunnel_id: id,
@@ -108,13 +137,19 @@ describe('the tunnel list rows', () => {
       if (path === '/tunnels') {
         return {
           tunnels: [
-            { tunnel: { tunnel_id: 1, interface_name: 'gre-a-1', tunnel_number: 1, local_endpoint: '203.0.113.10', remote_endpoint: '203.0.113.20', is_enabled: true, apply_status_id: 20, addresses: [], created_date: '2026-08-16T10:00:00.000Z', updated_date: '2026-08-16T10:00:00.000Z', is_deleted: false } },
-            { tunnel: { tunnel_id: 2, interface_name: 'gre-b-2', tunnel_number: 2, local_endpoint: '203.0.113.30', remote_endpoint: '203.0.113.40', is_enabled: true, apply_status_id: 20, addresses: [], created_date: '2026-08-16T10:00:00.000Z', updated_date: '2026-08-16T10:00:00.000Z', is_deleted: false } },
+            { ...tunnel(1, 'gre-a-1'), observed: null },
+            { ...tunnel(2, 'gre-b-2'), observed: null },
           ],
           total: 2,
+          limit: 100,
+          offset: 0,
         }
       }
       if (path === '/quota') return { quotas: [], total: 0 }
+      if (path === '/settings') return { settings: {} }
+      if (path === '/system/capabilities') return { tunnel_types: [], persistence: [] }
+      if (path === '/pools') return { pools: [] }
+      if (path === '/system/interfaces') return { interfaces: [] }
       return {}
     })
   })

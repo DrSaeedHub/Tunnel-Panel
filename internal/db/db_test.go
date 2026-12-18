@@ -78,7 +78,7 @@ func TestEveryTableAndIndexExists(t *testing.T) {
 	ctx, _, d := openTemp(t)
 
 	wantTables := []string{
-		"SchemaVersion", "AppUser", "AddressPool", "Tunnel", "TunnelAddress",
+		"SchemaVersion", "AppUser", "AuthSession", "AddressPool", "Tunnel", "TunnelAddress",
 		"MonitorSample", "MonitorEvent", "DiagnosticRun", "InterfaceTrafficCounter",
 		"AppSetting", "AuditLog",
 		"RouteRule", "RouteDestination", "RouteAllowedSource",

@@ -8,7 +8,6 @@ import (
 	"log/slog"
 	"regexp"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -36,11 +35,6 @@ var (
 	ErrUserNotFound       = errors.New("user not found")
 	ErrInvalidUsername    = errors.New(i18n.N("username must be 1-64 characters from A-Z a-z 0-9 . _ - and " +
 		"start with a letter or digit"))
-
-	// ErrRefreshTokenReused is returned when a refresh token's JTI is
-	// presented more than once: a refresh token may be redeemed exactly once
-	// and is then rotated away (CR-014, CR-017).
-	ErrRefreshTokenReused = errors.New("refresh token was already used")
 )
 
 // usernameRe allows one character upwards. The floor was three, which refused
@@ -68,26 +62,21 @@ type Service struct {
 	signer   *Signer
 	limiter  *RateLimiter
 	log      *slog.Logger
+	sessions *sessionStore
 
 	// userExists caches the "has any user been created" answer. It only ever
 	// flips false to true, so the SETUP_REQUIRED gate costs one atomic load per
 	// request once setup is done, instead of a query.
 	userExists atomic.Bool
-
-	// refreshJTI records refresh-token JTIs that have been redeemed, so a
-	// refresh token can be used exactly once (rotation + replay detection).
-	// It lives in memory: a restarted panel issues fresh tokens, so a
-	// persisted store is outside this package's scope. A JTI already redeemed
-	// is rejected on every later attempt.
-	refreshJTI struct {
-		mu   sync.Mutex
-		used map[string]struct{}
-	}
 }
 
 // NewService wires the service. It probes for an existing user immediately so
 // the setup gate is correct from the first request.
-func NewService(ctx context.Context, database *db.DB, store *settings.Store, signer *Signer, log *slog.Logger) (*Service, error) {
+func NewService(ctx context.Context, database *db.DB, store *settings.Store, signer *Signer, logs ...*slog.Logger) (*Service, error) {
+	var log *slog.Logger
+	if len(logs) > 0 {
+		log = logs[0]
+	}
 	if log == nil {
 		log = slog.Default()
 	}
@@ -97,10 +86,7 @@ func NewService(ctx context.Context, database *db.DB, store *settings.Store, sig
 		signer:   signer,
 		limiter:  NewRateLimiter(),
 		log:      log,
-		refreshJTI: struct {
-			mu   sync.Mutex
-			used map[string]struct{}
-		}{used: make(map[string]struct{})},
+		sessions: newSessionStore(database),
 	}
 	if _, err := s.HasUser(ctx); err != nil {
 		return nil, err
@@ -284,22 +270,44 @@ func (s *Service) Authenticate(ctx context.Context, username, password, clientIP
 // reaches the configured threshold.
 func (s *Service) recordFailure(ctx context.Context, user *model.AppUser, threshold int) error {
 	now := model.NowUTC()
-	failures := user.FailedLoginCount + 1
+	tx, err := s.database.Write.BeginTx(ctx, nil)
+	if err != nil {
+		return i18n.Errorf(ctx, "beginning the failed-login transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
 
-	if threshold > 0 && failures >= threshold {
+	var failures int
+	if err := tx.QueryRowContext(ctx,
+		`UPDATE AppUser
+		   SET FailedLoginCount = CASE
+		         WHEN ? > 0 AND FailedLoginCount + 1 > ? THEN ?
+		         ELSE FailedLoginCount + 1
+		       END,
+		       UpdatedDate = ?
+		 WHERE UserID = ?
+		 RETURNING FailedLoginCount`,
+		threshold, threshold, threshold, now, user.UserID).Scan(&failures); err != nil {
+		return i18n.Errorf(ctx, "recording failed login: %w", err)
+	}
+
+	lock := threshold > 0 && failures >= threshold
+	if lock {
+		var active int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM AppUser WHERE IsDeleted = 0 AND IsActive = 1`).Scan(&active); err != nil {
+			return i18n.Errorf(ctx, "counting active accounts: %w", err)
+		}
+		lock = active > 1
+	}
+	if lock {
 		until := model.FormatTime(time.Now().Add(s.lockoutDuration()))
-		_, err := s.database.Write.ExecContext(ctx,
+		if _, err := tx.ExecContext(ctx,
 			`UPDATE AppUser SET FailedLoginCount = 0, LockedUntilDate = ?, UpdatedDate = ?
-			 WHERE UserID = ?`, until, now, user.UserID)
-		if err != nil {
+			 WHERE UserID = ?`, until, now, user.UserID); err != nil {
 			return i18n.Errorf(ctx, "locking account: %w", err)
 		}
-		return nil
 	}
-	_, err := s.database.Write.ExecContext(ctx,
-		`UPDATE AppUser SET FailedLoginCount = ?, UpdatedDate = ? WHERE UserID = ?`,
-		failures, now, user.UserID)
-	if err != nil {
+	if err := tx.Commit(); err != nil {
 		return i18n.Errorf(ctx, "recording failed login: %w", err)
 	}
 	return nil
@@ -318,51 +326,42 @@ func (s *Service) recordSuccess(ctx context.Context, user *model.AppUser) error 
 	return nil
 }
 
-// IssueSession mints an access and a refresh token for a user.
-func (s *Service) IssueSession(user *model.AppUser) (access string, accessExpiry time.Time, refresh string, refreshExpiry time.Time, err error) {
+// IssueSession mints an access token and starts a durable refresh-token family.
+func (s *Service) IssueSession(user *model.AppUser, contexts ...context.Context) (access string, accessExpiry time.Time, refresh string, refreshExpiry time.Time, err error) {
+	ctx := context.Background()
+	if len(contexts) > 0 && contexts[0] != nil {
+		ctx = contexts[0]
+	}
+	ref, err := s.sessions.create(ctx, s.absoluteSessionTTL())
+	if err != nil {
+		return "", time.Time{}, "", time.Time{}, err
+	}
 	access, accessExpiry, err = s.signer.Issue(user.UserID, user.Username, user.TokenVersion, UseAccess, s.AccessTTL())
 	if err != nil {
 		return "", time.Time{}, "", time.Time{}, err
 	}
-	refresh, refreshExpiry, err = s.signer.Issue(user.UserID, user.Username, user.TokenVersion, UseRefresh, s.RefreshTTL())
+	refresh, refreshExpiry, err = s.signer.IssueInSession(user.UserID, user.Username, user.TokenVersion,
+		UseRefresh, s.refreshTTLWithin(ref.AbsoluteExpiry), ref)
 	if err != nil {
 		return "", time.Time{}, "", time.Time{}, err
 	}
 	return access, accessExpiry, refresh, refreshExpiry, nil
 }
 
-// RotateRefresh redeems a refresh token exactly once and issues a new access
-// and refresh token pair in its place (token rotation, CR-014). The redeemed
-// JTI is recorded so presenting the same refresh token again is refused
-// (replay detection, CR-017). All other validation matches ResolveToken.
-func (s *Service) RotateRefresh(ctx context.Context, raw string) (access string, accessExpiry time.Time, refresh string, refreshExpiry time.Time, err error) {
-	claims, err := s.signer.Parse(raw, UseRefresh)
-	if err != nil {
-		return "", time.Time{}, "", time.Time{}, err
+func (s *Service) absoluteSessionTTL() time.Duration {
+	ttl := 2 * s.RefreshTTL()
+	if ttl <= 0 {
+		ttl = 2 * time.Hour
 	}
-	user, err := s.UserByID(ctx, claims.UserID())
-	if err != nil {
-		if errors.Is(err, ErrUserNotFound) {
-			return "", time.Time{}, "", time.Time{}, ErrTokenInvalid
-		}
-		return "", time.Time{}, "", time.Time{}, err
-	}
-	if user.TokenVersion != claims.TokenVersion {
-		return "", time.Time{}, "", time.Time{}, ErrTokenSuperseded
-	}
-	if !user.IsActive {
-		return "", time.Time{}, "", time.Time{}, ErrAccountInactive
-	}
+	return ttl
+}
 
-	s.refreshJTI.mu.Lock()
-	if _, seen := s.refreshJTI.used[claims.ID]; seen {
-		s.refreshJTI.mu.Unlock()
-		return "", time.Time{}, "", time.Time{}, ErrRefreshTokenReused
+func (s *Service) refreshTTLWithin(absolute time.Time) time.Duration {
+	ttl := s.RefreshTTL()
+	if until := time.Until(absolute); until < ttl {
+		ttl = until
 	}
-	s.refreshJTI.used[claims.ID] = struct{}{}
-	s.refreshJTI.mu.Unlock()
-
-	return s.IssueSession(user)
+	return ttl
 }
 
 // ResolveToken verifies a token and returns the user it belongs to, rejecting
@@ -436,6 +435,79 @@ func (s *Service) ChangeUsername(ctx context.Context, userID int64, username str
 		`UPDATE AppUser SET Username = ?, UpdatedDate = ? WHERE UserID = ?`,
 		username, model.NowUTC(), userID); err != nil {
 		return nil, fmt.Errorf("changing username: %w", err)
+	}
+	return s.UserByID(ctx, userID)
+}
+
+// UpdateAccount atomically applies a username change, password change, or both.
+// Password validation happens before either database update, so an invalid
+// password cannot leave only the username changed.
+func (s *Service) UpdateAccount(ctx context.Context, userID int64, currentPassword string,
+	newUsername, newPassword *string) (*model.AppUser, error) {
+	if newUsername == nil && newPassword == nil {
+		return nil, errors.New("no account change was requested")
+	}
+	user, err := s.UserByID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	valid, err := VerifyPassword(user.PasswordHash, currentPassword)
+	if err != nil {
+		return nil, fmt.Errorf("verifying current password: %w", err)
+	}
+	if !valid {
+		return nil, ErrInvalidCredentials
+	}
+
+	username := user.Username
+	if newUsername != nil {
+		username = strings.TrimSpace(*newUsername)
+		if err := ValidateUsername(username); err != nil {
+			return nil, err
+		}
+	}
+	var passwordHash string
+	if newPassword != nil {
+		if err := ValidatePassword(*newPassword, username); err != nil {
+			return nil, err
+		}
+		passwordHash, err = HashPassword(*newPassword)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	tx, err := s.database.Write.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("beginning account update transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
+
+	if newUsername != nil {
+		var existingID int64
+		err := tx.QueryRowContext(ctx,
+			`SELECT UserID FROM AppUser WHERE Username = ? AND IsDeleted = 0`, username).Scan(&existingID)
+		switch {
+		case err == nil && existingID != userID:
+			return nil, ErrUsernameTaken
+		case err != nil && !errors.Is(err, sql.ErrNoRows):
+			return nil, fmt.Errorf("checking for an existing username: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE AppUser SET Username = ?, UpdatedDate = ? WHERE UserID = ?`,
+			username, model.NowUTC(), userID); err != nil {
+			return nil, fmt.Errorf("changing username: %w", err)
+		}
+	}
+	if newPassword != nil {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE AppUser SET PasswordHash = ?, TokenVersion = TokenVersion + 1, UpdatedDate = ? WHERE UserID = ?`,
+			passwordHash, model.NowUTC(), userID); err != nil {
+			return nil, fmt.Errorf("changing password: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("committing account update: %w", err)
 	}
 	return s.UserByID(ctx, userID)
 }

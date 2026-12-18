@@ -242,7 +242,9 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	// exchanging for the rest of its absolute lifetime unless it is revoked
 	// here (A3-006).
 	if refresh := auth.CookieValue(r, auth.CookieRefresh); refresh != "" {
-		s.auth.RevokeRefresh(refresh)
+		if err := s.auth.RevokeRefresh(refresh, r.Context()); err != nil {
+			s.log.Error("revoking refresh session during sign-out failed", "error", err)
+		}
 	}
 	s.cookies.Clear(w, r)
 	writeJSON(w, http.StatusOK, map[string]any{"signed_out": true})
@@ -332,7 +334,7 @@ func (s *Server) auditAccountUpdateFailure(ctx context.Context, r *http.Request,
 
 // writeSession issues tokens, sets the cookies, and returns the session body.
 func (s *Server) writeSession(w http.ResponseWriter, r *http.Request, user *model.AppUser, status int) {
-	access, accessExpiry, refresh, refreshExpiry, err := s.auth.IssueSession(user)
+	access, accessExpiry, refresh, refreshExpiry, err := s.auth.IssueSession(user, r.Context())
 	if err != nil {
 		s.log.Error("issuing session failed", "error", err, "user_id", user.UserID)
 		writeError(w, http.StatusInternalServerError, CodeInternal,

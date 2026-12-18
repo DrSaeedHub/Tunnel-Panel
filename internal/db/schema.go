@@ -1,10 +1,8 @@
 package db
 
-// SchemaVersion is the structural version of the schema. Every table is created
-// with CREATE TABLE IF NOT EXISTS and every index is guarded, so ordinary
-// additive changes need no migration at all. This number exists for the changes
-// that cannot be expressed idempotently (§6) and is recorded in SchemaVersion.
-const SchemaVersion = 1
+// SchemaVersion is the structural version of the schema. It is advanced when a
+// new table or column becomes part of the supported backup contract.
+const SchemaVersion = 2
 
 // entityDDL is every entity table and its indexes. Lookup tables are generated
 // from model.LookupTables() in seed.go rather than repeated here, so a new

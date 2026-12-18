@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -44,7 +45,7 @@ func (a *app) backupLink(ctx context.Context) int {
 	effective, addrErr := a.currentAddress(ctx)
 	base := ""
 	if addrErr == nil {
-		base = fmt.Sprintf("http://%s:%d", panelHost(), effective.Port)
+		base = fmt.Sprintf("http://%s:%d", hostInURL(panelHost()), effective.Port)
 		if effective.WebPath != "" {
 			base += "/" + effective.WebPath
 		}
@@ -240,7 +241,7 @@ func (a *app) restoreFrom(ctx context.Context, path string) int {
 	staged := env.DBPath + ".incoming"
 	if err := copyPath(path, staged); err != nil {
 		a.failf("%v", err)
-		if wasRunning {
+		if restoreShouldStartPanel(wasRunning) {
 			if _, startErr := systemctl(ctx, "start", serviceName); startErr != nil {
 				a.sayf("The database was not restored, and the panel could not be restarted: %v", startErr)
 			}
@@ -249,7 +250,7 @@ func (a *app) restoreFrom(ctx context.Context, path string) int {
 	}
 	if err := backup.Install(env.DBPath, staged); err != nil {
 		a.failf("%v", err)
-		if wasRunning {
+		if restoreShouldStartPanel(wasRunning) {
 			if _, startErr := systemctl(ctx, "start", serviceName); startErr != nil {
 				a.sayf("The database was not restored, and the panel could not be restarted: %v", startErr)
 			}
@@ -257,11 +258,13 @@ func (a *app) restoreFrom(ctx context.Context, path string) int {
 		return exitRollbackFailed
 	}
 
-	a.sayf("Starting the panel.")
-	if _, err := systemctl(ctx, "start", serviceName); err != nil {
-		a.sayf("The database was restored but the panel did not start: %v", err)
-		a.sayf("The previous database is at %s.previous", env.DBPath)
-		return exitRollbackFailed
+	if restoreShouldStartPanel(wasRunning) {
+		a.sayf("Starting the panel.")
+		if _, err := systemctl(ctx, "start", serviceName); err != nil {
+			a.sayf("The database was restored but the panel did not start: %v", err)
+			a.sayf("The previous database is at %s.previous", env.DBPath)
+			return exitRollbackFailed
+		}
 	}
 
 	a.emit(map[string]any{
@@ -287,6 +290,17 @@ func panelHost() string {
 		}
 	}
 	return "127.0.0.1"
+}
+
+func hostInURL(host string) string {
+	if net.ParseIP(host) != nil && strings.Contains(host, ":") {
+		return "[" + host + "]"
+	}
+	return host
+}
+
+func restoreShouldStartPanel(wasRunning bool) bool {
+	return wasRunning
 }
 
 func copyPath(from, to string) error {

@@ -9,6 +9,8 @@ func init() {
 		// internal/api/errors.go
 		"The response could not be encoded.":                       "پاسخ کدگذاری نشد.",
 		"The request body is not valid JSON for this endpoint: %s": "بدنهٔ درخواست برای این نقطه پایانی JSON معتبری نیست: %s",
+		"The request body must be sent as application/json.":       "بدنهٔ درخواست باید با نوع application/json فرستاده شود.",
+		"The request body is not valid JSON for this endpoint.":    "بدنهٔ درخواست برای این نقطه پایانی JSON معتبر نیست.",
 
 		// internal/api/middleware.go
 		"The request could not be completed.":                                                           "درخواست کامل نشد.",
@@ -17,6 +19,8 @@ func init() {
 		"No operator account exists yet. Create the first account before using the panel.":              "هنوز هیچ حساب اپراتوری وجود ندارد. پیش از استفاده از پنل، نخستین حساب را بسازید.",
 		"Authentication is required.":                                                                   "احراز هویت لازم است.",
 		"This session ended when the password was changed. Sign in again.":                              "این نشست با تغییر گذرواژه پایان یافت. دوباره وارد شوید.",
+		"This refresh token has already been used. Sign in again.":                                      "این توکن نوسازی قبلاً استفاده شده است. دوباره وارد شوید.",
+		"This session has reached its maximum lifetime. Sign in again.":                                 "این نشست به بیشینهٔ عمر خود رسیده است. دوباره وارد شوید.",
 		"This account is not active.":                                                                   "این حساب فعال نیست.",
 		"The session is not valid. Sign in again.":                                                      "نشست معتبر نیست. دوباره وارد شوید.",
 		"The session could not be verified.":                                                            "بررسی نشست انجام نشد.",
@@ -47,7 +51,6 @@ func init() {
 		"The refresh token is not valid. Sign in again.":       "توکن تمدید نشست معتبر نیست. دوباره وارد شوید.",
 		"The session could not be refreshed.":                  "نشست تمدید نشد.",
 		"Supply a new username, a new password, or both.":      "نام کاربری تازه، گذرواژهٔ تازه یا هر دو را بدهید.",
-		"The change could not be completed.":                   "تغییر کامل نشد.",
 		"The current password is not correct.":                 "گذرواژهٔ کنونی درست نیست.",
 		"The session could not be created.":                    "نشست ساخته نشد.",
 		"Password must be at least %d characters.":             "گذرواژه باید دست‌کم %d نویسه باشد.",
@@ -68,6 +71,8 @@ func init() {
 		"recording failed login: %w":                                                               "ثبت ورود ناموفق: %w",
 		"recording successful login: %w":                                                           "ثبت ورود موفق: %w",
 		"reading user: %w":                                                                         "خواندن کاربر: %w",
+		"beginning the failed-login transaction: %w":                                               "آغاز تراکنش ثبت ورود ناموفق: %w",
+		"counting active accounts: %w":                                                             "شمارش حساب‌های فعال: %w",
 
 		// internal/api/audit.go
 		"That is not a known audit action.": "این کار در تاریخچه شناخته‌شده نیست.",
@@ -90,8 +95,8 @@ func init() {
 
 		// internal/api/health.go
 		"no database is configured": "هیچ پایگاه داده‌ای پیکربندی نشده است",
-		"port %d could not be bound, so the panel is serving on %d instead: %s": "پورت %d گرفته نشد، پس پنل به‌جای آن روی %d پاسخ می‌دهد: %s",
-		"netlink is not usable, so tunnels cannot be configured: %s":            "netlink قابل استفاده نیست، پس تونل‌ها پیکربندی نمی‌شوند: %s",
+		"the configured port could not be bound, so the panel is serving on a fallback port instead": "پورت پیکربندی‌شده گرفته نشد، پس پنل روی یک پورت جایگزین پاسخ می‌دهد",
+		"netlink is not usable, so tunnels cannot be configured: %s":                                 "netlink قابل استفاده نیست، پس تونل‌ها پیکربندی نمی‌شوند: %s",
 		"loaded": "بارگذاری‌شده",
 		"not loaded; it autoloads when the first tunnel is created": "بارگذاری نشده؛ با ساخته‌شدن نخستین تونل خودکار بارگذاری می‌شود",
 		"the monitor supervisor is not running":                     "ناظر پایش در حال اجرا نیست",
@@ -127,7 +132,18 @@ func init() {
 		"outbound key":                "کلید خروجی",
 		"checksum flags":              "پرچم‌های checksum",
 		"sequence flags":              "پرچم‌های sequence",
-		"The tunnel identifier in the path is not a number.": "شناسهٔ تونل در مسیر یک عدد نیست.",
+		"The tunnel identifier in the path is not a number.":                               "شناسهٔ تونل در مسیر یک عدد نیست.",
+		"The live interface state could not be read, so the tunnels' presence is unknown.": "وضعیت زندهٔ رابط خوانده نشد، پس وجود تونل‌ها نامشخص است.",
+		"A database restore is already in progress.":                                       "بازیابی پایگاه داده از پیش در حال انجام است.",
+		"The upload is not a valid multipart form.":                                        "بارگذاری یک فرم چندبخشی معتبر نیست.",
+		"The upload named no database file.":                                               "در بارگذاری هیچ فایل پایگاه داده‌ای مشخص نشده است.",
+		"Restart the panel to load the restored database.":                                 "برای بارگذاری پایگاه دادهٔ بازیابی‌شده، پنل را دوباره راه‌اندازی کنید.",
+		"The restored database is in place, but this panel is still serving the old one. Restart the panel to load it; until then the restore has not taken effect.": "پایگاه دادهٔ بازیابی‌شده در جای خود قرار دارد، اما پنل هنوز از پایگاه دادهٔ پیشین استفاده می‌کند. برای بارگذاری آن پنل را دوباره راه‌اندازی کنید؛ تا آن زمان بازیابی اعمال نشده است.",
+		"The state of the backup link could not be read; try again in a moment.":                                                                                     "وضعیت پیوند پشتیبان خوانده نشد؛ لحظه‌ای دیگر دوباره تلاش کنید.",
+		"this backup was made by a newer panel version (%d), but this build is %d; update the panel first":                                                           "این پشتیبان با نسخهٔ جدیدتری از پنل (%d) ساخته شده، اما این ساخت %d است؛ ابتدا پنل را به‌روز کنید",
+		"opening the uploaded database for schema check: %w":                                                                                                         "باز کردن پایگاه دادهٔ بارگذاری‌شده برای بررسی طرح‌واره: %w",
+		"reading the uploaded database's schema version: %w":                                                                                                         "خواندن نسخهٔ طرح‌وارهٔ پایگاه دادهٔ بارگذاری‌شده: %w",
+		"the install failed (%v) and the previous database could not be restored: %w":                                                                                "نصب شکست خورد (%v) و پایگاه دادهٔ پیشین بازیابی نشد: %w",
 
 		// internal/api/patch.go
 		"must be a whole number or null": "باید یک عدد صحیح یا null باشد",

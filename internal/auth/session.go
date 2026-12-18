@@ -2,7 +2,9 @@ package auth
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"fmt"
 	"sync"
 	"time"
 
@@ -47,8 +49,8 @@ func newSessionStore(database *db.DB) *sessionStore {
 
 // persistFamily writes one family's state to the database, creating or
 // updating its row. It must be called with st.mu held.
-func (st *sessionStore) persistFamily(id string, generation int64, absolute time.Time) error {
-	_, err := st.database.Write.ExecContext(context.Background(),
+func (st *sessionStore) persistFamily(ctx context.Context, id string, generation int64, absolute time.Time) error {
+	_, err := st.database.Write.ExecContext(ctx,
 		`INSERT INTO AuthSession (SessionID, Generation, ExpiresDate, UpdatedDate)
 		 VALUES (?, ?, ?, ?)
 		 ON CONFLICT (SessionID) DO UPDATE SET
@@ -61,34 +63,38 @@ func (st *sessionStore) persistFamily(id string, generation int64, absolute time
 
 // forgetRow removes a family's row, for a family that has expired. It must be
 // called with st.mu held.
-func (st *sessionStore) forgetRow(id string) {
-	_, _ = st.database.Write.ExecContext(context.Background(),
+func (st *sessionStore) forgetRow(ctx context.Context, id string) error {
+	_, err := st.database.Write.ExecContext(ctx,
 		`DELETE FROM AuthSession WHERE SessionID = ?`, id)
+	return err
 }
 
 // loadFamily reads a family back from the database. It must be called with
 // st.mu held.
-func (st *sessionStore) loadFamily(id string) (*refreshFamily, bool) {
+func (st *sessionStore) loadFamily(ctx context.Context, id string) (*refreshFamily, bool, error) {
 	var (
 		generation int64
 		expires    string
 	)
-	err := st.database.Read.QueryRowContext(context.Background(),
+	err := st.database.Read.QueryRowContext(ctx,
 		`SELECT Generation, ExpiresDate FROM AuthSession WHERE SessionID = ?`, id).
 		Scan(&generation, &expires)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
 	if err != nil {
-		return nil, false
+		return nil, false, fmt.Errorf("loading refresh session: %w", err)
 	}
 	absolute, err := model.ParseTime(expires)
 	if err != nil {
-		return nil, false
+		return nil, false, fmt.Errorf("parsing refresh session expiry: %w", err)
 	}
-	return &refreshFamily{generation: generation, absolute: absolute}, true
+	return &refreshFamily{generation: generation, absolute: absolute}, true, nil
 }
 
 // create starts a family and returns the first session reference. Generation
 // zero is the refresh token issued with the session.
-func (st *sessionStore) create(lifetime time.Duration) (SessionRef, error) {
+func (st *sessionStore) create(ctx context.Context, lifetime time.Duration) (SessionRef, error) {
 	id, err := randomToken(16)
 	if err != nil {
 		return SessionRef{}, err
@@ -97,13 +103,17 @@ func (st *sessionStore) create(lifetime time.Duration) (SessionRef, error) {
 	absolute := now.Add(lifetime)
 
 	st.mu.Lock()
+	defer st.mu.Unlock()
 	st.pruneLocked(now)
+	if _, err := st.database.Write.ExecContext(ctx,
+		`DELETE FROM AuthSession WHERE ExpiresDate <= ?`, model.FormatTime(now)); err != nil {
+		return SessionRef{}, fmt.Errorf("pruning expired refresh sessions: %w", err)
+	}
 	st.families[id] = &refreshFamily{generation: 0, absolute: absolute}
-	if err := st.persistFamily(id, 0, absolute); err != nil {
-		st.mu.Unlock()
+	if err := st.persistFamily(ctx, id, 0, absolute); err != nil {
+		delete(st.families, id)
 		return SessionRef{}, err
 	}
-	st.mu.Unlock()
 
 	return SessionRef{ID: id, Generation: 0, AbsoluteExpiry: absolute}, nil
 }
@@ -111,7 +121,7 @@ func (st *sessionStore) create(lifetime time.Duration) (SessionRef, error) {
 // rotate exchanges the token at the presented generation for the next one.
 // A token whose generation is not current has already been used, and a family
 // past its absolute lifetime is refused regardless of generation.
-func (st *sessionStore) rotate(id string, presented int64, absolute time.Time, fallback time.Duration) (SessionRef, error) {
+func (st *sessionStore) rotate(ctx context.Context, id string, presented int64, absolute time.Time, fallback time.Duration) (SessionRef, error) {
 	now := st.now()
 
 	st.mu.Lock()
@@ -123,7 +133,11 @@ func (st *sessionStore) rotate(id string, presented int64, absolute time.Time, f
 		// this process has not seen yet — most likely because the panel
 		// restarted. Read what the database holds before deciding the token
 		// is unknown (A3-012).
-		if loaded, ok := st.loadFamily(id); ok {
+		loaded, ok, err := st.loadFamily(ctx, id)
+		if err != nil {
+			return SessionRef{}, err
+		}
+		if ok {
 			family, known = loaded, true
 			st.families[id] = family
 		}
@@ -140,17 +154,22 @@ func (st *sessionStore) rotate(id string, presented int64, absolute time.Time, f
 			return SessionRef{}, ErrSessionExpired
 		}
 		family = &refreshFamily{generation: presented + 1, absolute: absolute}
-		st.families[id] = family
-		if err := st.persistFamily(id, family.generation, family.absolute); err != nil {
+		if err := st.persistFamily(ctx, id, family.generation, family.absolute); err != nil {
 			return SessionRef{}, err
 		}
+		st.families[id] = family
 		return SessionRef{ID: id, Generation: family.generation, AbsoluteExpiry: family.absolute}, nil
 	}
 
 	if !family.absolute.After(now) {
+		if err := st.forgetRow(ctx, id); err != nil {
+			return SessionRef{}, err
+		}
 		delete(st.families, id)
-		st.forgetRow(id)
 		return SessionRef{}, ErrSessionExpired
+	}
+	if family.generation == revokedGeneration {
+		return SessionRef{}, ErrRefreshReused
 	}
 	if presented != family.generation {
 		// A token from an older generation was presented after the family had
@@ -159,18 +178,21 @@ func (st *sessionStore) rotate(id string, presented int64, absolute time.Time, f
 		// only refusing this one token, so the successor the thief may already
 		// hold stops working too (CR-005). The tombstone is persisted, so the
 		// family stays ended across a restart as well.
+		previousGeneration := family.generation
 		family.generation = revokedGeneration
-		// The presentation is refused either way; a failed tombstone only
-		// means the ending has to happen again after the next restart.
-		_ = st.persistFamily(id, family.generation, family.absolute)
+		if err := st.persistFamily(ctx, id, family.generation, family.absolute); err != nil {
+			family.generation = previousGeneration
+			return SessionRef{}, err
+		}
 		return SessionRef{}, ErrRefreshReused
 	}
+	previousGeneration := family.generation
 	family.generation++
-	if err := st.persistFamily(id, family.generation, family.absolute); err != nil {
+	if err := st.persistFamily(ctx, id, family.generation, family.absolute); err != nil {
 		// Un-rotate so the same token can be presented again once the
 		// database answers: a family the database did not record would come
 		// back from a restart one generation behind.
-		family.generation--
+		family.generation = previousGeneration
 		return SessionRef{}, err
 	}
 	return SessionRef{ID: id, Generation: family.generation, AbsoluteExpiry: family.absolute}, nil
@@ -180,13 +202,13 @@ func (st *sessionStore) rotate(id string, presented int64, absolute time.Time, f
 // The tombstone is kept until the family's absolute expiry so that the signed
 // token itself cannot start a new family as though the panel had restarted
 // (A3-006).
-func (st *sessionStore) revoke(id string, absolute time.Time, fallback time.Duration) {
+func (st *sessionStore) revoke(ctx context.Context, id string, absolute time.Time, fallback time.Duration) error {
 	now := st.now()
 	if absolute.IsZero() {
 		absolute = now.Add(fallback)
 	}
 	if !absolute.After(now) {
-		return // Nothing left to revoke.
+		return nil // Nothing left to revoke.
 	}
 
 	st.mu.Lock()
@@ -196,13 +218,24 @@ func (st *sessionStore) revoke(id string, absolute time.Time, fallback time.Dura
 		if family.absolute.After(absolute) {
 			absolute = family.absolute
 		}
+		previousGeneration := family.generation
+		previousAbsolute := family.absolute
 		family.generation = revokedGeneration
 		family.absolute = absolute
-		st.persistFamily(id, family.generation, family.absolute) //nolint:errcheck // sign-out must not fail; the in-memory tombstone already refuses the token
-		return
+		if err := st.persistFamily(ctx, id, family.generation, family.absolute); err != nil {
+			family.generation = previousGeneration
+			family.absolute = previousAbsolute
+			return err
+		}
+		return nil
 	}
-	st.families[id] = &refreshFamily{generation: revokedGeneration, absolute: absolute}
-	st.persistFamily(id, revokedGeneration, absolute) //nolint:errcheck // sign-out must not fail; the in-memory tombstone already refuses the token
+	family := &refreshFamily{generation: revokedGeneration, absolute: absolute}
+	if err := st.persistFamily(ctx, id, revokedGeneration, absolute); err == nil {
+		st.families[id] = family
+		return nil
+	} else {
+		return err
+	}
 }
 
 func (st *sessionStore) pruneLocked(now time.Time) {
@@ -237,7 +270,7 @@ func (s *Service) RefreshSession(ctx context.Context, raw string) (
 		presented = 0
 	}
 
-	ref, err := s.sessions.rotate(id, presented, absolute, s.absoluteSessionTTL())
+	ref, err := s.sessions.rotate(ctx, id, presented, absolute, s.absoluteSessionTTL())
 	if err != nil {
 		return nil, "", time.Time{}, "", time.Time{}, err
 	}
@@ -266,10 +299,10 @@ func (s *Service) RefreshSession(ctx context.Context, raw string) (
 // A token that is already malformed or expired has nothing to revoke, so this
 // reports no error: sign-out must not fail because the browser held a stale
 // cookie.
-func (s *Service) RevokeRefresh(raw string) {
+func (s *Service) RevokeRefresh(raw string, contexts ...context.Context) error {
 	claims, err := s.signer.Parse(raw, UseRefresh)
 	if err != nil {
-		return
+		return nil
 	}
 	id := claims.SessionID
 	if id == "" {
@@ -279,5 +312,9 @@ func (s *Service) RevokeRefresh(raw string) {
 	if claims.AbsoluteExpiry > 0 {
 		absolute = time.Unix(claims.AbsoluteExpiry, 0)
 	}
-	s.sessions.revoke(id, absolute, s.absoluteSessionTTL())
+	ctx := context.Background()
+	if len(contexts) > 0 && contexts[0] != nil {
+		ctx = contexts[0]
+	}
+	return s.sessions.revoke(ctx, id, absolute, s.absoluteSessionTTL())
 }

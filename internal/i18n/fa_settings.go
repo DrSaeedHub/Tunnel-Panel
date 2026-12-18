@@ -372,13 +372,13 @@ func init() {
 		"Putting the database in place.":                      "در حال قرار دادن پایگاه داده در جای خود.",
 		"Restarting the panel to load the restored database.": "در حال راه‌اندازی دوبارهٔ پنل برای بارگذاری پایگاه دادهٔ بازگردانی‌شده.",
 		"The panel is restarting. Every session is now signed out, because the accounts in the restored database are the ones that exist.": "پنل در حال راه‌اندازی دوباره است. اکنون همهٔ نشست‌ها خارج شده‌اند، چون حساب‌هایی که وجود دارند همان حساب‌های پایگاه دادهٔ بازگردانی‌شده‌اند.",
-		"The database is in place. Restart the panel by hand to load it.":                                                                  "پایگاه داده در جای خود قرار گرفت. برای بارگذاری آن، پنل را دستی دوباره راه‌اندازی کنید.",
-		"Restored. Restart the panel to load it.":                                                                                          "بازگردانی شد. برای بارگذاری آن، پنل را دوباره راه‌اندازی کنید.",
 
 		// internal/api/backup.go
 		"This backup carries configuration only. It contains no operator accounts, no password hashes and no signing key, so restoring it does not restore access to the panel.": "این پشتیبان فقط پیکربندی را دارد. هیچ حساب اپراتوری، هیچ درهم گذرواژه‌ای و هیچ کلید امضایی در آن نیست، پس بازگردانی آن دسترسی به پنل را بازنمی‌گرداند.",
 		"This does not look like a panel backup: it carries no version.":   "این شبیه پشتیبان پنل نیست: هیچ نسخه‌ای در آن نیامده است.",
 		"This backup is version %d and this panel understands version %d.": "این پشتیبان نسخهٔ %d است و این پنل نسخهٔ %d را می‌شناسد.",
+		"Restart the panel to load the restored database.":                 "برای بارگذاری پایگاه دادهٔ بازیابی‌شده، پنل را دوباره راه‌اندازی کنید.",
+		"The restored database is in place, but this panel is still serving the old one. Restart the panel to load it; until then the restore has not taken effect.":                            "پایگاه دادهٔ بازیابی‌شده در جای خود قرار دارد، اما پنل هنوز از پایگاه دادهٔ پیشین استفاده می‌کند. برای بارگذاری آن پنل را دوباره راه‌اندازی کنید؛ تا آن زمان بازیابی اعمال نشده است.",
 		"Settings and pools are applied directly. Tunnels are created through the ordinary pipeline, so each one is validated, applied and verified exactly as if it had been created by hand.": "تنظیمات و استخرهای نشانی مستقیم اعمال می‌شوند. تونل‌ها از همان مسیر همیشگی ساخته می‌شوند، پس هر کدام دقیقاً مانند وقتی که دستی ساخته شده باشد اعتبارسنجی، اعمال و بررسی می‌شود.",
 		"%d settings": "%d تنظیم",
 		"settings":    "تنظیمات",
@@ -404,5 +404,17 @@ func init() {
 		"interface details came from /proc because netlink could not be read: %v": "جزئیات رابط‌ها از /proc خوانده شد، چون netlink خوانده نشد: %v",
 		"%s could not be measured: %w":                                            "%s اندازه‌گیری نشد: %w",
 		"disk usage is only measurable on Linux":                                  "مصرف دیسک فقط روی لینوکس قابل اندازه‌گیری است",
+		"creating a temporary file beside %s: %w":                                 "ساخت فایل موقت کنار %s: %w",
+		"syncing %s: %w":                                                          "همگام‌سازی %s: %w",
+		"closing %s: %w":                                                          "بستن %s: %w",
+		"checking %s to back it up: %w":                                           "بررسی %s برای تهیهٔ پشتیبان: %w",
+		"setting permissions on the backup %s: %w":                                "تنظیم مجوزهای پشتیبان %s: %w",
+		"syncing the backup %s: %w":                                               "همگام‌سازی پشتیبان %s: %w",
+		"closing the backup %s: %w":                                               "بستن پشتیبان %s: %w",
+		"starting the subject again before removing its traffic limit: %w":        "راه‌اندازی دوبارهٔ مورد پیش از برداشتن محدودیت ترافیک آن: %w",
+		"starting the subject again in its new traffic window: %w":                "راه‌اندازی دوبارهٔ مورد در پنجرهٔ ترافیکی تازه: %w",
+		"the Telegram API timed out: %v":                                          "زمان انتظار API تلگرام پایان یافت: %v",
+		"reading the update state: %w":                                            "خواندن وضعیت به‌روزرسانی: %w",
+		"The recorded update state could not be read (%s). Check the file, then try again.": "وضعیت ثبت‌شدهٔ به‌روزرسانی خوانده نشد (%s). فایل را بررسی کنید و دوباره تلاش کنید.",
 	})
 }

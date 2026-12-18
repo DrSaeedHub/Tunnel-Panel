@@ -3,7 +3,6 @@ package monitor
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"net"
 	"os"
 	"sync"
