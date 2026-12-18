@@ -221,8 +221,8 @@ describe('the moving dialog links', () => {
     fireEvent.click(screen.getByRole('button', { name: /move the panel/i }))
     await screen.findByRole('dialog')
 
-    expect(screen.getByText(/javascript:alert\(1\)/)).toBeTruthy()
-    expect(screen.getByText(/data:text\/html,bad/)).toBeTruthy()
+    expect(screen.getByText((content) => content.includes('javascript:alert(1)'))).toBeTruthy()
+    expect(screen.getByText((content) => content.includes('data:text/html,bad'))).toBeTruthy()
     expect(container.querySelector('a[href^="javascript:"]')).toBeNull()
     expect(container.querySelector('a[href^="data:"]')).toBeNull()
   })

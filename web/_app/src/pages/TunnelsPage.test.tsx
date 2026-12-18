@@ -112,6 +112,16 @@ function setup(initial: MonitorContext, search = '') {
     )
   }
 
+  vi.mocked(api.get).mockImplementation(async (path: string) => {
+    if (path === '/tunnels') {
+      return { tunnels: [
+        { tunnel_id: 1, interface_name: 'gre-a-1', tunnel_number: 1, local_endpoint: '203.0.113.10', remote_endpoint: '203.0.113.20', is_enabled: true, apply_status_id: 20, addresses: [], created_date: '2026-08-16T10:00:00.000Z', updated_date: '2026-08-16T10:00:00.000Z', is_deleted: false },
+        { tunnel_id: 2, interface_name: 'gre-b-2', tunnel_number: 2, local_endpoint: '203.0.113.30', remote_endpoint: '203.0.113.40', is_enabled: true, apply_status_id: 20, addresses: [], created_date: '2026-08-16T10:00:00.000Z', updated_date: '2026-08-16T10:00:00.000Z', is_deleted: false },
+      ] }
+    }
+    return {}
+  })
+
   render(
     <QueryClientProvider client={client}>
       <PreferencesProvider authenticated={false}>
