@@ -3,7 +3,7 @@ import { useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
 import { ApiError, api } from '@/lib/api'
-import type { ActionResponse, DeleteReport, VerifyReport } from '@/lib/types'
+import type { ActionResponse, DeleteReport } from '@/lib/types'
 import { useToast } from '@/providers/ToastProvider'
 import { describeError } from '@/components/ui/feedback'
 import { verificationFailures, verificationPassed } from '@/lib/verification'

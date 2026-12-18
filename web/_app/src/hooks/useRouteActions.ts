@@ -177,11 +177,11 @@ export function useRouteActions(): RouteActionState {
         '/routes/apply-all',
         {},
       )
-      if (!routeVerificationPassed(result.verification)) {
+      if (!verificationPassed(result.verification)) {
         toast({
           tone: 'error',
           title: t('routes.applyAll'),
-          description: routeVerificationFailures(result.verification).join(' · '),
+          description: verificationFailures(result.verification).join(' · '),
         })
         return false
       }
