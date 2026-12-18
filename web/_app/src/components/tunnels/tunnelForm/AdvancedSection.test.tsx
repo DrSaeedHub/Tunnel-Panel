@@ -11,8 +11,8 @@ import { defaultsFrom, type FormSet, type FormState } from './model'
 function Harness() {
   // Use a ref-like pattern to avoid TypeScript narrowing the state type
   const formRef = { current: { ...defaultsFrom({}), ikey: 12, okey: 12 } as FormState }
-  const setForm = (fn: (prev: FormState | null) => FormState | null) => {
-    formRef.current = fn(formRef.current)!
+  const setForm = (value: FormState | null | ((prev: FormState | null) => FormState | null)) => {
+    formRef.current = typeof value === 'function' ? value(formRef.current)! : value!
   }
   const set: FormSet = (key, value) =>
     setForm((current) => (current ? { ...current, [key]: value } : current))
