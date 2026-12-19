@@ -131,6 +131,7 @@ func TestPrereleasesOrderTheWaySemverOrdersThem(t *testing.T) {
 func TestTheRepositoryFollowsTheReleaseBase(t *testing.T) {
 	cases := map[string]string{
 		DefaultReleaseBase: "AirShark/Tunnel-Panel",
+		"https://github.com/drs/gre-panel/releases/download":      "AirShark/Tunnel-Panel",
 		"https://github.com/someone/their-fork/releases/download": "someone/their-fork",
 		// Not a GitHub URL, and an offline bundle's local directory: neither
 		// names a repository, and the default is the only place left to ask.
@@ -141,6 +142,23 @@ func TestTheRepositoryFollowsTheReleaseBase(t *testing.T) {
 	for base, want := range cases {
 		if got := repositoryOf(base); got != want {
 			t.Errorf("repositoryOf(%q) = %q, want %q", base, got, want)
+		}
+	}
+}
+
+func TestNormalizeReleaseBaseMigratesOnlyTheOldUpstream(t *testing.T) {
+	for _, tc := range []struct {
+		base string
+		want string
+	}{
+		{"https://github.com/drs/gre-panel/releases/download", DefaultReleaseBase},
+		{"https://github.com/DRS/GRE-PANEL/releases/download", DefaultReleaseBase},
+		{DefaultReleaseBase, DefaultReleaseBase},
+		{"https://github.com/someone/their-fork/releases/download", "https://github.com/someone/their-fork/releases/download"},
+		{"https://mirror.example.com/panel", "https://mirror.example.com/panel"},
+	} {
+		if got := NormalizeReleaseBase(tc.base); got != tc.want {
+			t.Errorf("NormalizeReleaseBase(%q) = %q, want %q", tc.base, got, tc.want)
 		}
 	}
 }

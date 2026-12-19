@@ -191,6 +191,23 @@ func installedReleaseBase() string {
 	if base == "" || isLocalReleaseBase(base) {
 		return DefaultReleaseBase
 	}
+	return NormalizeReleaseBase(base)
+}
+
+// NormalizeReleaseBase moves installations recorded against the old upstream
+// repository to this project's AirShark release source. Other GitHub forks and
+// explicitly configured mirrors remain untouched.
+func NormalizeReleaseBase(base string) string {
+	parsed, err := url.Parse(strings.TrimSpace(base))
+	if err != nil || !strings.EqualFold(parsed.Hostname(), "github.com") {
+		return base
+	}
+	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	if len(parts) >= 2 &&
+		strings.EqualFold(parts[0], "drs") &&
+		strings.EqualFold(parts[1], "gre-panel") {
+		return DefaultReleaseBase
+	}
 	return base
 }
 
@@ -206,6 +223,7 @@ func isLocalReleaseBase(base string) bool {
 // still publishes its releases here.
 func repositoryOf(base string) string {
 	fallback := "AirShark/Tunnel-Panel"
+	base = NormalizeReleaseBase(base)
 	parsed, err := url.Parse(strings.TrimSpace(base))
 	if err != nil || parsed.Host != "github.com" {
 		return fallback

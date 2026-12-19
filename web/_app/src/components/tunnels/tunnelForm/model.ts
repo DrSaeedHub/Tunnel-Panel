@@ -137,7 +137,7 @@ export function resetTypeSpecificFields(
   const next: FormState = { ...form, tunnel_type_id: typeID }
   for (const field of TYPE_SPECIFIC_FIELDS) {
     if (!typeSpecificFieldApplies(field, typeID)) {
-      ;(next as unknown as Record<string, unknown>)[field] = TYPE_SPECIFIC_DEFAULTS[field]
+      (next as unknown as Record<string, unknown>)[field] = TYPE_SPECIFIC_DEFAULTS[field]
     }
   }
   // A key drawn for a 32-bit GRE variant can lie outside ERSPAN's ten-bit

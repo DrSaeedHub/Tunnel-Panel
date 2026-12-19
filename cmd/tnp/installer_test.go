@@ -30,3 +30,26 @@ func TestIsLocalReleaseBase(t *testing.T) {
 		}
 	}
 }
+
+func TestMigrateInstallerConfigUsesAirSharkForOldUpstream(t *testing.T) {
+	legacy := migrateInstallerConfig(installerConfig{
+		ReleaseBase:  "https://github.com/drs/gre-panel/releases/download",
+		InstallerURL: "https://raw.githubusercontent.com/drs/gre-panel/main/scripts/install.sh",
+		Version:      "v0.1.0",
+	})
+	if legacy.ReleaseBase != DefaultReleaseBase || legacy.InstallerURL != DefaultInstallerURL {
+		t.Errorf("legacy config = %+v, want AirShark release and installer URLs", legacy)
+	}
+	if legacy.Version != "v0.1.0" {
+		t.Errorf("migration changed installed version to %q", legacy.Version)
+	}
+
+	custom := installerConfig{
+		ReleaseBase:  "https://mirror.example.com/releases",
+		InstallerURL: "https://mirror.example.com/scripts/install.sh",
+		Version:      "v0.2.0",
+	}
+	if got := migrateInstallerConfig(custom); got != custom {
+		t.Errorf("custom source config changed: got %+v, want %+v", got, custom)
+	}
+}

@@ -5,6 +5,17 @@ import '@testing-library/jest-dom/vitest'
 // honest: a missing key shows up as the key itself rather than as a stub.
 import '@/i18n'
 
+// Node 26 exposes a localStorage global that is undefined unless Node is
+// started with --localstorage-file, which can shadow jsdom's implementation.
+const jsdomWindow = (globalThis as typeof globalThis & { jsdom?: { window: Window } }).jsdom?.window
+const localStorageDescriptor = Object.getOwnPropertyDescriptor(globalThis, 'localStorage')
+if (jsdomWindow && (!localStorageDescriptor || localStorageDescriptor.get)) {
+  Object.defineProperty(globalThis, 'localStorage', {
+    configurable: true,
+    value: jsdomWindow.localStorage,
+  })
+}
+
 // jsdom implements no scrolling at all, so any component that keeps a view
 // pinned to its newest line -- the streaming probe output does -- throws during
 // its effect and takes the whole render down with it. Stubbing it here rather

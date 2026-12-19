@@ -36,6 +36,16 @@ there.
 Running the same line again once the panel is installed opens **`tnp`**, its management CLI,
 instead of installing over the top.
 
+If an older installation still points at the former `drs/gre-panel` source and its CLI cannot
+move sources itself, run the AirShark installer once to migrate it. This upgrades in place and
+preserves the database and tunnels:
+
+```bash
+bash <(curl -Ls https://raw.githubusercontent.com/AirShark/Tunnel-Panel/main/scripts/install.sh) --upgrade --yes
+```
+
+After that, both the panel's update button and `tnp update` use AirShark releases.
+
 <details>
 <summary><strong>Unattended installation, every flag, and the exit codes</strong></summary>
 

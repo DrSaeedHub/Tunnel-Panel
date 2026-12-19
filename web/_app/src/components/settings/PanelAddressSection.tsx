@@ -344,7 +344,7 @@ function MovingDialog({ change, onGiveUp }: { change: PanelAddressChange; onGive
     return () => {
       cancelled = true
     }
-  }, [change])
+  }, [change.restarting, healthHref, newHref])
 
   return (
     <Dialog open onOpenChange={() => undefined}>

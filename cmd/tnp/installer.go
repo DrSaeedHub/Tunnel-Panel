@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/drs/gre-panel/internal/update"
 )
 
 // DefaultReleaseBase mirrors the installer's own default. The value the
@@ -55,6 +57,15 @@ func readInstallerConfig() installerConfig {
 	}
 	if v, ok := file.Get("GRE_PANEL_VERSION"); ok {
 		out.Version = strings.TrimSpace(v)
+	}
+	return migrateInstallerConfig(out)
+}
+
+func migrateInstallerConfig(out installerConfig) installerConfig {
+	releaseBase := update.NormalizeReleaseBase(out.ReleaseBase)
+	if releaseBase != out.ReleaseBase {
+		out.ReleaseBase = releaseBase
+		out.InstallerURL = DefaultInstallerURL
 	}
 	return out
 }
