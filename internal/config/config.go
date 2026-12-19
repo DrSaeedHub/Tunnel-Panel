@@ -300,8 +300,6 @@ func (c *Config) finalize() error {
 	if strings.TrimSpace(c.BindHost) == "" {
 		return errors.New("bind host must not be empty")
 	}
-	c.TLSCertFile = strings.TrimSpace(c.TLSCertFile)
-	c.TLSKeyFile = strings.TrimSpace(c.TLSKeyFile)
 	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
 		return errors.New("TLS certificate and key files must be configured together")
 	}

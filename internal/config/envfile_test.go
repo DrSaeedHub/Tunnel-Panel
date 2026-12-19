@@ -103,9 +103,11 @@ func writeEnvFile(t *testing.T, content string) string {
 func TestSetEnvFileValuesPreservesOtherSettingsAndQuotesPaths(t *testing.T) {
 	path := writeEnvFile(t, "# installer comment\nGRE_PANEL_BIND_PORT=8443\nGRE_PANEL_TLS_CERT_FILE=/old/fullchain.pem\nGRE_PANEL_TLS_KEY_FILE=/old/key.pem\n")
 
+	certPath := `/etc/panel "certs"/full\chain.pem`
+	keyPath := `/etc/panel "certs"/private\key.pem`
 	if err := SetEnvFileValues(path, map[string]string{
-		EnvTLSCertFile: "/etc/panel certificates/fullchain.pem",
-		EnvTLSKeyFile:  "/etc/panel certificates/privkey.pem",
+		EnvTLSCertFile: certPath,
+		EnvTLSKeyFile:  keyPath,
 	}); err != nil {
 		t.Fatalf("updating environment file: %v", err)
 	}
@@ -114,8 +116,7 @@ func TestSetEnvFileValuesPreservesOtherSettingsAndQuotesPaths(t *testing.T) {
 	if got[EnvBindPort] != "8443" {
 		t.Errorf("unrelated port setting = %q, want 8443", got[EnvBindPort])
 	}
-	if got[EnvTLSCertFile] != "/etc/panel certificates/fullchain.pem" ||
-		got[EnvTLSKeyFile] != "/etc/panel certificates/privkey.pem" {
+	if got[EnvTLSCertFile] != certPath || got[EnvTLSKeyFile] != keyPath {
 		t.Errorf("TLS values = %q and %q", got[EnvTLSCertFile], got[EnvTLSKeyFile])
 	}
 	body, err := os.ReadFile(path)

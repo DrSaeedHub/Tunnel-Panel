@@ -4,6 +4,7 @@ import (
 	"github.com/drs/gre-panel/internal/persist"
 	"github.com/drs/gre-panel/internal/update"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -445,8 +446,8 @@ func TestTheInstallerPersistsTLSFilesAndUsesHTTPS(t *testing.T) {
 	script := readScript(t, "install.sh")
 	for _, required := range []string{
 		"--tls-cert-file", "--tls-key-file",
-		"GRE_PANEL_TLS_CERT_FILE=$TLS_CERT_FILE",
-		"GRE_PANEL_TLS_KEY_FILE=$TLS_KEY_FILE",
+		`GRE_PANEL_TLS_CERT_FILE=$(systemd_env_quote "$TLS_CERT_FILE")`,
+		`GRE_PANEL_TLS_KEY_FILE=$(systemd_env_quote "$TLS_KEY_FILE")`,
 		"PANEL_SCHEME=\"https\"",
 		"HEALTH_URL=\"$PANEL_SCHEME://",
 		"SETUP_URL=\"$PANEL_SCHEME://",
@@ -656,13 +657,33 @@ func TestSystemdSandboxAllowsPanelHTTPSSettingsToPersist(t *testing.T) {
 	if !strings.Contains(script, "ReadWritePaths=$DATA_DIR $ENV_PATH") {
 		t.Error("the panel cannot update TLS certificate paths while ProtectSystem=full is active")
 	}
-	if !strings.Contains(script, "ProtectHome=yes") ||
-		!strings.Contains(script, "is_hidden_by_protect_home \"$TLS_CERT_FILE\"") ||
-		!strings.Contains(script, "is_hidden_by_protect_home \"$TLS_KEY_FILE\"") {
-		t.Error("the installer accepts TLS paths that ProtectHome=yes hides from the panel service")
+	if regexp.MustCompile(`(?m)^ProtectHome=`).MatchString(script) {
+		t.Error("the service hides operator-selected TLS paths through ProtectHome")
 	}
-	if !strings.Contains(script, `readlink -f -- "$path"`) {
-		t.Error("the installer does not resolve TLS symlinks before checking protected home paths")
+	if !strings.Contains(script, "User=root") {
+		t.Error("the panel must retain the root identity needed to read operator-selected TLS files")
+	}
+}
+
+func TestInstallerEnvironmentQuotingPreservesArbitraryPathCharacters(t *testing.T) {
+	script := readScript(t, "install.sh")
+	start := strings.Index(script, "systemd_env_quote() {")
+	if start < 0 {
+		t.Fatal("installer environment quoting helpers are missing")
+	}
+	end := strings.Index(script[start:], "# ---------------------------------------------------------------- validation")
+	if end < 0 {
+		t.Fatal("installer environment validation marker is missing")
+	}
+	helpers := script[start : start+end]
+	path := `/root/cert dir/"quoted"\chain.pem`
+	command := helpers + `printf '%s' "$(systemd_env_unquote "$(systemd_env_quote "$1")")"`
+	out, err := exec.Command("bash", "-c", command, "installer-functions", path).CombinedOutput()
+	if err != nil {
+		t.Fatalf("round-tripping TLS path through installer helpers: %v\n%s", err, out)
+	}
+	if got := string(out); got != path {
+		t.Errorf("round-tripped path = %q, want %q", got, path)
 	}
 }
 

@@ -75,8 +75,8 @@ export function PanelAddressSection() {
   }, [current])
 
   const nextWebPath = atRoot ? '' : webPath.trim()
-  const nextTLSCertFile = tlsEnabled ? tlsCertFile.trim() : ''
-  const nextTLSKeyFile = tlsEnabled ? tlsKeyFile.trim() : ''
+  const nextTLSCertFile = tlsEnabled ? tlsCertFile : ''
+  const nextTLSKeyFile = tlsEnabled ? tlsKeyFile : ''
   const changed =
     !!current &&
     (Number(port) !== current.port ||

@@ -38,9 +38,9 @@ bash <(curl -Ls https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/alfa/sc
 ```
 
 The files must be readable by the root-run service and contain a matching PEM certificate/key.
-The packaged systemd unit uses `ProtectHome=yes`, which hides `/root`, `/home` and `/run/user`
-from the service. Store TLS files outside those directories (for example under
-`/etc/gre-panel/certs`); the installer and panel reject hidden paths with an actionable error.
+The packaged systemd unit does not hide home directories, so paths under `/root`, `/home` and
+other readable locations can be used directly. The installer and panel still verify that both
+files exist, are readable and form a matching PEM pair.
 Use a hostname covered by the certificate's subject alternative names when accessing the panel.
 With them configured, the panel serves `https://<host>:<port>/<web-path>/`; otherwise it serves
 HTTP. Everything lives under the web-path prefix; anything outside it returns a bare 404 that
@@ -383,7 +383,9 @@ tnp uninstall       # remove the panel; tunnels and database are asked about sep
 | `/etc/systemd/system/gre-panel.service` | The unit |
 
 The unit runs as root with `CAP_NET_ADMIN` and `CAP_NET_RAW` retained. `NoNewPrivileges`,
-`ProtectHome`, `ProtectSystem=full` and `PrivateTmp` are all kept. Four common hardening
+`ProtectSystem=full` and `PrivateTmp` are kept. Home-directory isolation is deliberately not
+enabled so the root-run panel can load operator-selected TLS files from any readable host path.
+Four common hardening
 directives would break tunnel management and are deliberately absent: `PrivateNetwork` puts the
 panel in a namespace where the host's interfaces do not exist, `ProtectSystem=strict` makes
 `/etc` read-only so no tunnel unit file can be written, `ProtectKernelModules` stops `ip_gre`

@@ -304,14 +304,35 @@ source_is_remote() {
   esac
 }
 
-is_hidden_by_protect_home() {
-  local path="$1"
-  local resolved
-  resolved="$(readlink -f -- "$path" 2>/dev/null || printf '%s' "$path")"
-  case "$resolved" in
-    /root|/root/*|/home|/home/*|/run/user|/run/user/*) return 0 ;;
-    *) return 1 ;;
-  esac
+systemd_env_quote() {
+  local value="$1"
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  printf '"%s"' "$value"
+}
+
+systemd_env_unquote() {
+  local value="$1" output="" char escaped=0 i
+  if [[ ${#value} -ge 2 && "${value:0:1}" == '"' && "${value: -1}" == '"' ]]; then
+    value="${value:1:${#value}-2}"
+    for ((i = 0; i < ${#value}; i++)); do
+      char="${value:i:1}"
+      if (( escaped )); then
+        output+="$char"
+        escaped=0
+      elif [[ "$char" == '\' ]]; then
+        escaped=1
+      else
+        output+="$char"
+      fi
+    done
+    (( escaped == 0 )) || output+='\'
+    printf '%s' "$output"
+  elif [[ ${#value} -ge 2 && "${value:0:1}" == "'" && "${value: -1}" == "'" ]]; then
+    printf '%s' "${value:1:${#value}-2}"
+  else
+    printf '%s' "$value"
+  fi
 }
 
 # ---------------------------------------------------------------- validation
@@ -352,10 +373,6 @@ validate_supplied() {
       fail "$EXIT_BAD_ARGUMENTS" "--tls-cert-file must be a readable absolute file path."
     [[ "$TLS_KEY_FILE" == /* && -f "$TLS_KEY_FILE" && -r "$TLS_KEY_FILE" ]] ||
       fail "$EXIT_BAD_ARGUMENTS" "--tls-key-file must be a readable absolute file path."
-    is_hidden_by_protect_home "$TLS_CERT_FILE" &&
-      fail "$EXIT_BAD_ARGUMENTS" "The systemd service uses ProtectHome=yes and cannot read TLS files under /root, /home or /run/user. Move both files outside those directories, for example to /etc/gre-panel/certs."
-    is_hidden_by_protect_home "$TLS_KEY_FILE" &&
-      fail "$EXIT_BAD_ARGUMENTS" "The systemd service uses ProtectHome=yes and cannot read TLS files under /root, /home or /run/user. Move both files outside those directories, for example to /etc/gre-panel/certs."
   fi
 }
 validate_supplied
@@ -569,20 +586,12 @@ if [[ $UPGRADE_EXISTING -eq 1 ]]; then
         GRE_PANEL_BIND_HOST) BIND_ADDRESS="$value" ;;
         GRE_PANEL_TLS_CERT_FILE)
           if (( TLS_CERT_FILE_GIVEN == 0 )); then
-            TLS_CERT_FILE="$value"
-            [[ "$TLS_CERT_FILE" == \"*\" && ${#TLS_CERT_FILE} -ge 2 ]] &&
-              TLS_CERT_FILE="${TLS_CERT_FILE:1:${#TLS_CERT_FILE}-2}"
-            [[ "$TLS_CERT_FILE" == \'*\' && ${#TLS_CERT_FILE} -ge 2 ]] &&
-              TLS_CERT_FILE="${TLS_CERT_FILE:1:${#TLS_CERT_FILE}-2}"
+            TLS_CERT_FILE="$(systemd_env_unquote "$value")"
           fi
           ;;
         GRE_PANEL_TLS_KEY_FILE)
           if (( TLS_KEY_FILE_GIVEN == 0 )); then
-            TLS_KEY_FILE="$value"
-            [[ "$TLS_KEY_FILE" == \"*\" && ${#TLS_KEY_FILE} -ge 2 ]] &&
-              TLS_KEY_FILE="${TLS_KEY_FILE:1:${#TLS_KEY_FILE}-2}"
-            [[ "$TLS_KEY_FILE" == \'*\' && ${#TLS_KEY_FILE} -ge 2 ]] &&
-              TLS_KEY_FILE="${TLS_KEY_FILE:1:${#TLS_KEY_FILE}-2}"
+            TLS_KEY_FILE="$(systemd_env_unquote "$value")"
           fi
           ;;
       esac
@@ -815,8 +824,8 @@ GRE_PANEL_DATA_DIR=$DATA_DIR
 GRE_PANEL_BIND_HOST=$BIND_ADDRESS
 GRE_PANEL_BIND_PORT=$PORT
 GRE_PANEL_WEB_PATH=$WEB_PATH
-GRE_PANEL_TLS_CERT_FILE=$TLS_CERT_FILE
-GRE_PANEL_TLS_KEY_FILE=$TLS_KEY_FILE
+GRE_PANEL_TLS_CERT_FILE=$(systemd_env_quote "$TLS_CERT_FILE")
+GRE_PANEL_TLS_KEY_FILE=$(systemd_env_quote "$TLS_KEY_FILE")
 GRE_PANEL_LANGUAGE=$LANGUAGE
 ENV
   chmod 0600 "$ENV_PATH"
@@ -832,7 +841,7 @@ update_tls_env_file() {
     printf '%s\n' "$line"
   done < "$ENV_PATH" > "$temporary"
   printf 'GRE_PANEL_TLS_CERT_FILE=%s\nGRE_PANEL_TLS_KEY_FILE=%s\n' \
-    "$TLS_CERT_FILE" "$TLS_KEY_FILE" >> "$temporary"
+    "$(systemd_env_quote "$TLS_CERT_FILE")" "$(systemd_env_quote "$TLS_KEY_FILE")" >> "$temporary"
   chmod 0600 "$temporary"
   mv -f "$temporary" "$ENV_PATH"
 }
@@ -952,11 +961,12 @@ CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_DAC_OVE
 
 # Hardening that is safe here:
 #   NoNewPrivileges  - the panel never needs to gain privileges it did not start with
-#   ProtectHome      - it has no business in /home, /root or /run/user
 #   ProtectSystem=full - /usr, /boot AND /etc read-only. Everything the panel
 #                      writes under /etc therefore has to be named in
 #                      ReadWritePaths below; a directory that is not listed is
 #                      read-only no matter that the panel runs as root.
+#   User=root         - required to manage system tunnels and read operator-selected
+#                      TLS files from anywhere on the host.
 #   PrivateTmp       - its temporary files are its own
 #
 # Hardening that would BREAK tunnel management, and is deliberately absent:
@@ -969,7 +979,6 @@ CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_DAC_OVE
 #                               netlink and no raw ICMP probing
 #   CapabilityBoundingSet without CAP_NET_ADMIN - no interface can be created
 NoNewPrivileges=yes
-ProtectHome=yes
 ProtectSystem=full
 PrivateTmp=yes
 # Every path the panel writes to. /etc/sysctl.d is here because the panel owns

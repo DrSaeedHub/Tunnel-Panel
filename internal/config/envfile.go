@@ -82,12 +82,20 @@ func readEnvFile(path string) map[string]string {
 		}
 		key = strings.TrimSpace(key)
 		value = strings.TrimSpace(value)
-		// systemd accepts quoted values; the installer does not write them, but
-		// an operator editing the file by hand reasonably might.
+		// systemd-compatible quoted values preserve unusual TLS path characters.
+		// single-quoted values written by an operator are also accepted.
 		if len(value) >= 2 {
 			if (value[0] == '"' && value[len(value)-1] == '"') ||
 				(value[0] == '\'' && value[len(value)-1] == '\'') {
-				value = value[1 : len(value)-1]
+				if value[0] == '"' {
+					if unquoted, err := strconv.Unquote(value); err == nil {
+						value = unquoted
+					} else {
+						value = value[1 : len(value)-1]
+					}
+				} else {
+					value = value[1 : len(value)-1]
+				}
 			}
 		}
 		if key != "" {
@@ -109,7 +117,7 @@ func SetEnvFileValues(path string, updates map[string]string) error {
 
 	for key, value := range updates {
 		if key == "" || strings.Trim(key, "ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_") != "" ||
-			strings.IndexAny(value, "\x00\r\n\\\"") >= 0 {
+			strings.IndexAny(value, "\x00\r\n") >= 0 {
 			return fmt.Errorf("invalid environment value for %q", key)
 		}
 	}
