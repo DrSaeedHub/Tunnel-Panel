@@ -982,7 +982,7 @@ CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_DAC_OVE
 #                      ReadWritePaths below; a directory that is not listed is
 #                      read-only no matter that the panel runs as root.
 #   User=root         - required to manage system tunnels and read operator-selected
-#                      TLS files from anywhere on the host.
+#                      TLS files from their configured paths.
 #   PrivateTmp       - its temporary files are its own
 #
 # Hardening that would BREAK tunnel management, and is deliberately absent:
@@ -996,6 +996,7 @@ CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_DAC_OVE
 #   CapabilityBoundingSet without CAP_NET_ADMIN - no interface can be created
 NoNewPrivileges=yes
 ProtectSystem=full
+ProtectHome=read-only
 PrivateTmp=yes
 # Every path the panel writes to. /etc/sysctl.d is here because the panel owns
 # one file in it, 99-gre-panel.conf, which is how enabling IP forwarding

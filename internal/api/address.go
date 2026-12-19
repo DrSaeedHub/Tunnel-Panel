@@ -344,13 +344,11 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 		entry := audit.Entry{
 			ActionID:   model.AuditActionPanelAddressChange,
 			TargetType: "PanelAddress",
-			TargetID:   fmt.Sprintf("%d%s", port, s.cfg.BasePath()),
+			TargetID:   fmt.Sprint(port),
 			Request: map[string]any{
-				"port": port, "web_path": webPath,
-				"public_host":   publicHost,
-				"previous_port": s.cfg.BindPort, "previous_web_path": s.cfg.WebPath,
-				"tls_enabled": certFile != "",
-				"actor":       "panel",
+				"port": port, "path_changed": webPath != s.cfg.WebPath,
+				"public_host": publicHost, "previous_port": s.cfg.BindPort,
+				"tls_enabled": certFile != "", "actor": "panel",
 			},
 			IsSuccess: true, Duration: time.Since(start), ClientIP: ClientIP(r),
 		}

@@ -306,6 +306,7 @@ func (s *Server) buildRouter() http.Handler {
 	app.Route("/api/v1", func(r chi.Router) {
 		r.Use(s.noStore)
 		r.Use(s.language)
+		r.Use(s.requireSecureTransport)
 
 		r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, CodeNotFound,
@@ -606,6 +607,7 @@ func (s *Server) buildRouter() http.Handler {
 	app.Route("/api/docs", func(r chi.Router) {
 		r.Use(s.noStore)
 		r.Use(s.language)
+		r.Use(s.requireSecureTransport)
 		r.Use(s.requireSetup)
 		r.Use(s.csrfGuard)
 		r.Use(s.requireAuth)

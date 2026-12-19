@@ -565,6 +565,9 @@ func TestAnAddressChangeIsWrittenToTheAuditLog(t *testing.T) {
 	if !strings.Contains(request, fmt.Sprint(newPort)) || !strings.Contains(request, "previous_port") {
 		t.Errorf("the audit entry does not record what changed: %s", request)
 	}
+	if strings.Contains(request, testWebPath) {
+		t.Errorf("the audit entry exposes the hidden web path: %s", request)
+	}
 }
 
 // Without systemd the panel cannot bring itself back, so it stores the change

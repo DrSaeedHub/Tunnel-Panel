@@ -55,11 +55,9 @@ func NewCookieWriterWithTrustedProxies(basePath string, trusted []string) *Cooki
 // HTTP, which would lock an operator out of a panel reached over a private
 // network or an SSH tunnel.
 //
-// The X-Forwarded-Proto header is only trusted when the request originates from
-// a private IP range (RFC1918), which is where a terminating reverse proxy would
-// normally reside. This prevents a client on the public internet from injecting
-// the header and forcing Secure cookies over plain HTTP, which would break the
-// session.
+// The X-Forwarded-Proto header is trusted only from an explicitly configured
+// proxy or a loopback peer. The loopback exception supports a local TLS
+// terminator before the first account has configured trusted proxy ranges.
 func isSecureRequest(r *http.Request) bool {
 	return secureRequestFromTrustedProxy(r, nil)
 }
@@ -70,7 +68,8 @@ func secureRequestFromTrustedProxy(r *http.Request, trusted []string) bool {
 	if r.TLS != nil {
 		return true
 	}
-	if !trustedProxy(r.RemoteAddr, trusted) {
+	peer := parsePeerIP(r.RemoteAddr)
+	if !peer.IsValid() || (!peer.IsLoopback() && !trustedProxy(r.RemoteAddr, trusted)) {
 		return false
 	}
 

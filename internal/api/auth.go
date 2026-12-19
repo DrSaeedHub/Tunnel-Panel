@@ -94,7 +94,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.log.Info("first operator account created", "username", user.Username, "user_id", user.UserID)
+	s.log.Info("first operator account created", "user_id", user.UserID)
 	s.writeSession(w, r, user, http.StatusCreated)
 	s.audit.Write(r.Context(), audit.Entry{
 		ActionID: model.AuditActionLogin, UserID: &user.UserID,

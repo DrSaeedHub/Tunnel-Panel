@@ -849,8 +849,8 @@ func TestForwardedHTTPSRequiresExplicitTrustedProxy(t *testing.T) {
 		trust  []string
 		want   bool
 	}{
-		{name: "untrusted loopback", remote: "127.0.0.1:44321"},
-		{name: "untrusted IPv6 loopback", remote: "[::1]:44321"},
+		{name: "loopback TLS terminator", remote: "127.0.0.1:44321", want: true},
+		{name: "IPv6 loopback TLS terminator", remote: "[::1]:44321", want: true},
 		{name: "untrusted private IPv4", remote: "10.0.0.1:44321"},
 		{name: "trusted IPv4", remote: "10.0.0.1:44321", trust: []string{"10.0.0.1"}, want: true},
 		{name: "trusted IPv6 CIDR", remote: "[fd00::1]:44321", trust: []string{"fd00::/8"}, want: true},

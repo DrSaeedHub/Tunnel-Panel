@@ -640,8 +640,7 @@ func run() error {
 
 	if hasUser, err := authService.HasUser(startupCtx); err == nil && !hasUser {
 		log.Warn("no operator account exists yet; the panel serves only setup and health "+
-			"until the first account is created",
-			"setup_url", fmt.Sprintf("%s://%s%s/auth/setup", cfg.URLScheme(), cfg.ListenAddress(), cfg.APIBasePath()))
+			"until the first account is created")
 	}
 	warnIfExposed(cfg, log)
 	warnIfUnitsAreUnreachable(cfg, log)
@@ -661,8 +660,6 @@ func run() error {
 	go func() {
 		log.Info("listening",
 			"address", cfg.ListenAddress(),
-			"url", fmt.Sprintf("%s://%s%s", cfg.URLScheme(), cfg.ListenAddress(), cfg.BasePath()),
-			"web_path", cfg.WebPath,
 			"port_from", effective.PortSource,
 			"web_path_from", effective.WebPathSource,
 			"version", version,

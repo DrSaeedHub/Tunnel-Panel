@@ -47,8 +47,9 @@ address**; you can also enter a DNS name or IP manually. The selected public hos
 the URLs the panel displays, not the interface it listens on. Leave it empty to use a name from
 the certificate, or the server address. The panel refuses a hostname that does not match the TLS
 certificate. With a certificate configured, it serves `https://<host>:<port>/<web-path>/`;
-otherwise it serves HTTP. Everything lives under the web-path prefix; anything outside it returns
-a bare 404. Restart the service after certificate renewal.
+otherwise it serves HTTP for local access. Remote API requests over HTTP are refused. Everything
+lives under the web-path prefix; anything outside it returns a bare 404. Restart the service after
+certificate renewal.
 
 Running the same line again once the panel is installed opens **`tnp`**, its management CLI,
 instead of installing over the top.
@@ -60,6 +61,10 @@ IP-based URL to a new domain over HTTP, apply the hostname first, reopen the pan
 then enable HTTPS; this avoids the browser's cross-origin security policy interrupting the
 restart check. The panel validates the certificate/hostname pair, stores the paths and host in its
 systemd environment file and restarts the service; certificate renewal still requires a restart.
+For a panel currently served over HTTP, remote API requests (including sign-in and setup) are
+refused rather than sending credentials in cleartext. Configure TLS through a local connection
+or an SSH port forward first; loopback access remains available. A reverse proxy must be listed
+in **Settings → Security → Trusted proxies** for its forwarded HTTPS scheme to be trusted.
 
 ## Performance and exposure hardening
 
@@ -75,6 +80,8 @@ port scans or denial-of-service. For an internet-facing panel, restrict its port
 cloud firewall to your admin IP/VPN, keep the OS and panel updated, use a unique strong password,
 and place it behind a maintained reverse proxy/WAF if you need network-level filtering. Do not
 trust `X-Forwarded-For` or `X-Forwarded-Proto` unless the immediate proxy is listed as trusted.
+The panel sends `X-Robots-Tag: noindex` to discourage search engines from listing its pages; this
+is not an access control and does not stop scanners.
 
 If an older installation still points at `drs/gre-panel` or the previous `AirShark/Tunnel-Panel`
 source and its CLI cannot move sources itself, run this fork's installer once to migrate it. This upgrades in place and
@@ -405,9 +412,9 @@ tnp uninstall       # remove the panel; tunnels and database are asked about sep
 | `/etc/systemd/system/gre-panel.service` | The unit |
 
 The unit runs as root with `CAP_NET_ADMIN` and `CAP_NET_RAW` retained. `NoNewPrivileges`,
-`ProtectSystem=full` and `PrivateTmp` are kept. Home-directory isolation is deliberately not
-enabled so the root-run panel can load operator-selected TLS files from any readable host path.
-Four common hardening
+`ProtectSystem=full`, `ProtectHome=read-only` and `PrivateTmp` are kept. Home directories are
+read-only so the root-run panel can still load TLS files at operator-selected paths without being
+able to modify home data. Four common hardening
 directives would break tunnel management and are deliberately absent: `PrivateNetwork` puts the
 panel in a namespace where the host's interfaces do not exist, `ProtectSystem=strict` makes
 `/etc` read-only so no tunnel unit file can be written, `ProtectKernelModules` stops `ip_gre`

@@ -14,6 +14,7 @@ func init() {
 
 		// internal/api/middleware.go
 		"The request could not be completed.":                                                           "درخواست کامل نشد.",
+		"HTTPS is required for panel API requests. Configure TLS or use a trusted HTTPS proxy.":         "برای درخواست‌های API پنل، HTTPS الزامی است. TLS را پیکربندی کنید یا از پراکسی HTTPS مورد اعتماد استفاده کنید.",
 		"This origin is not allowed to call the API. Add it to security.allowed_origins.":               "این مبدأ اجازهٔ فراخوانی API را ندارد. آن را به security.allowed_origins بیفزایید.",
 		"The panel could not read its database.":                                                        "پنل نتوانست پایگاه داده‌اش را بخواند.",
 		"No operator account exists yet. Create the first account before using the panel.":              "هنوز هیچ حساب اپراتوری وجود ندارد. پیش از استفاده از پنل، نخستین حساب را بسازید.",

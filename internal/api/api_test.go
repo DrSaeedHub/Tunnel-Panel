@@ -534,6 +534,7 @@ func TestSecurityHeadersAreSet(t *testing.T) {
 		"X-Content-Type-Options": "nosniff",
 		"X-Frame-Options":        "DENY",
 		"Referrer-Policy":        "no-referrer",
+		"X-Robots-Tag":           "noindex, nofollow, noarchive",
 		"Cache-Control":          "no-store",
 	}
 	for header, value := range want {
@@ -548,6 +549,23 @@ func TestSecurityHeadersAreSet(t *testing.T) {
 	// worst, so it must not be sent here.
 	if hsts := rec.Header().Get("Strict-Transport-Security"); hsts != "" {
 		t.Errorf("Strict-Transport-Security = %q over plain HTTP, want it absent", hsts)
+	}
+}
+
+func TestFirstAccountUsernameIsNotWrittenToProcessLogs(t *testing.T) {
+	h := newHarness(t, testWebPath)
+	var logs bytes.Buffer
+	h.server.log = slog.New(slog.NewTextHandler(&logs, nil))
+
+	response := h.do(t, http.MethodPost, h.api("/auth/setup"),
+		map[string]string{"username": testUser, "password": testPassword})
+	if response.Code != http.StatusCreated {
+		t.Fatalf("creating the first account = %d, want %d\n%s", response.Code, http.StatusCreated, response.Body.String())
+	}
+	if strings.Contains(logs.String(), "username=") ||
+		strings.Contains(logs.String(), testPassword) ||
+		strings.Contains(logs.String(), "/auth/setup") {
+		t.Errorf("process logs contain setup credentials: %s", logs.String())
 	}
 }
 

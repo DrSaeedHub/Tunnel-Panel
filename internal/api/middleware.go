@@ -103,7 +103,7 @@ func (s *Server) requestContext(next http.Handler) http.Handler {
 		}
 		args := []any{
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", s.requestLogPath(r.URL.Path),
 			"status", rec.status,
 			"duration_ms", time.Since(start).Milliseconds(),
 			"client_ip", ClientIP(r),
@@ -118,6 +118,20 @@ func (s *Server) requestContext(next http.Handler) http.Handler {
 			s.log.Debug("request", args...)
 		}
 	})
+}
+
+func (s *Server) requestLogPath(path string) string {
+	prefix := s.cfg.PathPrefix()
+	if prefix == "" {
+		return path
+	}
+	if path == prefix {
+		return "/"
+	}
+	if strings.HasPrefix(path, prefix+"/") {
+		return strings.TrimPrefix(path, prefix)
+	}
+	return path
 }
 
 // recoverPanic turns a panic into a 500 with the standard envelope rather than
@@ -237,6 +251,7 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Robots-Tag", "noindex, nofollow, noarchive")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.Set("Permissions-Policy", "geolocation=(), microphone=(), camera=(), interest-cohort=()")
@@ -251,6 +266,31 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		}
 		next.ServeHTTP(w, r)
 	})
+}
+
+// requireSecureTransport keeps credentials, session cookies, and control
+// requests off cleartext network connections. Loopback remains available for
+// local administration and a local TLS-terminating reverse proxy.
+func (s *Server) requireSecureTransport(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.cfg.DevMode || auth.SecureRequest(r, s.settings.StringSlice("security.trusted_proxies")) ||
+			loopbackPeer(r.RemoteAddr) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		writeError(w, http.StatusUpgradeRequired, CodeHTTPSRequired,
+			i18n.T(r.Context(), "HTTPS is required for panel API requests. Configure TLS or use a trusted HTTPS proxy."),
+			"", nil)
+	})
+}
+
+func loopbackPeer(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // noStore marks API responses as uncacheable. Settings, status and metrics all

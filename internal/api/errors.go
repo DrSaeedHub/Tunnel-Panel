@@ -24,6 +24,7 @@ const (
 	CodeSetupComplete      = "SETUP_ALREADY_COMPLETE"
 	CodeUnauthenticated    = "UNAUTHENTICATED"
 	CodeForbidden          = "FORBIDDEN"
+	CodeHTTPSRequired      = "HTTPS_REQUIRED"
 	CodeInvalidCredentials = "INVALID_CREDENTIALS"
 	CodeAccountLocked      = "ACCOUNT_LOCKED"
 	CodeAccountInactive    = "ACCOUNT_INACTIVE"

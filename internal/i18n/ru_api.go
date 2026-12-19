@@ -11,6 +11,7 @@ func init() {
 
 		// internal/api/middleware.go
 		"The request could not be completed.":                                                           "Не удалось выполнить запрос.",
+		"HTTPS is required for panel API requests. Configure TLS or use a trusted HTTPS proxy.":         "Для запросов к API панели требуется HTTPS. Настройте TLS или используйте доверенный HTTPS-прокси.",
 		"This origin is not allowed to call the API. Add it to security.allowed_origins.":               "Этому источнику не разрешено вызывать API. Добавьте его в security.allowed_origins.",
 		"The panel could not read its database.":                                                        "Панель не смогла прочитать свою базу данных.",
 		"No operator account exists yet. Create the first account before using the panel.":              "Учётной записи оператора ещё нет. Создайте первую запись, прежде чем пользоваться панелью.",
@@ -74,21 +75,21 @@ func init() {
 
 		// internal/api/address.go
 		"This panel was not started by systemd, so it cannot restart itself. A change made here is stored and takes effect the next time the panel starts.": "Эта панель запущена не systemd, поэтому не может перезапуститься сама. Изменение сохраняется и вступает в силу при следующем запуске панели.",
-		"Give a port, a web path, or TLS certificate paths.":                                             "Укажите порт, веб-путь или пути к сертификату TLS.",
-		"Give both the TLS certificate and private key paths.":                                           "Укажите пути и к сертификату TLS, и к закрытому ключу.",
-		"The panel already has these settings, so there is nothing to change.":                           "Эти настройки панели уже применены, поэтому менять нечего.",
-		"The TLS settings could not be saved: %v":                                                        "Не удалось сохранить настройки TLS: %v",
-		"The TLS settings could not be saved (%v), and the panel address could not be rolled back (%v).": "Не удалось сохранить настройки TLS (%v), а адрес панели не удалось восстановить (%v).",
-		"The TLS certificate path is required when HTTPS is enabled.":                                    "При включённом HTTPS необходимо указать путь к сертификату TLS.",
-		"The TLS private key path is required when HTTPS is enabled.":                                    "При включённом HTTPS необходимо указать путь к закрытому ключу TLS.",
-		"The TLS %s path must be absolute.":                                                              "Путь TLS (%s) должен быть абсолютным.",
-		"The TLS %s path contains a character that cannot be stored safely.":                             "Путь TLS (%s) содержит символ, который нельзя безопасно сохранить.",
-		"The TLS certificate and private key could not be loaded: %v":                                    "Не удалось загрузить сертификат TLS и закрытый ключ: %v",
+		"Give a port, a web path, or TLS certificate paths.":                                                                              "Укажите порт, веб-путь или пути к сертификату TLS.",
+		"Give both the TLS certificate and private key paths.":                                                                            "Укажите пути и к сертификату TLS, и к закрытому ключу.",
+		"The panel already has these settings, so there is nothing to change.":                                                            "Эти настройки панели уже применены, поэтому менять нечего.",
+		"The TLS settings could not be saved: %v":                                                                                         "Не удалось сохранить настройки TLS: %v",
+		"The TLS settings could not be saved (%v), and the panel address could not be rolled back (%v).":                                  "Не удалось сохранить настройки TLS (%v), а адрес панели не удалось восстановить (%v).",
+		"The TLS certificate path is required when HTTPS is enabled.":                                                                     "При включённом HTTPS необходимо указать путь к сертификату TLS.",
+		"The TLS private key path is required when HTTPS is enabled.":                                                                     "При включённом HTTPS необходимо указать путь к закрытому ключу TLS.",
+		"The TLS %s path must be absolute.":                                                                                               "Путь TLS (%s) должен быть абсолютным.",
+		"The TLS %s path contains a character that cannot be stored safely.":                                                              "Путь TLS (%s) содержит символ, который нельзя безопасно сохранить.",
+		"The TLS certificate and private key could not be loaded: %v":                                                                     "Не удалось загрузить сертификат TLS и закрытый ключ: %v",
 		"The panel is restarting and will answer at the new address.":                                                                     "Панель перезапускается и будет отвечать по новому адресу.",
 		"The new address was stored. This panel was not started by systemd, so it cannot restart itself; restart it to apply the change.": "Новый адрес сохранён. Эта панель запущена не systemd, поэтому не может перезапуститься сама; перезапустите её, чтобы применить изменение.",
 		"A port must be between 1 and 65535; %d is not.":                                                                                  "Порт должен быть от 1 до 65535; %d не подходит.",
-		"Port %d cannot be used: %s.": "Порт %d нельзя использовать: %s.",
-		"Port %d cannot be bound on %s, so the panel would not come back on it: %s.": "Порт %d нельзя привязать на %s, поэтому панель не вернулась бы на нём: %s.",
+		"Port %d cannot be used: %s.":                                                                                                     "Порт %d нельзя использовать: %s.",
+		"Port %d cannot be bound on %s, so the panel would not come back on it: %s.":                                                      "Порт %d нельзя привязать на %s, поэтому панель не вернулась бы на нём: %s.",
 
 		// internal/config
 		`path traversal is not allowed in "%s"`:                     "обход пути не разрешён в «%s»",
