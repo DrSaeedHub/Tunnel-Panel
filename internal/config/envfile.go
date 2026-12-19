@@ -29,7 +29,7 @@ var envFileWriteMu sync.Mutex
 // "won" and the panel reported a port it was not on. Measured on a live host:
 //
 //	gre-panel --print-address                          -> port 8787, source "environment"
-//	( . /etc/gre-panel.env; gre-panel --print-address ) -> port 8443, source "database"
+//	( . /etc/gre-panel/gre-panel.env; gre-panel --print-address ) -> port 8443, source "database"
 //
 // The installer then health-checked 8787, found nothing, and reported a working
 // panel as a failed install. The drift check is right about the case it was

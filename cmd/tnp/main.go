@@ -177,7 +177,7 @@ func (a *app) dispatch(ctx context.Context, command string, args []string) int {
 // requireRoot refuses early and says why.
 //
 // Everything this tool does needs root: the database is 0600 in a 0700
-// directory, /etc/gre-panel.env is 0600, and restarting a system service is not
+// directory, the panel environment file is 0600, and restarting a system service is not
 // something an unprivileged user can do. Failing here beats failing three steps
 // in with a permission error that does not name the cause.
 func (a *app) requireRoot() int {

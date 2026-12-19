@@ -654,14 +654,25 @@ func TestSystemdSandboxAllowsPanelHTTPSSettingsToPersist(t *testing.T) {
 	if !strings.Contains(script, "ProtectSystem=full") {
 		t.Fatal("the service no longer uses the expected filesystem hardening")
 	}
-	if !strings.Contains(script, "ReadWritePaths=$DATA_DIR $ENV_PATH") {
-		t.Error("the panel cannot update TLS certificate paths while ProtectSystem=full is active")
+	if !strings.Contains(script, "ReadWritePaths=$DATA_DIR $ENV_DIR") ||
+		!strings.Contains(script, `readonly ENV_PATH="$ENV_DIR/gre-panel.env"`) {
+		t.Error("the panel needs its dedicated writable environment directory for atomic TLS updates")
 	}
 	if regexp.MustCompile(`(?m)^ProtectHome=`).MatchString(script) {
 		t.Error("the service hides operator-selected TLS paths through ProtectHome")
 	}
 	if !strings.Contains(script, "User=root") {
 		t.Error("the panel must retain the root identity needed to read operator-selected TLS files")
+	}
+}
+
+func TestInstallerMigratesTheLegacyEnvironmentFile(t *testing.T) {
+	script := readScript(t, "install.sh")
+	migrate := strings.Index(script, `install -m 0600 "$LEGACY_ENV_PATH" "$ENV_PATH"`)
+	readEnv := strings.Index(script, `if [[ -f "$ENV_PATH" ]]; then`)
+	if !strings.Contains(script, `readonly LEGACY_ENV_PATH="/etc/gre-panel.env"`) ||
+		migrate < 0 || readEnv < 0 || migrate > readEnv {
+		t.Error("existing installations must migrate the old environment file before reading settings from the new path")
 	}
 }
 

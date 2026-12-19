@@ -45,7 +45,7 @@ type addressChange struct {
 //	announce      the new URL is printed before anything changes, because the
 //	              operator is about to lose the connection they are on
 //	store         the database, which is the source of truth
-//	sync the file /etc/gre-panel.env is kept in step so it does not lie; the
+//	sync the systemd environment file is kept in step so it does not lie; the
 //	              seed is refreshed with it so the panel does not read its own
 //	              change as an edit
 //	restart       systemctl, from outside the panel's cgroup
@@ -200,13 +200,12 @@ func restoreEnv(env *panelEnv, port, webPath string, hadWebPath bool) {
 	env.file.Set(config.EnvWebPath, "")
 }
 
-// syncEnvFile keeps /etc/gre-panel.env saying what is actually in effect.
+// syncEnvFile keeps the systemd environment file saying what is actually in effect.
 //
-// The panel cannot do this — /etc is read-only under its unit — so a change
-// made in the browser leaves the file behind and the panel reports the
-// disagreement instead. The CLI is not sandboxed, so when it is the one making
-// the change it keeps the two in step, and refreshes the stored seed to match
-// so the next start does not read the file it just wrote as an operator edit.
+// Browser address changes are stored in the database; the environment file
+// remains the startup seed and is deliberately not rewritten as an override.
+// The CLI, when asked to change the address, keeps its seed in step with the
+// database so the next start does not read its own change as an operator edit.
 func (a *app) syncEnvFile(env *panelEnv, database dbHandle, ctx context.Context,
 	port int, webPath string, seed address.Seed) error {
 

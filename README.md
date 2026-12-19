@@ -379,7 +379,7 @@ tnp uninstall       # remove the panel; tunnels and database are asked about sep
 | `/usr/local/bin/gre-panel` | The panel |
 | `/usr/local/bin/tnp` | The management CLI |
 | `/var/lib/gre-panel/` | Database and JWT key, mode `0700` |
-| `/etc/gre-panel.env` | Bind address, port, web path, mode `0600` |
+| `/etc/gre-panel/gre-panel.env` | Bind address, port, web path and TLS paths, mode `0600` |
 | `/etc/systemd/system/gre-panel.service` | The unit |
 
 The unit runs as root with `CAP_NET_ADMIN` and `CAP_NET_RAW` retained. `NoNewPrivileges`,

@@ -36,7 +36,7 @@ function address(overrides: Record<string, unknown> = {}) {
     sources: { port: 'database', web_path: 'database' },
     can_apply: true,
     protected_ports: [{ port: 22, reason: 'the SSH daemon is listening on it', process: 'sshd' }],
-    env_file: { path: '/etc/gre-panel.env', port: 8443, web_path: 'panel-a1b2c3', disagrees: false },
+    env_file: { path: '/etc/gre-panel/gre-panel.env', port: 8443, web_path: 'panel-a1b2c3', disagrees: false },
     ...overrides,
   }
 }
@@ -208,11 +208,11 @@ describe('PanelAddressSection', () => {
     vi.mocked(api.get).mockImplementation(
       async () =>
         address({
-          env_file: { path: '/etc/gre-panel.env', port: 8443, web_path: 'old-path', disagrees: true },
+          env_file: { path: '/etc/gre-panel/gre-panel.env', port: 8443, web_path: 'old-path', disagrees: true },
         }) as never,
     )
     mount()
-    expect(await screen.findByText(/\/etc\/gre-panel\.env still says/i)).toBeTruthy()
+    expect(await screen.findByText(/\/etc\/gre-panel\/gre-panel\.env still says/i)).toBeTruthy()
   })
 
   it('does not offer to move the panel when it cannot restart itself', async () => {

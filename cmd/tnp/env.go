@@ -14,7 +14,7 @@ import (
 	"github.com/drs/gre-panel/internal/config"
 )
 
-// envFile is /etc/gre-panel.env, held as the lines it is made of.
+// envFile is the panel's systemd environment file, held as the lines it is made of.
 //
 // It is edited rather than rewritten. systemd reads this file, an operator may
 // have added a variable to it, and a tool that regenerates it from a template

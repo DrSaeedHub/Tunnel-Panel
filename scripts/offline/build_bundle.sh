@@ -385,7 +385,7 @@ which still confirms before deleting, or with \`--yes\` for automation.
 | Service status | \`systemctl status gre-panel\` |
 | Logs | \`journalctl -u gre-panel -n 50\` |
 | Install log | \`/var/log/gre-panel-offline-install.log\` |
-| Configuration seed | \`/etc/gre-panel.env\` |
+| Configuration seed | \`/etc/gre-panel/gre-panel.env\` |
 | Database and data | \`/var/lib/gre-panel/\` |
 | Management CLI | \`tnp\` |
 

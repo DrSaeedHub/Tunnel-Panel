@@ -33,7 +33,9 @@ readonly SERVICE_NAME="gre-panel"
 readonly BINARY_PATH="/usr/local/bin/gre-panel"
 readonly DATA_DIR="/var/lib/gre-panel"
 readonly UNIT_PATH="/etc/systemd/system/gre-panel.service"
-readonly ENV_PATH="/etc/gre-panel.env"
+readonly ENV_DIR="/etc/gre-panel"
+readonly ENV_PATH="$ENV_DIR/gre-panel.env"
+readonly LEGACY_ENV_PATH="/etc/gre-panel.env"
 # The management CLI, installed beside the panel. It is what an operator gets
 # when they run this script again on a host that already has it, and it is the
 # only thing on the system that can change the panel's port or reset a password
@@ -477,6 +479,7 @@ if [[ "$MODE" == "uninstall" ]]; then
   fi
 
   rm -f "$UNIT_PATH" "$BINARY_PATH" "$ENV_PATH"
+  rm -f "$LEGACY_ENV_PATH"
   systemctl daemon-reload
 
   # The CLI outlives the panel by default. Removing the panel and the tool that
@@ -499,6 +502,16 @@ if [[ "$MODE" == "uninstall" ]]; then
   fi
   step "The panel has been removed."
   exit "$EXIT_OK"
+fi
+
+# The panel updates TLS settings atomically by creating a temporary file and
+# renaming it over the environment file. A file-only ReadWritePaths exception
+# makes the file writable but leaves its parent directory read-only under
+# ProtectSystem=full, so the temp-file creation fails with EROFS. Give the
+# service a private, dedicated configuration directory instead.
+install -d -m 0755 "$ENV_DIR"
+if [[ ! -e "$ENV_PATH" && -f "$LEGACY_ENV_PATH" ]]; then
+  install -m 0600 "$LEGACY_ENV_PATH" "$ENV_PATH"
 fi
 
 # ---------------------------------------------------------------- gather input
@@ -985,7 +998,7 @@ PrivateTmp=yes
 # one file in it, 99-gre-panel.conf, which is how enabling IP forwarding
 # survives a reboot: without the carve-out that write fails on a read-only
 # filesystem and the forwarding switch can never be turned on from the panel.
-ReadWritePaths=$DATA_DIR $ENV_PATH /etc/systemd/system /etc/systemd/network /etc/sysctl.d /run/systemd
+ReadWritePaths=$DATA_DIR $ENV_DIR /etc/systemd/system /etc/systemd/network /etc/sysctl.d /run/systemd
 
 [Install]
 WantedBy=multi-user.target
@@ -1103,6 +1116,7 @@ fi
 
 say ""
 step "The panel is running."
+rm -f "$LEGACY_ENV_PATH"
 say ""
 say "  URL:      $PANEL_URL"
 if [[ -z "$WEB_PATH" ]]; then

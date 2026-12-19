@@ -40,7 +40,7 @@ const (
 // The panel updates TLS certificate paths here; systemd reads them on restart.
 // Address settings are stored in the database, so the file's port and web path
 // remain startup seeds rather than the live source of truth.
-const EnvFilePath = "/etc/gre-panel.env"
+const EnvFilePath = "/etc/gre-panel/gre-panel.env"
 
 // Environment variable names (§5.1).
 const (
