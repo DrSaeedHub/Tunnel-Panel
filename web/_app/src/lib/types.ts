@@ -1835,6 +1835,9 @@ export interface PanelAddress {
   web_path: string
   base_path: string
   url: string
+  tls_enabled: boolean
+  tls_cert_file: string
+  tls_key_file: string
   sources: { port: string; web_path: string }
   /** Present only when the configured port could not be bound. */
   fallback?: {
@@ -1864,6 +1867,7 @@ export interface PanelAddressChange {
   previous_url: string
   port: number
   web_path: string
+  tls_enabled: boolean
   health_url: string
   restarting: boolean
   /** False when the change moves the cookie path, so signing in again is expected. */

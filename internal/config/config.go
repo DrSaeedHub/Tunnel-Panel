@@ -37,11 +37,9 @@ const (
 
 // EnvFilePath is the environment file the installer writes and systemd reads.
 //
-// The panel cannot write it — the unit runs ProtectSystem=full — so it is named
-// here only to be reported: a port changed through the panel leaves this file
-// saying something else, and an operator reading it deserves to be told that
-// rather than to be quietly wrong. The CLI, which is not sandboxed, keeps it in
-// step when it is the one making the change.
+// The panel updates TLS certificate paths here; systemd reads them on restart.
+// Address settings are stored in the database, so the file's port and web path
+// remain startup seeds rather than the live source of truth.
 const EnvFilePath = "/etc/gre-panel.env"
 
 // Environment variable names (§5.1).
@@ -51,6 +49,8 @@ const (
 	EnvBindHost     = "GRE_PANEL_BIND_HOST"
 	EnvBindPort     = "GRE_PANEL_BIND_PORT"
 	EnvWebPath      = "GRE_PANEL_WEB_PATH"
+	EnvTLSCertFile  = "GRE_PANEL_TLS_CERT_FILE"
+	EnvTLSKeyFile   = "GRE_PANEL_TLS_KEY_FILE"
 	EnvSystemdDir   = "GRE_PANEL_SYSTEMD_DIR"
 	EnvNetworkdDir  = "GRE_PANEL_NETWORKD_DIR"
 	EnvIPBin        = "GRE_PANEL_IP_BIN"
@@ -74,6 +74,8 @@ type Config struct {
 	BindHost     string
 	BindPort     int
 	WebPath      string // normalised: no leading or trailing slash, possibly empty
+	TLSCertFile  string
+	TLSKeyFile   string
 	SystemdDir   string
 	NetworkdDir  string
 	IPBin        string
@@ -121,6 +123,17 @@ func (c *Config) ListenAddress() string {
 	return net.JoinHostPort(c.BindHost, strconv.Itoa(c.BindPort))
 }
 
+// TLSEnabled reports whether the panel will terminate TLS itself.
+func (c *Config) TLSEnabled() bool { return c.TLSCertFile != "" && c.TLSKeyFile != "" }
+
+// URLScheme is the scheme used to reach the panel directly.
+func (c *Config) URLScheme() string {
+	if c.TLSEnabled() {
+		return "https"
+	}
+	return "http"
+}
+
 // PathPrefix returns the router mount prefix: "/abc123", or "" when no web path
 // is configured. It never ends in a slash.
 func (c *Config) PathPrefix() string {
@@ -165,6 +178,8 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 		DataDir:      envString(getenv, EnvDataDir, DefaultDataDir),
 		DBPath:       envString(getenv, EnvDBPath, ""),
 		BindHost:     envString(getenv, EnvBindHost, DefaultBindHost),
+		TLSCertFile:  envString(getenv, EnvTLSCertFile, ""),
+		TLSKeyFile:   envString(getenv, EnvTLSKeyFile, ""),
 		SystemdDir:   envString(getenv, EnvSystemdDir, DefaultSystemdDir),
 		NetworkdDir:  envString(getenv, EnvNetworkdDir, DefaultNetworkdDir),
 		IPBin:        envString(getenv, EnvIPBin, ""),
@@ -192,6 +207,8 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	fs.StringVar(&c.BindHost, "bind-host", c.BindHost, "listen address ($"+EnvBindHost+")")
 	fs.IntVar(&port, "bind-port", port, "listen port ($"+EnvBindPort+")")
 	fs.StringVar(&rawWebPath, "web-path", rawWebPath, "secret URL path prefix the panel is served under ($"+EnvWebPath+")")
+	fs.StringVar(&c.TLSCertFile, "tls-cert-file", c.TLSCertFile, "TLS certificate PEM file ($"+EnvTLSCertFile+")")
+	fs.StringVar(&c.TLSKeyFile, "tls-key-file", c.TLSKeyFile, "TLS private key PEM file ($"+EnvTLSKeyFile+")")
 	fs.StringVar(&c.SystemdDir, "systemd-dir", c.SystemdDir, "systemd unit output directory ($"+EnvSystemdDir+")")
 	fs.StringVar(&c.NetworkdDir, "networkd-dir", c.NetworkdDir, "systemd-networkd output directory ($"+EnvNetworkdDir+")")
 	fs.StringVar(&c.IPBin, "ip-bin", c.IPBin, "path to the ip binary, autodetected when empty ($"+EnvIPBin+")")
@@ -282,6 +299,21 @@ func (c *Config) finalize() error {
 	}
 	if strings.TrimSpace(c.BindHost) == "" {
 		return errors.New("bind host must not be empty")
+	}
+	c.TLSCertFile = strings.TrimSpace(c.TLSCertFile)
+	c.TLSKeyFile = strings.TrimSpace(c.TLSKeyFile)
+	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
+		return errors.New("TLS certificate and key files must be configured together")
+	}
+	if c.TLSCertFile != "" {
+		c.TLSCertFile, err = filepath.Abs(c.TLSCertFile)
+		if err != nil {
+			return fmt.Errorf("resolving TLS certificate path: %w", err)
+		}
+		c.TLSKeyFile, err = filepath.Abs(c.TLSKeyFile)
+		if err != nil {
+			return fmt.Errorf("resolving TLS key path: %w", err)
+		}
 	}
 
 	switch strings.ToLower(strings.TrimSpace(c.LogLevel)) {

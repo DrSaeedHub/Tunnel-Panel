@@ -21,7 +21,7 @@ func TestIsLocalReleaseBase(t *testing.T) {
 
 	remote := []string{
 		DefaultReleaseBase,
-		"https://github.com/AirShark/Tunnel-Panel/releases/download",
+		"https://github.com/Shellgate/Tunnel-Panel/releases/download",
 		"https://example.com/mirror/dist/release",
 	}
 	for _, base := range remote {
@@ -31,17 +31,27 @@ func TestIsLocalReleaseBase(t *testing.T) {
 	}
 }
 
-func TestMigrateInstallerConfigUsesAirSharkForOldUpstream(t *testing.T) {
+func TestMigrateInstallerConfigUsesShellgateForPreviousSources(t *testing.T) {
 	legacy := migrateInstallerConfig(installerConfig{
 		ReleaseBase:  "https://github.com/drs/gre-panel/releases/download",
 		InstallerURL: "https://raw.githubusercontent.com/drs/gre-panel/main/scripts/install.sh",
 		Version:      "v0.1.0",
 	})
 	if legacy.ReleaseBase != DefaultReleaseBase || legacy.InstallerURL != DefaultInstallerURL {
-		t.Errorf("legacy config = %+v, want AirShark release and installer URLs", legacy)
+		t.Errorf("legacy config = %+v, want Shellgate release and installer URLs", legacy)
 	}
 	if legacy.Version != "v0.1.0" {
 		t.Errorf("migration changed installed version to %q", legacy.Version)
+	}
+
+	previousFork := installerConfig{
+		ReleaseBase:  "https://github.com/AirShark/Tunnel-Panel/releases/download",
+		InstallerURL: "https://raw.githubusercontent.com/AirShark/Tunnel-Panel/main/scripts/install.sh",
+		Version:      "v0.2.0",
+	}
+	if got := migrateInstallerConfig(previousFork); got.ReleaseBase != DefaultReleaseBase ||
+		got.InstallerURL != DefaultInstallerURL {
+		t.Errorf("previous fork config = %+v, want Shellgate release and installer URLs", got)
 	}
 
 	custom := installerConfig{

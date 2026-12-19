@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 
 import { ApiError, api } from '@/lib/api'
@@ -149,7 +150,7 @@ export function useTunnelActions(): ActionState {
 function describeAction(
   action: TunnelAction,
   name: string,
-  t: (key: string, options?: Record<string, unknown>) => string,
+  t: TFunction,
 ): string {
   const label = {
     up: t('actions.enable'),

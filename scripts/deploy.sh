@@ -107,7 +107,7 @@ fi
 for host in "${HOSTS[@]}"; do
   step "Installing on $host through the published installer"
   ssh -o ConnectTimeout=20 "$host" \
-    "bash <(curl -Ls https://raw.githubusercontent.com/AirShark/Tunnel-Panel/main/scripts/install.sh) --upgrade --yes --json" ||
+    "bash <(curl -Ls https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/alfa/scripts/install.sh) --upgrade --yes --json" ||
     fail "installing on $host failed"
 done
 

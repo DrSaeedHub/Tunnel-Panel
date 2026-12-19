@@ -2,11 +2,13 @@ package api
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -41,12 +43,15 @@ type addressResponse struct {
 	// would take the panel down.
 	CanApply       bool   `json:"can_apply"`
 	CannotApplyWhy string `json:"cannot_apply_why,omitempty"`
+	TLSEnabled     bool   `json:"tls_enabled"`
+	TLSCertFile    string `json:"tls_cert_file"`
+	TLSKeyFile     string `json:"tls_key_file"`
 	// ProtectedPorts are the ports a change will be refused for, listed up
 	// front so the form can say so before the operator submits.
 	ProtectedPorts []protectedPortInfo `json:"protected_ports"`
-	// EnvFile is what /etc/gre-panel.env still says. It is reported because the
-	// panel cannot write that file, so a change made here leaves it behind, and
-	// an operator reading it would otherwise be misled.
+	// EnvFile reports the bootstrap file used by systemd. The panel updates TLS
+	// certificate paths there; the database remains authoritative for address
+	// changes.
 	EnvFile addressEnvInfo `json:"env_file"`
 }
 
@@ -67,8 +72,10 @@ type addressEnvInfo struct {
 // absent keeps its current value, so changing the port does not silently move
 // the web path.
 type panelAddressRequest struct {
-	Port    *int    `json:"port"`
-	WebPath *string `json:"web_path"`
+	Port        *int    `json:"port"`
+	WebPath     *string `json:"web_path"`
+	TLSCertFile *string `json:"tls_cert_file"`
+	TLSKeyFile  *string `json:"tls_key_file"`
 }
 
 // addressChangeResponse is answered before anything is applied.
@@ -82,6 +89,7 @@ type addressChangeResponse struct {
 	PreviousURL string `json:"previous_url"`
 	Port        int    `json:"port"`
 	WebPath     string `json:"web_path"`
+	TLSEnabled  bool   `json:"tls_enabled"`
 	// HealthURL is what the browser should poll to know the panel is back. It
 	// is given rather than assembled by the frontend so there is one place that
 	// knows an empty web path must not produce a double slash.
@@ -108,13 +116,16 @@ func (s *Server) addressSnapshot(ctx context.Context) addressResponse {
 		Port:           s.cfg.BindPort,
 		WebPath:        s.cfg.WebPath,
 		BasePath:       s.cfg.BasePath(),
-		URL:            address.URL("http", s.publicHost(), s.cfg.BindPort, s.cfg.WebPath),
+		URL:            address.URL(s.cfg.URLScheme(), s.publicHost(), s.cfg.BindPort, s.cfg.WebPath),
+		TLSEnabled:     s.cfg.TLSEnabled(),
+		TLSCertFile:    s.cfg.TLSCertFile,
+		TLSKeyFile:     s.cfg.TLSKeyFile,
 		Sources:        s.addressSources,
 		Fallback:       s.addressFallback,
 		CanApply:       s.underSystemd,
 		ProtectedPorts: []protectedPortInfo{},
 		EnvFile: addressEnvInfo{
-			Path:      config.EnvFilePath,
+			Path:      s.envFilePath,
 			Port:      s.cfg.SeedBindPort,
 			WebPath:   s.cfg.SeedWebPath,
 			Disagrees: s.cfg.SeedBindPort != s.cfg.BindPort || s.cfg.SeedWebPath != s.cfg.WebPath,
@@ -184,9 +195,14 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 			"", nil)
 		return
 	}
-	if req.Port == nil && req.WebPath == nil {
+	if req.Port == nil && req.WebPath == nil && req.TLSCertFile == nil && req.TLSKeyFile == nil {
 		writeError(w, http.StatusBadRequest, CodeValidationFailed,
-			i18n.T(ctx, "Give a port, a web path, or both."), "", nil)
+			i18n.T(ctx, "Give a port, a web path, or TLS certificate paths."), "", nil)
+		return
+	}
+	if (req.TLSCertFile == nil) != (req.TLSKeyFile == nil) {
+		writeError(w, http.StatusBadRequest, CodeValidationFailed,
+			i18n.T(ctx, "Give both the TLS certificate and private key paths."), "tls_cert_file", nil)
 		return
 	}
 
@@ -204,21 +220,38 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 		webPath = normalised
 	}
 
-	if port == s.cfg.BindPort && webPath == s.cfg.WebPath {
+	certFile, keyFile := s.cfg.TLSCertFile, s.cfg.TLSKeyFile
+	if req.TLSCertFile != nil {
+		var err error
+		certFile, keyFile, err = validateTLSFiles(ctx, *req.TLSCertFile, *req.TLSKeyFile)
+		if err != nil {
+			field := "tls_cert_file"
+			if strings.Contains(err.Error(), "private key") {
+				field = "tls_key_file"
+			}
+			writeError(w, http.StatusUnprocessableEntity, CodeValidationFailed, err.Error(), field, nil)
+			return
+		}
+	}
+	tlsChanged := certFile != s.cfg.TLSCertFile || keyFile != s.cfg.TLSKeyFile
+
+	if port == s.cfg.BindPort && webPath == s.cfg.WebPath && !tlsChanged {
 		writeError(w, http.StatusUnprocessableEntity, CodeValidationFailed,
-			i18n.T(ctx, "The panel is already at that address, so there is nothing to change."), "", nil)
+			i18n.T(ctx, "The panel already has these settings, so there is nothing to change."), "", nil)
 		return
 	}
 
-	if err := s.validateNewPort(ctx, port); err != nil {
-		var v *addressRefusal
-		if errors.As(err, &v) {
-			writeError(w, http.StatusUnprocessableEntity, v.Code, v.Message, "port",
-				map[string]any{"port": port})
+	if port != s.cfg.BindPort {
+		if err := s.validateNewPort(ctx, port); err != nil {
+			var v *addressRefusal
+			if errors.As(err, &v) {
+				writeError(w, http.StatusUnprocessableEntity, v.Code, v.Message, "port",
+					map[string]any{"port": port})
+				return
+			}
+			writeError(w, http.StatusUnprocessableEntity, CodeValidationFailed, i18n.Tr(ctx, err.Error()), "port", nil)
 			return
 		}
-		writeError(w, http.StatusUnprocessableEntity, CodeValidationFailed, i18n.Tr(ctx, err.Error()), "port", nil)
-		return
 	}
 
 	// The seed recorded is the environment file as this process read it at
@@ -228,18 +261,40 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 		s.writeDomainError(w, r, err)
 		return
 	}
+	if tlsChanged {
+		if err := config.SetEnvFileValues(s.envFilePath, map[string]string{
+			config.EnvTLSCertFile: certFile,
+			config.EnvTLSKeyFile:  keyFile,
+		}); err != nil {
+			rollbackErr := address.Set(ctx, s.db, s.cfg.BindPort, s.cfg.WebPath,
+				address.Seed{Port: s.cfg.SeedBindPort, WebPath: s.cfg.SeedWebPath, PortProvided: s.cfg.SeedBindPortSet, WebPathProvided: s.cfg.SeedWebPathSet})
+			message := i18n.T(ctx, "The TLS settings could not be saved: %v", err)
+			if rollbackErr != nil {
+				message = i18n.T(ctx, "The TLS settings could not be saved (%v), and the panel address could not be rolled back (%v).",
+					err, rollbackErr)
+			}
+			writeError(w, http.StatusInternalServerError, CodeInternal, message, "", nil)
+			return
+		}
+	}
 
 	// A cookie is scoped to a path and not to a port, so moving the port keeps
 	// the session and moving the web path does not — unless the panel is moving
 	// out from the root, whose cookies are sent everywhere below it.
-	sessionSurvives := webPath == s.cfg.WebPath || s.cfg.WebPath == ""
+	sessionSurvives := (webPath == s.cfg.WebPath || s.cfg.WebPath == "") &&
+		!(s.cfg.TLSEnabled() && certFile == "")
+	newScheme := "http"
+	if certFile != "" {
+		newScheme = "https"
+	}
 
 	response := addressChangeResponse{
-		URL:             address.URL("http", s.publicHost(), port, webPath),
-		PreviousURL:     address.URL("http", s.publicHost(), s.cfg.BindPort, s.cfg.WebPath),
+		URL:             address.URL(newScheme, s.publicHost(), port, webPath),
+		PreviousURL:     address.URL(s.cfg.URLScheme(), s.publicHost(), s.cfg.BindPort, s.cfg.WebPath),
 		Port:            port,
 		WebPath:         webPath,
-		HealthURL:       address.HealthURL("http", s.publicHost(), port, webPath),
+		TLSEnabled:      certFile != "",
+		HealthURL:       address.HealthURL(newScheme, s.publicHost(), port, webPath),
 		Restarting:      s.underSystemd,
 		SessionSurvives: sessionSurvives,
 	}
@@ -258,7 +313,8 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 			Request: map[string]any{
 				"port": port, "web_path": webPath,
 				"previous_port": s.cfg.BindPort, "previous_web_path": s.cfg.WebPath,
-				"actor": "panel",
+				"tls_enabled": certFile != "",
+				"actor":       "panel",
 			},
 			IsSuccess: true, Duration: time.Since(start), ClientIP: ClientIP(r),
 		}
@@ -273,6 +329,35 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 	if s.underSystemd && s.restart != nil {
 		s.restart(fmt.Sprintf("the panel address changed to %s", response.URL))
 	}
+}
+
+func validateTLSFiles(ctx context.Context, certFile, keyFile string) (string, string, error) {
+	certFile, keyFile = strings.TrimSpace(certFile), strings.TrimSpace(keyFile)
+	if certFile == "" && keyFile == "" {
+		return "", "", nil
+	}
+	if certFile == "" {
+		return "", "", i18n.Errorf(ctx, "The TLS certificate path is required when HTTPS is enabled.")
+	}
+	if keyFile == "" {
+		return "", "", i18n.Errorf(ctx, "The TLS private key path is required when HTTPS is enabled.")
+	}
+	for _, entry := range []struct{ name, path string }{
+		{name: "certificate", path: certFile},
+		{name: "private key", path: keyFile},
+	} {
+		if !filepath.IsAbs(entry.path) {
+			return "", "", i18n.Errorf(ctx, "The TLS %s path must be absolute.", entry.name)
+		}
+		if strings.ContainsAny(entry.path, "\x00\r\n\\\"") {
+			return "", "", i18n.Errorf(ctx, "The TLS %s path contains a character that cannot be stored safely.", entry.name)
+		}
+	}
+	certFile, keyFile = filepath.Clean(certFile), filepath.Clean(keyFile)
+	if _, err := tls.LoadX509KeyPair(certFile, keyFile); err != nil {
+		return "", "", i18n.Errorf(ctx, "The TLS certificate and private key could not be loaded: %v", err)
+	}
+	return certFile, keyFile, nil
 }
 
 // addressRefusal is a validation failure that carries its own code, so the

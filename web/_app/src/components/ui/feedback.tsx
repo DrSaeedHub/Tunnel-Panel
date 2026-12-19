@@ -1,4 +1,5 @@
 import { AlertTriangle, Inbox, RefreshCw } from 'lucide-react'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 
 import { ApiError, NetworkError } from '@/lib/api'
@@ -163,7 +164,7 @@ export function ErrorState({
 /** Turns any thrown value into the four things the error card renders. */
 export function describeError(
   error: unknown,
-  t: (key: string, options?: Record<string, unknown>) => string,
+  t: TFunction,
 ): { message: string; code: string; field: string; details: string } {
   if (error instanceof NetworkError) {
     return { message: t('errors.network'), code: 'NETWORK', field: '', details: '' }
@@ -190,7 +191,7 @@ export function describeError(
  * not be reached" is the truth of it, where "Request failed with status 502"
  * was English on every screen and said nothing an operator could act on.
  */
-function fallbackMessage(error: ApiError, t: (key: string) => string): string {
+function fallbackMessage(error: ApiError, t: TFunction): string {
   switch (error.code) {
     case 'NOT_FOUND':
       return t('errors.notFound')

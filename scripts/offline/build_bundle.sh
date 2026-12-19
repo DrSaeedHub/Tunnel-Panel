@@ -64,8 +64,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 case "$UBUNTU" in
-  22.04|24.04) ;;
-  *) fail "--ubuntu must be 22.04 or 24.04; only those releases are built and tested." ;;
+  22.04|24.04|26.04) ;;
+  *) fail "--ubuntu must be 22.04, 24.04 or 26.04; only those releases are built and tested." ;;
 esac
 case "$FLAVOR" in
   standard|bootstrap) ;;
@@ -81,9 +81,9 @@ esac
 # ------------------------------------------------------------ host suitability
 #
 # The dependency closure is resolved by this host's apt against this host's
-# package universe. Building a 22.04 bundle on a 24.04 host would fill the
-# repository with 24.04 packages under a 22.04 label — the exact lie the
-# manifest exists to prevent.
+# package universe. Building a bundle for one Ubuntu release on another would
+# label packages from the wrong universe — the exact lie the manifest exists
+# to prevent.
 
 HOST_ID="$(. /etc/os-release && printf '%s' "$ID")"
 HOST_VERSION="$(. /etc/os-release && printf '%s' "$VERSION_ID")"
@@ -278,7 +278,7 @@ step "Writing manifest.json"
   printf '  "application": "gre-panel",\n'
   printf '  "version": "%s",\n' "$VERSION"
   printf '  "commit": "%s",\n' "$COMMIT"
-  printf '  "repository": "https://github.com/AirShark/Tunnel-Panel",\n'
+  printf '  "repository": "https://github.com/Shellgate/Tunnel-Panel",\n'
   printf '  "built_at": "%s",\n' "$BUILT_AT"
   printf '  "source_date": "%s",\n' "$BUILD_DATE"
   printf '  "ubuntu_version": "%s",\n' "$UBUNTU"

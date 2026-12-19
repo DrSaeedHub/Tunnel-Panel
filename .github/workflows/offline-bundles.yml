@@ -1,6 +1,6 @@
 # Build fully offline installation bundles on every push.
 #
-# Four artefacts per run: {Ubuntu 22.04, 24.04} x {standard, bootstrap}, all
+# Six artefacts per run: {Ubuntu 22.04, 24.04, 26.04} x {standard, bootstrap}, all
 # amd64. Each is a tar.gz that installs the panel on a server with no
 # internet access — the static binaries, the installer, and a local APT
 # repository for that exact Ubuntu release.
@@ -45,7 +45,7 @@ jobs:
 
       - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
         with:
-          node-version: 18
+          node-version: 24
           cache: npm
           cache-dependency-path: web/_app/package-lock.json
 
@@ -98,7 +98,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        ubuntu: ["22.04", "24.04"]
+        ubuntu: ["22.04", "24.04", "26.04"]
     container:
       image: ubuntu:${{ matrix.ubuntu }}
     env:
@@ -220,7 +220,7 @@ jobs:
       - name: Create or update the release
         run: |
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "$TAG" --notes "Static binaries for amd64 and arm64, installed by the one-liner in the README, plus offline installation bundles for Ubuntu 22.04 and 24.04 (amd64). See README_OFFLINE.md inside each bundle."
+            gh release create "$TAG" --title "$TAG" --notes "Static binaries for amd64 and arm64, installed by the one-liner in the README, plus offline installation bundles for Ubuntu 22.04, 24.04 and 26.04 (amd64). See README_OFFLINE.md inside each bundle."
           fi
           gh release upload "$TAG" upload/* --clobber
           gh release edit "$TAG" --latest

@@ -441,6 +441,23 @@ func TestTheInstallerAcceptsAnEmptyWebPath(t *testing.T) {
 	}
 }
 
+func TestTheInstallerPersistsTLSFilesAndUsesHTTPS(t *testing.T) {
+	script := readScript(t, "install.sh")
+	for _, required := range []string{
+		"--tls-cert-file", "--tls-key-file",
+		"GRE_PANEL_TLS_CERT_FILE=$TLS_CERT_FILE",
+		"GRE_PANEL_TLS_KEY_FILE=$TLS_KEY_FILE",
+		"PANEL_SCHEME=\"https\"",
+		"HEALTH_URL=\"$PANEL_SCHEME://",
+		"SETUP_URL=\"$PANEL_SCHEME://",
+		"PANEL_URL=\"$PANEL_SCHEME://",
+	} {
+		if !strings.Contains(script, required) {
+			t.Errorf("the installer does not wire %q through configuration and the HTTPS URLs", required)
+		}
+	}
+}
+
 // After an upgrade the environment file is only a seed: the panel stores where
 // it serves in its database and can be moved from the browser, which it cannot
 // write back to /etc. Polling the file's port would then health-check an
@@ -624,5 +641,31 @@ func TestThePanelChecksTheRepositoryTheInstallerInstallsFrom(t *testing.T) {
 	if !strings.Contains(script, "GRE_PANEL_RELEASE_BASE=") {
 		t.Error("the installer records no release base, so the panel cannot follow the " +
 			"installation it belongs to")
+	}
+	if !strings.Contains(script, `readonly DEFAULT_INSTALLER_URL="`+update.DefaultInstallerURL+`"`) {
+		t.Errorf("the installer's default update script is not from the fork's alfa branch: %s",
+			update.DefaultInstallerURL)
+	}
+}
+
+func TestSystemdSandboxAllowsPanelHTTPSSettingsToPersist(t *testing.T) {
+	script := readScript(t, "install.sh")
+	if !strings.Contains(script, "ProtectSystem=full") {
+		t.Fatal("the service no longer uses the expected filesystem hardening")
+	}
+	if !strings.Contains(script, "ReadWritePaths=$DATA_DIR $ENV_PATH") {
+		t.Error("the panel cannot update TLS certificate paths while ProtectSystem=full is active")
+	}
+}
+
+func TestDeploymentScriptsUseTheShellgateFork(t *testing.T) {
+	checkDeployed := readScript(t, "check-deployed.sh")
+	if !strings.Contains(checkDeployed, "https://github.com/Shellgate/Tunnel-Panel/releases/download") {
+		t.Error("the deployed-version check does not read releases from Shellgate/Tunnel-Panel")
+	}
+
+	deploy := readScript(t, "deploy.sh")
+	if !strings.Contains(deploy, update.DefaultInstallerURL) {
+		t.Errorf("the deploy script does not use the fork's alfa installer: %s", update.DefaultInstallerURL)
 	}
 }

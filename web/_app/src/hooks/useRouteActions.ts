@@ -1,5 +1,6 @@
 import { useCallback, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 
 import { api } from '@/lib/api'
@@ -206,7 +207,7 @@ export function useRouteActions(): RouteActionState {
 function describeAction(
   action: RouteAction,
   name: string,
-  t: (key: string, options?: Record<string, unknown>) => string,
+  t: TFunction,
 ): string {
   const label = {
     enable: t('actions.enable'),

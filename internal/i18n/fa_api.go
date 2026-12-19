@@ -80,8 +80,16 @@ func init() {
 
 		// internal/api/address.go
 		"This panel was not started by systemd, so it cannot restart itself. A change made here is stored and takes effect the next time the panel starts.": "این پنل با systemd راه‌اندازی نشده است، پس نمی‌تواند خودش را دوباره راه‌اندازی کند. تغییری که اینجا بدهید ذخیره می‌شود و دفعهٔ بعد که پنل راه‌اندازی شود اثر می‌کند.",
-		"Give a port, a web path, or both.":                                                                                               "یک پورت، یک مسیر وب یا هر دو را بدهید.",
-		"The panel is already at that address, so there is nothing to change.":                                                            "پنل همین حالا روی این نشانی است، پس چیزی برای تغییر نیست.",
+		"Give a port, a web path, or TLS certificate paths.":                                                                              "یک پورت، مسیر وب یا مسیرهای گواهی TLS را وارد کنید.",
+		"Give both the TLS certificate and private key paths.":                                                                            "مسیر گواهی TLS و کلید خصوصی را هر دو وارد کنید.",
+		"The panel already has these settings, so there is nothing to change.":                                                            "این تنظیمات از قبل برای پنل اعمال شده‌اند و چیزی برای تغییر نیست.",
+		"The TLS settings could not be saved: %v":                                                                                         "تنظیمات TLS ذخیره نشد: %v",
+		"The TLS settings could not be saved (%v), and the panel address could not be rolled back (%v).":                                  "تنظیمات TLS ذخیره نشد (%v) و نشانی پنل نیز به حالت قبل بازنگشت (%v).",
+		"The TLS certificate path is required when HTTPS is enabled.":                                                                     "هنگام فعال بودن HTTPS، وارد کردن مسیر گواهی TLS الزامی است.",
+		"The TLS private key path is required when HTTPS is enabled.":                                                                     "هنگام فعال بودن HTTPS، وارد کردن مسیر کلید خصوصی TLS الزامی است.",
+		"The TLS %s path must be absolute.":                                                                                               "مسیر %s مربوط به TLS باید مطلق باشد.",
+		"The TLS %s path contains a character that cannot be stored safely.":                                                              "مسیر %s مربوط به TLS نویسه‌ای دارد که ذخیرهٔ امن آن ممکن نیست.",
+		"The TLS certificate and private key could not be loaded: %v":                                                                     "گواهی TLS و کلید خصوصی بارگذاری نشدند: %v",
 		"The panel is restarting and will answer at the new address.":                                                                     "پنل دارد دوباره راه‌اندازی می‌شود و روی نشانی تازه پاسخ می‌دهد.",
 		"The new address was stored. This panel was not started by systemd, so it cannot restart itself; restart it to apply the change.": "نشانی تازه ذخیره شد. این پنل با systemd راه‌اندازی نشده است، پس نمی‌تواند خودش را دوباره راه‌اندازی کند؛ برای اعمال تغییر، آن را دوباره راه‌اندازی کنید.",
 		"A port must be between 1 and 65535; %d is not.":                                                                                  "پورت باید بین ۱ و ۶۵۵۳۵ باشد؛ %d چنین نیست.",

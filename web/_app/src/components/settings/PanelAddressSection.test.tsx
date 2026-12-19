@@ -30,6 +30,9 @@ function address(overrides: Record<string, unknown> = {}) {
     web_path: 'panel-a1b2c3',
     base_path: '/panel-a1b2c3/',
     url: 'http://203.0.113.10:8443/panel-a1b2c3/',
+    tls_enabled: false,
+    tls_cert_file: '',
+    tls_key_file: '',
     sources: { port: 'database', web_path: 'database' },
     can_apply: true,
     protected_ports: [{ port: 22, reason: 'the SSH daemon is listening on it', process: 'sshd' }],
@@ -85,7 +88,7 @@ describe('PanelAddressSection', () => {
     const port = await screen.findByDisplayValue('8443')
     fireEvent.change(port, { target: { value: '9000' } })
 
-    fireEvent.click(screen.getByRole('button', { name: /move the panel/i }))
+    fireEvent.click(screen.getByRole('button', { name: /apply panel settings/i }))
 
     const dialog = await screen.findByRole('dialog')
     expect(dialog.textContent).toContain('http://203.0.113.10:9000/panel-a1b2c3/')
@@ -98,7 +101,7 @@ describe('PanelAddressSection', () => {
   it('sends nothing when the confirmation is cancelled', async () => {
     mount()
     fireEvent.change(await screen.findByDisplayValue('8443'), { target: { value: '9000' } })
-    fireEvent.click(screen.getByRole('button', { name: /move the panel/i }))
+    fireEvent.click(screen.getByRole('button', { name: /apply panel settings/i }))
     await screen.findByRole('dialog')
 
     fireEvent.click(screen.getByRole('button', { name: /^cancel$/i }))
@@ -126,7 +129,7 @@ describe('PanelAddressSection', () => {
     mount()
     await screen.findByDisplayValue('8443')
     fireEvent.click(screen.getByRole('switch', { name: /serve at the root/i }))
-    fireEvent.click(screen.getByRole('button', { name: /move the panel/i }))
+    fireEvent.click(screen.getByRole('button', { name: /apply panel settings/i }))
 
     const dialog = await screen.findByRole('dialog')
     // The preview is the root URL with no double slash.
@@ -136,9 +139,51 @@ describe('PanelAddressSection', () => {
     // letting the next screen look like a failure.
     expect(dialog.textContent).toMatch(/sign in again/i)
 
-    fireEvent.click(screen.getByRole('button', { name: /^move it$/i }))
+    fireEvent.click(screen.getByRole('button', { name: /^apply settings$/i }))
     await waitFor(() =>
-      expect(api.post).toHaveBeenCalledWith('/system/address', { port: 8443, web_path: '' }),
+      expect(api.post).toHaveBeenCalledWith('/system/address', {
+        port: 8443,
+        web_path: '',
+        tls_cert_file: '',
+        tls_key_file: '',
+      }),
+    )
+  })
+
+  it('previews HTTPS and submits the certificate and key paths before restarting', async () => {
+    vi.mocked(api.post).mockResolvedValue({
+      url: 'https://203.0.113.10:8443/panel-a1b2c3/',
+      previous_url: 'http://203.0.113.10:8443/panel-a1b2c3/',
+      port: 8443,
+      web_path: 'panel-a1b2c3',
+      tls_enabled: true,
+      health_url: 'https://203.0.113.10:8443/panel-a1b2c3/api/v1/system/health',
+      restarting: false,
+      session_survives: true,
+      detail: 'The panel is restarting.',
+    } as never)
+
+    mount()
+    fireEvent.click(await screen.findByRole('switch', { name: /enable https/i }))
+    fireEvent.change(screen.getByLabelText(/certificate file/i), {
+      target: { value: '/etc/letsencrypt/live/panel/fullchain.pem' },
+    })
+    fireEvent.change(screen.getByLabelText(/private key file/i), {
+      target: { value: '/etc/letsencrypt/live/panel/privkey.pem' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /apply panel settings/i }))
+
+    const dialog = await screen.findByRole('dialog')
+    expect(dialog.textContent).toContain('https://203.0.113.10:8443/panel-a1b2c3/')
+    expect(dialog.textContent).toContain('http://203.0.113.10:8443/panel-a1b2c3/')
+    fireEvent.click(screen.getByRole('button', { name: /apply settings/i }))
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/system/address', {
+        port: 8443,
+        web_path: 'panel-a1b2c3',
+        tls_cert_file: '/etc/letsencrypt/live/panel/fullchain.pem',
+        tls_key_file: '/etc/letsencrypt/live/panel/privkey.pem',
+      }),
     )
   })
 
@@ -185,7 +230,7 @@ describe('PanelAddressSection', () => {
   it('will not submit a change that changes nothing', async () => {
     mount()
     await screen.findByDisplayValue('8443')
-    const move = screen.getByRole('button', { name: /move the panel/i }) as HTMLButtonElement
+    const move = screen.getByRole('button', { name: /apply panel settings/i }) as HTMLButtonElement
     expect(move.disabled).toBe(true)
   })
 })
@@ -218,9 +263,9 @@ describe('the moving dialog links', () => {
 
     const { container } = mount()
     fireEvent.change(await screen.findByDisplayValue('8443'), { target: { value: '9000' } })
-    fireEvent.click(screen.getByRole('button', { name: /move the panel/i }))
+    fireEvent.click(screen.getByRole('button', { name: /apply panel settings/i }))
     await screen.findByRole('dialog')
-    fireEvent.click(screen.getByRole('button', { name: /move it/i }))
+    fireEvent.click(screen.getByRole('button', { name: /apply settings/i }))
     await waitFor(() => {
       expect(screen.getByRole('dialog').textContent).toContain('javascript:alert(1)')
     })
@@ -242,6 +287,11 @@ describe('buildURL', () => {
     expect(buildURL('http://host:8443/abc/', 9000, 'def')).toBe('http://host:9000/def/')
     expect(buildURL('http://host:8443/abc/', 9000, '')).toBe('http://host:9000/')
     expect(buildURL('http://host:8443/', 8443, 'abc')).toBe('http://host:8443/abc/')
+  })
+
+  it('switches the preview scheme when HTTPS is toggled', () => {
+    expect(buildURL('http://host:8443/abc/', 8443, 'abc', true)).toBe('https://host:8443/abc/')
+    expect(buildURL('https://host:8443/abc/', 8443, 'abc', false)).toBe('http://host:8443/abc/')
   })
 
   it('returns the input unchanged when it is not a URL at all', () => {

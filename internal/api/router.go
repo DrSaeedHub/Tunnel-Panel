@@ -128,6 +128,9 @@ type Deps struct {
 	Restart func(reason string)
 	// UnderSystemd gates that: without it, exiting would simply stop the panel.
 	UnderSystemd bool
+	// EnvFilePath is the systemd EnvironmentFile whose TLS paths can be
+	// changed from the panel. Empty uses config.EnvFilePath.
+	EnvFilePath string
 }
 
 // Server owns the router and the handler dependencies.
@@ -169,6 +172,7 @@ type Server struct {
 	addressSources  AddressSources
 	restart         func(reason string)
 	underSystemd    bool
+	envFilePath     string
 
 	// restoreState is the progress of the last database restore, which is the
 	// only long operation the browser cannot measure for itself: it can see its
@@ -213,6 +217,9 @@ func New(d Deps) (*Server, error) {
 	if health == nil {
 		health = NewHealthRegistry()
 	}
+	if d.EnvFilePath == "" {
+		d.EnvFilePath = config.EnvFilePath
+	}
 
 	static, err := NewStaticHandler(d.Config.BasePath(), d.Config.APIBasePath(), d.Build.Version)
 	if err != nil {
@@ -254,6 +261,7 @@ func New(d Deps) (*Server, error) {
 		addressSources:  d.AddressSources,
 		restart:         d.Restart,
 		underSystemd:    d.UnderSystemd,
+		envFilePath:     d.EnvFilePath,
 	}
 	// Login is reached before the frontend has a token, and has no session to
 	// protect. Setup is routed outside the guard entirely, and is listed here

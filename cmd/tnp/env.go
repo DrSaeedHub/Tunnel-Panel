@@ -2,7 +2,10 @@ package main
 
 import (
 	"bufio"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -146,12 +149,14 @@ func splitEnvLine(line string) (key, value string, ok bool) {
 
 // panelEnv is what the CLI needs out of the environment file.
 type panelEnv struct {
-	file    *envFile
-	DataDir string
-	DBPath  string
-	Host    string
-	Port    int
-	WebPath string
+	file        *envFile
+	DataDir     string
+	DBPath      string
+	Host        string
+	Port        int
+	WebPath     string
+	TLSCertFile string
+	TLSKeyFile  string
 	// PortSet and WebPathSet record that the file supplied these, as opposed to
 	// them being the defaults filled in below. The address resolver needs the
 	// difference: an absent value is not an instruction, and treating the
@@ -200,9 +205,67 @@ func readPanelEnv(path string) (*panelEnv, error) {
 		out.WebPath = webPath
 		out.WebPathSet = true
 	}
+	out.TLSCertFile, _ = file.Get(config.EnvTLSCertFile)
+	out.TLSKeyFile, _ = file.Get(config.EnvTLSKeyFile)
+	out.TLSCertFile = strings.TrimSpace(out.TLSCertFile)
+	out.TLSKeyFile = strings.TrimSpace(out.TLSKeyFile)
+	if (out.TLSCertFile == "") != (out.TLSKeyFile == "") {
+		return nil, fmt.Errorf("%s and %s in %s must be configured together",
+			config.EnvTLSCertFile, config.EnvTLSKeyFile, path)
+	}
 	out.DBPath = filepath.Join(out.DataDir, config.DefaultDBFileName)
 	if v, ok := file.Get(config.EnvDBPath); ok && strings.TrimSpace(v) != "" {
 		out.DBPath = strings.TrimSpace(v)
 	}
 	return out, nil
+}
+
+func (e *panelEnv) URLScheme() string {
+	if e.TLSCertFile != "" && e.TLSKeyFile != "" {
+		return "https"
+	}
+	return "http"
+}
+
+// healthClient trusts the configured panel certificate for local, unauthenticated
+// health probes while still checking the certificate's hostname and validity.
+func (e *panelEnv) healthClient() (*http.Client, error) {
+	if e.URLScheme() != "https" {
+		return http.DefaultClient, nil
+	}
+	certificate, err := tls.LoadX509KeyPair(e.TLSCertFile, e.TLSKeyFile)
+	if err != nil {
+		return nil, fmt.Errorf("loading the panel TLS certificate for a health check: %w", err)
+	}
+	if len(certificate.Certificate) == 0 {
+		return nil, fmt.Errorf("the panel TLS certificate file %s contains no certificates", e.TLSCertFile)
+	}
+	leaf, err := x509.ParseCertificate(certificate.Certificate[0])
+	if err != nil {
+		return nil, fmt.Errorf("parsing the panel TLS certificate for a health check: %w", err)
+	}
+	serverName := ""
+	for _, name := range leaf.DNSNames {
+		if strings.HasPrefix(name, "*.") {
+			serverName = "tnp-health" + name[1:]
+		} else {
+			serverName = name
+		}
+		break
+	}
+	if serverName == "" && len(leaf.IPAddresses) > 0 {
+		serverName = leaf.IPAddresses[0].String()
+	}
+	if serverName == "" {
+		return nil, fmt.Errorf("the panel TLS certificate has no DNS or IP subject alternative name")
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(leaf)
+	return &http.Client{Transport: &http.Transport{
+		TLSClientConfig: &tls.Config{
+			RootCAs:    roots,
+			ServerName: serverName,
+			MinVersion: tls.VersionTLS12,
+		},
+	}}, nil
 }

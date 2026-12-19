@@ -233,6 +233,9 @@ func TestTheBuilderRefusesToCrossReleases(t *testing.T) {
 		t.Error("build_bundle.sh no longer refuses to build for a release other than the " +
 			"running one; the package closure would describe the wrong Ubuntu")
 	}
+	if !strings.Contains(script, "22.04|24.04|26.04") {
+		t.Error("the builder does not accept Ubuntu 26.04")
+	}
 	for _, artefact := range []string{"Packages", "Packages.gz", "Release", "checksums.sha256", "manifest.json", "README_OFFLINE.md"} {
 		if !strings.Contains(script, artefact) {
 			t.Errorf("build_bundle.sh no longer produces %s", artefact)
@@ -258,7 +261,7 @@ func TestTheWorkflowBuildsEachReleaseInItsOwnContainer(t *testing.T) {
 	for _, needed := range []struct{ fragment, why string }{
 		{"\non:\n  push:", "the workflow no longer runs on every push"},
 		{"workflow_dispatch:", "the workflow can no longer be started by hand"},
-		{`ubuntu: ["22.04", "24.04"]`, "the matrix no longer covers both supported releases"},
+		{`ubuntu: ["22.04", "24.04", "26.04"]`, "the matrix no longer covers all supported releases"},
 		{"image: ubuntu:${{ matrix.ubuntu }}", "bundles are no longer built inside the target release's own container"},
 		{"permissions:\n  contents: read", "the default permissions are no longer least-privilege"},
 		{"--flavor standard", "the standard bundle is no longer built"},

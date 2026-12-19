@@ -56,6 +56,9 @@ export function PanelAddressSection() {
   const [port, setPort] = useState('')
   const [webPath, setWebPath] = useState('')
   const [atRoot, setAtRoot] = useState(false)
+  const [tlsEnabled, setTlsEnabled] = useState(false)
+  const [tlsCertFile, setTlsCertFile] = useState('')
+  const [tlsKeyFile, setTlsKeyFile] = useState('')
   const [confirming, setConfirming] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [moving, setMoving] = useState<PanelAddressChange | null>(null)
@@ -66,17 +69,29 @@ export function PanelAddressSection() {
     setPort(String(current.port))
     setWebPath(current.web_path)
     setAtRoot(current.web_path === '')
+    setTlsEnabled(current.tls_enabled)
+    setTlsCertFile(current.tls_cert_file)
+    setTlsKeyFile(current.tls_key_file)
   }, [current])
 
   const nextWebPath = atRoot ? '' : webPath.trim()
+  const nextTLSCertFile = tlsEnabled ? tlsCertFile.trim() : ''
+  const nextTLSKeyFile = tlsEnabled ? tlsKeyFile.trim() : ''
   const changed =
-    !!current && (Number(port) !== current.port || nextWebPath !== current.web_path)
+    !!current &&
+    (Number(port) !== current.port ||
+      nextWebPath !== current.web_path ||
+      tlsEnabled !== current.tls_enabled ||
+      nextTLSCertFile !== current.tls_cert_file ||
+      nextTLSKeyFile !== current.tls_key_file)
 
   const moveMutation = useMutation({
     mutationFn: () =>
       api.post<PanelAddressChange>('/system/address', {
         port: Number(port),
         web_path: nextWebPath,
+        tls_cert_file: nextTLSCertFile,
+        tls_key_file: nextTLSKeyFile,
       }),
     onSuccess: (result) => {
       setConfirming(false)
@@ -108,7 +123,10 @@ export function PanelAddressSection() {
   }
   if (!current) return null
 
-  const previewURL = buildURL(current.url, Number(port), nextWebPath)
+  const previewURL = buildURL(current.url, Number(port), nextWebPath, tlsEnabled)
+  const willLoseSession =
+    (nextWebPath !== current.web_path && current.web_path !== '') ||
+    (current.tls_enabled && !tlsEnabled)
 
   return (
     <Card id="settings-address">
@@ -195,6 +213,48 @@ export function PanelAddressSection() {
           onCheckedChange={(next) => setAtRoot(next)}
         />
 
+        <SwitchField
+          label={t('settings.address.https')}
+          description={t('settings.address.httpsHelp')}
+          checked={tlsEnabled}
+          onCheckedChange={setTlsEnabled}
+        />
+
+        {tlsEnabled ? (
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field
+              label={t('settings.address.tlsCertFile')}
+              error={errors['tls_cert_file']}
+              description={t('settings.address.tlsCertFileHelp')}
+            >
+              {(props) => (
+                <Input
+                  {...props}
+                  dir="ltr"
+                  autoComplete="off"
+                  value={tlsCertFile}
+                  onChange={(event) => setTlsCertFile(event.target.value)}
+                />
+              )}
+            </Field>
+            <Field
+              label={t('settings.address.tlsKeyFile')}
+              error={errors['tls_key_file']}
+              description={t('settings.address.tlsKeyFileHelp')}
+            >
+              {(props) => (
+                <Input
+                  {...props}
+                  dir="ltr"
+                  autoComplete="off"
+                  value={tlsKeyFile}
+                  onChange={(event) => setTlsKeyFile(event.target.value)}
+                />
+              )}
+            </Field>
+          </div>
+        ) : null}
+
         {current.protected_ports.length ? (
           <p className="text-2xs text-muted-foreground">
             {t('settings.address.protected')}{' '}
@@ -248,7 +308,7 @@ export function PanelAddressSection() {
               <Technical className="block text-sm">{current.url}</Technical>
             </div>
             <p className="text-xs text-muted-foreground">{t('settings.address.confirmRollback')}</p>
-            {nextWebPath !== current.web_path && current.web_path !== '' ? (
+            {willLoseSession ? (
               <p className="text-xs text-warning">{t('settings.address.confirmSignIn')}</p>
             ) : null}
           </DialogBody>
@@ -415,7 +475,12 @@ function MovingDialog({ change, onGiveUp }: { change: PanelAddressChange; onGive
  * empty segment interpolated between two slashes produces `//`, which is not
  * the URL the panel serves.
  */
-export function buildURL(currentURL: string, port: number, webPath: string): string {
+export function buildURL(
+  currentURL: string,
+  port: number,
+  webPath: string,
+  tlsEnabled?: boolean,
+): string {
   let origin: URL
   try {
     origin = new URL(currentURL)
@@ -424,5 +489,6 @@ export function buildURL(currentURL: string, port: number, webPath: string): str
   }
   origin.port = String(port)
   origin.pathname = webPath ? `/${webPath}/` : '/'
+  if (tlsEnabled !== undefined) origin.protocol = tlsEnabled ? 'https:' : 'http:'
   return origin.toString()
 }

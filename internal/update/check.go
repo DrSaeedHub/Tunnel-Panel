@@ -21,7 +21,11 @@ import (
 // it. A test pins the three literals together, because a release base that
 // disagrees with the installer's would have the panel checking one repository
 // and installing from another.
-const DefaultReleaseBase = "https://github.com/AirShark/Tunnel-Panel/releases/download"
+const DefaultReleaseBase = "https://github.com/Shellgate/Tunnel-Panel/releases/download"
+
+// DefaultInstallerURL is the branch-pinned installer used for fresh installs
+// and self-updates from this fork.
+const DefaultInstallerURL = "https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/alfa/scripts/install.sh"
 
 // CLIEnvPath is where the installer records what it installed from. Reading it
 // is how the check follows an installation that came from a fork or a mirror
@@ -195,18 +199,20 @@ func installedReleaseBase() string {
 }
 
 // NormalizeReleaseBase moves installations recorded against the old upstream
-// repository to this project's AirShark release source. Other GitHub forks and
-// explicitly configured mirrors remain untouched.
+// or the previous AirShark fork to this project's release source. Other GitHub
+// forks and explicitly configured mirrors remain untouched.
 func NormalizeReleaseBase(base string) string {
 	parsed, err := url.Parse(strings.TrimSpace(base))
 	if err != nil || !strings.EqualFold(parsed.Hostname(), "github.com") {
 		return base
 	}
 	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
-	if len(parts) >= 2 &&
-		strings.EqualFold(parts[0], "drs") &&
-		strings.EqualFold(parts[1], "gre-panel") {
-		return DefaultReleaseBase
+	if len(parts) >= 2 {
+		owner, name := strings.ToLower(parts[0]), strings.ToLower(parts[1])
+		if (owner == "drs" && name == "gre-panel") ||
+			(owner == "airshark" && name == "tunnel-panel") {
+			return DefaultReleaseBase
+		}
 	}
 	return base
 }
@@ -222,7 +228,7 @@ func isLocalReleaseBase(base string) bool {
 // an endpoint that cannot answer: a mirror serving the binaries over plain HTTP
 // still publishes its releases here.
 func repositoryOf(base string) string {
-	fallback := "AirShark/Tunnel-Panel"
+	fallback := "Shellgate/Tunnel-Panel"
 	base = NormalizeReleaseBase(base)
 	parsed, err := url.Parse(strings.TrimSpace(base))
 	if err != nil || parsed.Host != "github.com" {

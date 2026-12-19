@@ -2,15 +2,26 @@ package api
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
+	"math/big"
 	"net"
 	"net/http"
+	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/drs/gre-panel/internal/address"
+	"github.com/drs/gre-panel/internal/config"
 	"github.com/drs/gre-panel/internal/model"
 	"github.com/drs/gre-panel/internal/rules"
 	"github.com/drs/gre-panel/internal/safety"
@@ -71,8 +82,43 @@ func addressHarness(t *testing.T, webPath string, ssh []int) (*harness, *recordi
 		d.RouteGuard = safety.NewRouteGuard(d.Config.BindPort, fakeSockets{ssh: ssh}, t.TempDir())
 		d.Restart = restart.fn
 		d.UnderSystemd = true
+		d.EnvFilePath = filepath.Join(t.TempDir(), "gre-panel.env")
 	})
 	return h, restart
+}
+
+func writeTLSKeyPair(t *testing.T) (string, string) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	template := &x509.Certificate{
+		SerialNumber: big.NewInt(1),
+		Subject:      pkix.Name{CommonName: "panel.test"},
+		NotBefore:    now.Add(-time.Minute),
+		NotAfter:     now.Add(time.Hour),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	certDER, err := x509.CreateCertificate(rand.Reader, template, template, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	keyDER, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	certPath, keyPath := filepath.Join(dir, "fullchain.pem"), filepath.Join(dir, "privkey.pem")
+	if err := os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	return certPath, keyPath
 }
 
 func TestTheAddressEndpointReportsWhereThePanelIsAndWhy(t *testing.T) {
@@ -121,6 +167,94 @@ func TestTheAddressEndpointReportsWhereThePanelIsAndWhy(t *testing.T) {
 	}
 	if !sawSSH {
 		t.Errorf("the SSH port is not listed among %+v", got.ProtectedPorts)
+	}
+}
+
+func TestAddressEndpointUsesHTTPSWhenTLSIsConfigured(t *testing.T) {
+	h, _ := addressHarness(t, testWebPath, []int{22})
+	h.cfg.TLSCertFile = "/etc/ssl/panel/fullchain.pem"
+	h.cfg.TLSKeyFile = "/etc/ssl/panel/privkey.pem"
+
+	got := h.server.addressSnapshot(context.Background())
+	if !strings.HasPrefix(got.URL, "https://") {
+		t.Errorf("address URL = %q, want HTTPS when the TLS certificate and key are configured", got.URL)
+	}
+}
+
+func TestHTTPSCanBeEnabledFromThePanelAndPersistsBeforeRestart(t *testing.T) {
+	h, restart := addressHarness(t, testWebPath, []int{22})
+	certPath, keyPath := writeTLSKeyPair(t)
+	c, api := session(t, h)
+
+	resp, body := c.request(http.MethodPost, api+"/system/address", map[string]any{
+		"port": h.cfg.BindPort, "web_path": h.cfg.WebPath,
+		"tls_cert_file": certPath, "tls_key_file": keyPath,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /system/address = %d, want 200\nbody: %s", resp.StatusCode, body)
+	}
+	var got addressChangeResponse
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("decoding response: %v\nbody: %s", err, body)
+	}
+	if !strings.HasPrefix(got.URL, "https://") || !strings.HasPrefix(got.HealthURL, "https://") {
+		t.Errorf("HTTPS change response uses %q and health URL %q", got.URL, got.HealthURL)
+	}
+	if !strings.HasPrefix(got.PreviousURL, "http://") || !got.TLSEnabled {
+		t.Errorf("response does not describe the transition from HTTP: %+v", got)
+	}
+	if !got.SessionSurvives {
+		t.Error("enabling HTTPS reported that the existing session is lost")
+	}
+	values := config.EnvFileGetenv(h.server.envFilePath, nil)
+	if values(config.EnvTLSCertFile) != certPath || values(config.EnvTLSKeyFile) != keyPath {
+		t.Errorf("saved TLS paths = %q and %q", values(config.EnvTLSCertFile), values(config.EnvTLSKeyFile))
+	}
+	if restart.count() != 1 {
+		t.Errorf("restart count = %d, want 1", restart.count())
+	}
+}
+
+func TestDisablingHTTPSReportsThatTheSecureSessionWillNotSurvive(t *testing.T) {
+	h, _ := addressHarness(t, testWebPath, []int{22})
+	certPath, keyPath := writeTLSKeyPair(t)
+	h.cfg.TLSCertFile, h.cfg.TLSKeyFile = certPath, keyPath
+	if err := config.SetEnvFileValues(h.server.envFilePath, map[string]string{
+		config.EnvTLSCertFile: certPath,
+		config.EnvTLSKeyFile:  keyPath,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	c, api := session(t, h)
+	resp, body := c.request(http.MethodPost, api+"/system/address", map[string]any{
+		"port": h.cfg.BindPort, "web_path": h.cfg.WebPath,
+		"tls_cert_file": "", "tls_key_file": "",
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /system/address = %d, want 200\nbody: %s", resp.StatusCode, body)
+	}
+	var got addressChangeResponse
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("decoding response: %v\nbody: %s", err, body)
+	}
+	if !strings.HasPrefix(got.URL, "http://") || got.TLSEnabled || got.SessionSurvives {
+		t.Errorf("disabling HTTPS response = %+v", got)
+	}
+}
+
+func TestHTTPSRejectsUnmatchedOrUnreadableCertificatePaths(t *testing.T) {
+	h, restart := addressHarness(t, testWebPath, []int{22})
+	c, api := session(t, h)
+	resp, body := c.request(http.MethodPost, api+"/system/address", map[string]any{
+		"port": h.cfg.BindPort, "web_path": h.cfg.WebPath,
+		"tls_cert_file": filepath.Join(t.TempDir(), "missing.pem"),
+		"tls_key_file":  filepath.Join(t.TempDir(), "missing-key.pem"),
+	})
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("POST /system/address = %d, want 422\nbody: %s", resp.StatusCode, body)
+	}
+	if restart.count() != 0 {
+		t.Error("an invalid TLS certificate triggered a restart")
 	}
 }
 

@@ -7,10 +7,10 @@
 One static binary. No interpreter, no virtualenv, no package manager.
 Every change is previewed before it runs and verified against the kernel after it does.
 
-[![release](https://img.shields.io/github/v/release/AirShark/Tunnel-Panel?style=flat-square&color=6366f1&label=release)](https://github.com/AirShark/Tunnel-Panel/releases)
-[![downloads](https://img.shields.io/github/downloads/AirShark/Tunnel-Panel/total?style=flat-square&color=22c55e&label=downloads)](https://github.com/AirShark/Tunnel-Panel/releases)
+[![release](https://img.shields.io/github/v/release/Shellgate/Tunnel-Panel?style=flat-square&color=6366f1&label=release)](https://github.com/Shellgate/Tunnel-Panel/releases)
+[![downloads](https://img.shields.io/github/downloads/Shellgate/Tunnel-Panel/total?style=flat-square&color=22c55e&label=downloads)](https://github.com/Shellgate/Tunnel-Panel/releases)
 ![platform](https://img.shields.io/badge/platform-linux%20%C2%B7%20amd64%20%C2%B7%20arm64-334155?style=flat-square)
-![go](https://img.shields.io/badge/go-1.23-00ADD8?style=flat-square)
+![go](https://img.shields.io/badge/go-1.27-00ADD8?style=flat-square)
 ![runtime dependencies](https://img.shields.io/badge/runtime%20dependencies-none-334155?style=flat-square)
 
 [Install](#install) · [The tour](#the-tour) · [Feature reference](#feature-reference) · [Offline install](#offline-installation) · [Configuration](#configuration) · [Build from source](#building-from-source)
@@ -24,33 +24,48 @@ Every change is previewed before it runs and verified against the kernel after i
 ## Install
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/AirShark/Tunnel-Panel/main/scripts/install.sh)
+bash <(curl -Ls https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/alfa/scripts/install.sh)
 ```
 
 It asks for an admin username, a password, a port and a web path — proposing a random port and
-a random web path, so accepting the defaults is the safe choice rather than the lazy one. Two
-minutes later the panel is a systemd service at `https://<host>:<port>/<web-path>/`. Everything
-lives under that prefix; anything outside it returns a bare 404 that gives no sign the panel is
-there.
+a random web path, so accepting the defaults is the safe choice rather than the lazy one. Without
+a certificate the panel serves HTTP; enable native HTTPS by supplying both certificate and key:
+
+```bash
+bash <(curl -Ls https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/alfa/scripts/install.sh) \
+  --tls-cert-file /etc/letsencrypt/live/panel.example.com/fullchain.pem \
+  --tls-key-file /etc/letsencrypt/live/panel.example.com/privkey.pem
+```
+
+The files must be readable by the root-run service and contain a matching PEM certificate/key.
+Use a hostname covered by the certificate's subject alternative names when accessing the panel.
+With them configured, the panel serves `https://<host>:<port>/<web-path>/`; otherwise it serves
+HTTP. Everything lives under the web-path prefix; anything outside it returns a bare 404 that
+gives no sign the panel is there. Restart the service after certificate renewal.
 
 Running the same line again once the panel is installed opens **`tnp`**, its management CLI,
 instead of installing over the top.
 
-If an older installation still points at the former `drs/gre-panel` source and its CLI cannot
-move sources itself, run the AirShark installer once to migrate it. This upgrades in place and
+HTTPS can also be enabled later from **Settings → Panel address** by entering the absolute paths
+to a matching PEM certificate chain and private key. The panel validates the pair, stores the
+paths in its systemd environment file and restarts the service; certificate renewal still
+requires a restart to load the renewed files.
+
+If an older installation still points at `drs/gre-panel` or the previous `AirShark/Tunnel-Panel`
+source and its CLI cannot move sources itself, run this fork's installer once to migrate it. This upgrades in place and
 preserves the database and tunnels:
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/AirShark/Tunnel-Panel/main/scripts/install.sh) --upgrade --yes
+bash <(curl -Ls https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/alfa/scripts/install.sh) --upgrade --yes
 ```
 
-After that, both the panel's update button and `tnp update` use AirShark releases.
+After that, both the panel's update button and `tnp update` use Shellgate releases.
 
 <details>
 <summary><strong>Unattended installation, every flag, and the exit codes</strong></summary>
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/AirShark/Tunnel-Panel/main/scripts/install.sh) \
+bash <(curl -Ls https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/alfa/scripts/install.sh) \
   --non-interactive --json \
   --username admin --password '…' --port 8443 --web-path $(openssl rand -hex 12)
 ```
@@ -61,6 +76,8 @@ bash <(curl -Ls https://raw.githubusercontent.com/AirShark/Tunnel-Panel/main/scr
 | `--password <str>` | Its password |
 | `--port <int>` | Port the panel listens on |
 | `--web-path <str>` | Secret URL prefix; `[A-Za-z0-9._~-]` only |
+| `--tls-cert-file <path>` | PEM certificate chain; enables native HTTPS when paired with the key |
+| `--tls-key-file <path>` | Matching PEM private key; required with the certificate |
 | `--bind <ip>` | Address to bind (default `0.0.0.0`) |
 | `--language <fa\|en>` | Initial interface language |
 | `--version <tag>` | Release to install (default `latest`) |
@@ -303,8 +320,10 @@ per Ubuntu release and installation profile:
 |---|---|
 | `…-ubuntu22.04-amd64-standard.tar.gz` | Ubuntu 22.04, normal server installation |
 | `…-ubuntu24.04-amd64-standard.tar.gz` | Ubuntu 24.04, normal server installation |
+| `…-ubuntu26.04-amd64-standard.tar.gz` | Ubuntu 26.04, normal server installation |
 | `…-ubuntu22.04-amd64-bootstrap.tar.gz` | Ubuntu 22.04, minimal installation |
 | `…-ubuntu24.04-amd64-bootstrap.tar.gz` | Ubuntu 24.04, minimal installation |
+| `…-ubuntu26.04-amd64-bootstrap.tar.gz` | Ubuntu 26.04, minimal installation |
 
 **standard** is for a normal, healthy Ubuntu Server. **bootstrap** additionally carries the full
 dependency closure of every required OS package, for minimal installations. Match the bundle to
@@ -312,7 +331,7 @@ the server's Ubuntu release — the installer checks and refuses a mismatch. Bot
 a local APT repository, so no installation step reaches the network; the bundle's SHA-256
 manifest is verified before anything touches the system.
 
-Download one from the [releases page](https://github.com/AirShark/Tunnel-Panel/releases),
+Download one from the [Shellgate releases page](https://github.com/Shellgate/Tunnel-Panel/releases),
 transfer it to the server by any method you like, then:
 
 ```bash
@@ -380,6 +399,8 @@ configured in the panel itself and stored in the database.
 | `GRE_PANEL_BIND_HOST` | `0.0.0.0` | Address to bind |
 | `GRE_PANEL_BIND_PORT` | `8787` | Port to bind |
 | `GRE_PANEL_WEB_PATH` | — | Secret URL prefix; everything is served under it |
+| `GRE_PANEL_TLS_CERT_FILE` | — | PEM certificate chain; enables HTTPS when paired with the key |
+| `GRE_PANEL_TLS_KEY_FILE` | — | Matching PEM private key |
 | `GRE_PANEL_DEV_MODE` | `false` | Fake link manager, for running unprivileged |
 | `GRE_PANEL_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `GRE_PANEL_SYSTEMD_DIR` | `/etc/systemd/system` | Where tunnel units are written |
@@ -387,12 +408,14 @@ configured in the panel itself and stored in the database.
 | `GRE_PANEL_IP_BIN` | found on `PATH` | The `ip` binary |
 | `GRE_PANEL_SYSTEMCTL_BIN` | found on `PATH` | The `systemctl` binary |
 
-Run `gre-panel --help` for the full list, and `gre-panel --version` for the build stamp.
+Set both TLS variables (or use `--tls-cert-file` and `--tls-key-file`) to enable HTTPS. The
+certificate is loaded at startup; a missing, invalid or mismatched pair prevents the service from
+starting rather than silently falling back to HTTP. Run `gre-panel --help` for the full list, and
+`gre-panel --version` for the build stamp.
 
 ## Building from source
 
-Requires Go 1.23 and Node 18 (the frontend pins Vite 5 and Tailwind 3, which is what Node 18
-supports).
+Requires Go 1.27 and Node 24.
 
 ```bash
 # Everything: frontend, then a static binary per architecture, then SHA256SUMS

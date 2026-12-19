@@ -87,12 +87,13 @@ var routeDescriptions = map[string]routeSummary{
 	"GET /api/v1/system/interfaces":   {"Every interface on the host", "Classified physical, tunnel, loopback or other.", "system"},
 	"GET /api/v1/system/routes":       {"The routing table", "", "system"},
 	"GET /api/v1/system/address": {"Where the panel is served",
-		"The port and web path in effect, where each came from, and whether the configured port " +
-			"could actually be bound. An empty web path means the panel is served at the root.", "system"},
-	"POST /api/v1/system/address": {"Move the panel to a new port or web path",
-		"The port is bind-tested and checked against the protected ports before anything is stored. " +
-			"The response carries the new URL and is sent before the restart, because the connection " +
-			"asking the question is the one the restart breaks.", "system"},
+		"The active scheme, port, web path and TLS certificate paths, where address values came from, " +
+			"and whether the configured port could actually be bound. An empty web path means the panel " +
+			"is served at the root.", "system"},
+	"POST /api/v1/system/address": {"Change panel address or HTTPS",
+		"The port is bind-tested and checked against protected ports. TLS paths must be an absolute, " +
+			"matching certificate/key pair; they are atomically saved to the systemd environment file. " +
+			"The response carries the new URL before the restart breaks this connection.", "system"},
 	"GET /api/v1/system/health": {"Component health", "Unauthenticated and reachable before setup, for the installer's readiness poll.", "system"},
 
 	"GET /api/v1/system/update": {"Whether a newer panel is being served",

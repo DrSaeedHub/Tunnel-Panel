@@ -13,7 +13,7 @@
 # Exits non-zero when a host runs something other than what latest/ serves.
 set -euo pipefail
 
-RELEASE_BASE="https://github.com/AirShark/Tunnel-Panel/releases/download"
+RELEASE_BASE="https://github.com/Shellgate/Tunnel-Panel/releases/download"
 HOSTS=()
 
 while [[ $# -gt 0 ]]; do

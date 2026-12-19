@@ -15,7 +15,7 @@ function answer(status: number, body: string, contentType = 'application/json') 
   )
 }
 
-const t = i18n.t.bind(i18n) as (key: string, options?: Record<string, unknown>) => string
+const t = i18n.t.bind(i18n)
 
 /**
  * What a failed request turns into on screen.

@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { TFunction } from 'i18next'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Eye, EyeOff, Network } from 'lucide-react'
@@ -158,7 +159,7 @@ export default function LoginPage() {
  */
 export function describeLoginFailure(
   error: unknown,
-  t: (key: string, options?: Record<string, unknown>) => string,
+  t: TFunction,
   language: string,
 ): string {
   if (error instanceof NetworkError) return t('errors.network')

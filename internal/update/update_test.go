@@ -130,14 +130,15 @@ func TestPrereleasesOrderTheWaySemverOrdersThem(t *testing.T) {
 // serve, and the install would then fail on a 404.
 func TestTheRepositoryFollowsTheReleaseBase(t *testing.T) {
 	cases := map[string]string{
-		DefaultReleaseBase: "AirShark/Tunnel-Panel",
-		"https://github.com/drs/gre-panel/releases/download":      "AirShark/Tunnel-Panel",
-		"https://github.com/someone/their-fork/releases/download": "someone/their-fork",
+		DefaultReleaseBase: "Shellgate/Tunnel-Panel",
+		"https://github.com/drs/gre-panel/releases/download":         "Shellgate/Tunnel-Panel",
+		"https://github.com/AirShark/Tunnel-Panel/releases/download": "Shellgate/Tunnel-Panel",
+		"https://github.com/someone/their-fork/releases/download":    "someone/their-fork",
 		// Not a GitHub URL, and an offline bundle's local directory: neither
 		// names a repository, and the default is the only place left to ask.
-		"https://mirror.example.com/panel": "AirShark/Tunnel-Panel",
-		"/opt/gre-panel-bundle/artifacts":  "AirShark/Tunnel-Panel",
-		"":                                 "AirShark/Tunnel-Panel",
+		"https://mirror.example.com/panel": "Shellgate/Tunnel-Panel",
+		"/opt/gre-panel-bundle/artifacts":  "Shellgate/Tunnel-Panel",
+		"":                                 "Shellgate/Tunnel-Panel",
 	}
 	for base, want := range cases {
 		if got := repositoryOf(base); got != want {
@@ -153,6 +154,8 @@ func TestNormalizeReleaseBaseMigratesOnlyTheOldUpstream(t *testing.T) {
 	}{
 		{"https://github.com/drs/gre-panel/releases/download", DefaultReleaseBase},
 		{"https://github.com/DRS/GRE-PANEL/releases/download", DefaultReleaseBase},
+		{"https://github.com/AirShark/Tunnel-Panel/releases/download", DefaultReleaseBase},
+		{"https://github.com/AIRSHARK/TUNNEL-PANEL/releases/download", DefaultReleaseBase},
 		{DefaultReleaseBase, DefaultReleaseBase},
 		{"https://github.com/someone/their-fork/releases/download", "https://github.com/someone/their-fork/releases/download"},
 		{"https://mirror.example.com/panel", "https://mirror.example.com/panel"},
@@ -208,7 +211,7 @@ func TestAnAvailableUpdateIsReportedWithWhereItCameFrom(t *testing.T) {
 	if status.CheckedAt == "" || status.Error != "" {
 		t.Errorf("a successful check reported %q at %q", status.Error, status.CheckedAt)
 	}
-	if status.Source != "AirShark/Tunnel-Panel" {
+	if status.Source != "Shellgate/Tunnel-Panel" {
 		t.Errorf("source = %q", status.Source)
 	}
 }
