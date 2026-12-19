@@ -88,9 +88,9 @@ func TestTheUnitLeavesEveryPathThePanelWritesWritable(t *testing.T) {
 }
 
 // TestEveryWritablePathIsCreatedByTheInstaller: systemd refuses to start a unit
-// whose ReadWritePaths names a directory that does not exist, so a carve-out
-// for a directory the host happens to lack would take the whole panel down
-// rather than only the feature that needed it.
+// whose ReadWritePaths names a path that does not exist. Directory carve-outs
+// are created with install -d; the environment-file carve-out must be written
+// as a file before the unit is installed.
 func TestEveryWritablePathIsCreatedByTheInstaller(t *testing.T) {
 	script := installScript(t)
 	created := regexp.MustCompile(`(?m)^install -d [^\n]*`).FindAllString(script, -1)
@@ -100,6 +100,16 @@ func TestEveryWritablePathIsCreatedByTheInstaller(t *testing.T) {
 		case "$DATA_DIR", "/run/systemd":
 			// The data directory is created by name above; /run/systemd belongs
 			// to systemd itself and exists wherever systemd is running.
+			continue
+		case "$ENV_PATH":
+			writeEnvFile := strings.Index(script, `cat > "$ENV_PATH" <<ENV`)
+			writeEnvCall := strings.Index(script, `if [[ $UPGRADE_EXISTING -eq 0 || ! -f "$ENV_PATH" ]]; then
+  write_env_file
+fi`)
+			installUnit := strings.Index(script, `step "Installing the systemd unit"`)
+			if writeEnvFile < 0 || writeEnvCall < 0 || installUnit < 0 || writeEnvCall > installUnit {
+				t.Error("the installer must create the environment file before installing the unit")
+			}
 			continue
 		}
 		found := false
