@@ -38,9 +38,9 @@ bash <(curl -Ls https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/alfa/sc
 ```
 
 The files must be readable by the root-run service and contain a matching PEM certificate/key.
-The packaged systemd unit does not hide home directories, so paths under `/root`, `/home` and
-other readable locations can be used directly. The installer and panel still verify that both
-files exist, are readable and form a matching PEM pair.
+The packaged systemd unit makes home directories read-only, so TLS files under `/root`, `/home`
+and other readable locations remain usable without allowing the service to modify home data.
+The installer and panel verify that both files exist, are readable and form a matching PEM pair.
 Use a hostname covered by the certificate's subject alternative names when accessing the panel.
 The panel reads these names from the certificate and suggests them under **Settings → Panel
 address**; you can also enter a DNS name or IP manually. The selected public hostname only changes
@@ -74,6 +74,10 @@ history; increase the reconcile interval if the host rarely changes outside the 
 limits enabled: defaults allow 5 attempts per minute, block an address after 5 failed attempts in
 15 minutes, and block it for 15 minutes. Trusted proxy ranges should contain only proxies you
 operate; leaving the list empty makes the panel ignore forwarded client-IP headers.
+Connection tracking can be expensive on busy relays; its sampling interval is separate from the
+per-second byte counters and can be increased under **Settings → Routes**. Exact-port route
+matching is indexed while each connection-tracking snapshot is attributed, avoiding a full scan
+of every route for every live flow.
 
 A secret web path and HTTPS reduce casual discovery and credential exposure, but neither prevents
 port scans or denial-of-service. For an internet-facing panel, restrict its port at the host or
