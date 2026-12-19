@@ -776,9 +776,16 @@ func printAddress(cfg *config.Config) error {
 		effective = address.Resolve(stored, seed)
 	}
 
-	host := cfg.BindHost
-	if host == "0.0.0.0" || host == "::" || host == "" {
-		host = "127.0.0.1"
+	var certificateHosts []string
+	if cfg.TLSCertFile != "" {
+		if hosts, err := address.CertificateHosts(cfg.TLSCertFile); err == nil {
+			certificateHosts = hosts
+		}
+	}
+	host := address.PublicHost(cfg.PublicHost, certificateHosts, cfg.BindHost)
+	healthHost := cfg.BindHost
+	if healthHost == "0.0.0.0" || healthHost == "::" || healthHost == "" {
+		healthHost = "127.0.0.1"
 	}
 	out, err := json.MarshalIndent(map[string]any{
 		"bind_host":       cfg.BindHost,
@@ -786,7 +793,7 @@ func printAddress(cfg *config.Config) error {
 		"web_path":        effective.WebPath,
 		"base_path":       basePathFor(effective.WebPath),
 		"url":             address.URL(cfg.URLScheme(), host, effective.Port, effective.WebPath),
-		"health_url":      address.HealthURL(cfg.URLScheme(), host, effective.Port, effective.WebPath),
+		"health_url":      address.HealthURL(cfg.URLScheme(), healthHost, effective.Port, effective.WebPath),
 		"port_source":     string(effective.PortSource),
 		"web_path_source": string(effective.WebPathSource),
 	}, "", "  ")

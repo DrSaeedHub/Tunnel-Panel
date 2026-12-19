@@ -102,6 +102,7 @@ func writeTLSKeyPairInDir(t *testing.T, dir string) (string, string) {
 	template := &x509.Certificate{
 		SerialNumber: big.NewInt(1),
 		Subject:      pkix.Name{CommonName: "panel.test"},
+		DNSNames:     []string{"panel.test", "admin.panel.test"},
 		NotBefore:    now.Add(-time.Minute),
 		NotAfter:     now.Add(time.Hour),
 		KeyUsage:     x509.KeyUsageDigitalSignature,
@@ -188,6 +189,20 @@ func TestAddressEndpointUsesHTTPSWhenTLSIsConfigured(t *testing.T) {
 	}
 }
 
+func TestAddressChangeRedirectOnlyPollsHostsAllowedByCurrentCSP(t *testing.T) {
+	h, _ := addressHarness(t, testWebPath, []int{22})
+	h.cfg.PublicHost = "admin.example.test"
+	h.server.certificateHosts = []string{"panel.example.test"}
+	for _, host := range []string{"panel.example.test", "admin.example.test", "203.0.113.10"} {
+		if !h.server.canPollHost("203.0.113.10:8443", host) {
+			t.Errorf("canPollHost(%q) = false for an allowed CSP host", host)
+		}
+	}
+	if h.server.canPollHost("203.0.113.10:8443", "other.example.test") {
+		t.Error("cross-host polling was allowed for a hostname absent from the current CSP")
+	}
+}
+
 func TestHTTPSCanBeEnabledFromThePanelAndPersistsBeforeRestart(t *testing.T) {
 	h, restart := addressHarness(t, testWebPath, []int{22})
 	certPath, keyPath := writeTLSKeyPair(t)
@@ -196,6 +211,7 @@ func TestHTTPSCanBeEnabledFromThePanelAndPersistsBeforeRestart(t *testing.T) {
 	resp, body := c.request(http.MethodPost, api+"/system/address", map[string]any{
 		"port": h.cfg.BindPort, "web_path": h.cfg.WebPath,
 		"tls_cert_file": certPath, "tls_key_file": keyPath,
+		"public_host": "panel.test",
 	})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("POST /system/address = %d, want 200\nbody: %s", resp.StatusCode, body)
@@ -204,21 +220,60 @@ func TestHTTPSCanBeEnabledFromThePanelAndPersistsBeforeRestart(t *testing.T) {
 	if err := json.Unmarshal(body, &got); err != nil {
 		t.Fatalf("decoding response: %v\nbody: %s", err, body)
 	}
-	if !strings.HasPrefix(got.URL, "https://") || !strings.HasPrefix(got.HealthURL, "https://") {
+	if !strings.HasPrefix(got.URL, "https://panel.test:") || !strings.HasPrefix(got.HealthURL, "https://panel.test:") {
 		t.Errorf("HTTPS change response uses %q and health URL %q", got.URL, got.HealthURL)
 	}
 	if !strings.HasPrefix(got.PreviousURL, "http://") || !got.TLSEnabled {
 		t.Errorf("response does not describe the transition from HTTP: %+v", got)
 	}
-	if !got.SessionSurvives {
-		t.Error("enabling HTTPS reported that the existing session is lost")
+	if got.SessionSurvives {
+		t.Error("changing the panel hostname reported that the old host-bound session survives")
 	}
 	values := config.EnvFileGetenv(h.server.envFilePath, nil)
-	if values(config.EnvTLSCertFile) != certPath || values(config.EnvTLSKeyFile) != keyPath {
-		t.Errorf("saved TLS paths = %q and %q", values(config.EnvTLSCertFile), values(config.EnvTLSKeyFile))
+	if values(config.EnvTLSCertFile) != certPath || values(config.EnvTLSKeyFile) != keyPath ||
+		values(config.EnvPublicHost) != "panel.test" {
+		t.Errorf("saved TLS paths/public host = %q, %q, %q", values(config.EnvTLSCertFile),
+			values(config.EnvTLSKeyFile), values(config.EnvPublicHost))
 	}
 	if restart.count() != 1 {
 		t.Errorf("restart count = %d, want 1", restart.count())
+	}
+}
+
+func TestCertificateHostsEndpointReturnsSANsForTheProvidedPair(t *testing.T) {
+	h, _ := addressHarness(t, testWebPath, []int{22})
+	certPath, keyPath := writeTLSKeyPair(t)
+	c, api := session(t, h)
+
+	resp, body := c.request(http.MethodPost, api+"/system/address/certificate-hosts",
+		map[string]string{"tls_cert_file": certPath, "tls_key_file": keyPath})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST certificate-hosts = %d, want 200\nbody: %s", resp.StatusCode, body)
+	}
+	var got certificateHostsResponse
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("decoding response: %v", err)
+	}
+	if !strings.Contains(strings.Join(got.Hosts, ","), "panel.test") ||
+		!strings.Contains(strings.Join(got.Hosts, ","), "admin.panel.test") {
+		t.Errorf("certificate host suggestions = %#v", got.Hosts)
+	}
+}
+
+func TestHTTPSRejectsAPublicHostNotCoveredByTheCertificate(t *testing.T) {
+	h, restart := addressHarness(t, testWebPath, []int{22})
+	certPath, keyPath := writeTLSKeyPair(t)
+	c, api := session(t, h)
+	resp, body := c.request(http.MethodPost, api+"/system/address", map[string]any{
+		"port": h.cfg.BindPort, "web_path": h.cfg.WebPath,
+		"tls_cert_file": certPath, "tls_key_file": keyPath,
+		"public_host": "wrong.example.test",
+	})
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("POST /system/address = %d, want 422\nbody: %s", resp.StatusCode, body)
+	}
+	if restart.count() != 0 {
+		t.Errorf("mismatched hostname triggered %d restarts", restart.count())
 	}
 }
 

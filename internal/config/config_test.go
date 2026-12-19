@@ -80,6 +80,30 @@ func TestNormalizeWebPath(t *testing.T) {
 	}
 }
 
+func TestNormalizePublicHost(t *testing.T) {
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{input: "", want: ""},
+		{input: " Panel.Example.COM. ", want: "panel.example.com"},
+		{input: "[2001:0db8::1]", want: "2001:db8::1"},
+		{input: "203.0.113.7", want: "203.0.113.7"},
+	}
+	for _, tc := range tests {
+		got, err := NormalizePublicHost(tc.input)
+		if err != nil || got != tc.want {
+			t.Errorf("NormalizePublicHost(%q) = %q, %v; want %q", tc.input, got, err, tc.want)
+		}
+	}
+
+	for _, input := range []string{"https://panel.example", "panel.example:8443", "panel.example/path", "-bad.example", "bad..example", "[2001:db8::1"} {
+		if got, err := NormalizePublicHost(input); err == nil {
+			t.Errorf("NormalizePublicHost(%q) = %q, want an error", input, got)
+		}
+	}
+}
+
 func TestLoadDefaults(t *testing.T) {
 	c, err := Load(nil, envFunc(nil), io.Discard)
 	if err != nil {
@@ -99,6 +123,9 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if c.WebPath != "" {
 		t.Errorf("WebPath = %q, want it empty by default", c.WebPath)
+	}
+	if c.PublicHost != "" {
+		t.Errorf("PublicHost = %q, want it empty by default", c.PublicHost)
 	}
 	if c.SystemdDir != DefaultSystemdDir {
 		t.Errorf("SystemdDir = %q, want %q", c.SystemdDir, DefaultSystemdDir)
@@ -123,6 +150,7 @@ func TestLoadFromEnvironment(t *testing.T) {
 		EnvWebPath:      "/secret/",
 		EnvTLSCertFile:  "/etc/ssl/panel/fullchain.pem",
 		EnvTLSKeyFile:   "/etc/ssl/panel/privkey.pem",
+		EnvPublicHost:   "panel.example.org",
 		EnvSystemdDir:   "/tmp/units",
 		EnvNetworkdDir:  "/tmp/networkd",
 		EnvIPBin:        "/opt/bin/ip",
@@ -141,6 +169,7 @@ func TestLoadFromEnvironment(t *testing.T) {
 		"WebPath":      {c.WebPath, "secret"},
 		"TLSCertFile":  {c.TLSCertFile, "/etc/ssl/panel/fullchain.pem"},
 		"TLSKeyFile":   {c.TLSKeyFile, "/etc/ssl/panel/privkey.pem"},
+		"PublicHost":   {c.PublicHost, "panel.example.org"},
 		"SystemdDir":   {c.SystemdDir, "/tmp/units"},
 		"NetworkdDir":  {c.NetworkdDir, "/tmp/networkd"},
 		"IPBin":        {c.IPBin, "/opt/bin/ip"},

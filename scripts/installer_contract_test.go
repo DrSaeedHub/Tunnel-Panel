@@ -676,6 +676,14 @@ func TestInstallerMigratesTheLegacyEnvironmentFile(t *testing.T) {
 	}
 }
 
+func TestInstallerPreservesConfiguredPublicHostname(t *testing.T) {
+	script := readScript(t, "install.sh")
+	if !strings.Contains(script, `GRE_PANEL_PUBLIC_HOST) PUBLIC_HOST="$(systemd_env_unquote "$value")" ;;`) ||
+		!strings.Contains(script, `GRE_PANEL_PUBLIC_HOST=$(systemd_env_quote "$PUBLIC_HOST")`) {
+		t.Error("an upgrade must preserve the configured public hostname in the systemd environment file")
+	}
+}
+
 func TestInstallerEnvironmentQuotingPreservesArbitraryPathCharacters(t *testing.T) {
 	script := readScript(t, "install.sh")
 	start := strings.Index(script, "systemd_env_quote() {")

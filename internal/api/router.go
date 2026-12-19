@@ -135,33 +135,34 @@ type Deps struct {
 
 // Server owns the router and the handler dependencies.
 type Server struct {
-	cfg           *config.Config
-	db            *db.DB
-	settings      *settings.Store
-	auth          *auth.Service
-	audit         *audit.Writer
-	cookies       *auth.CookieWriter
-	log           *slog.Logger
-	build         BuildInfo
-	health        *HealthRegistry
-	static        *StaticHandler
-	tunnels       *tunnel.Service
-	reconcile     *reconcile.Service
-	routes        *route.Service
-	accounting    *route.Accounting
-	routeDiag     *route.Diagnostics
-	routeMonitor  *route.Monitor
-	sourceLists   *sourcelist.Repo
-	tuning        *tuning.Manager
-	quota         *quota.Checker
-	monitor       *monitor.Supervisor
-	metrics       *metrics.Sampler
-	diag          *diag.Service
-	persist       *persist.Store
-	updates       *Updates
-	notifications *telegram.Notifier
-	ruleBackend   rules.Detection
-	started       time.Time
+	cfg              *config.Config
+	db               *db.DB
+	settings         *settings.Store
+	auth             *auth.Service
+	audit            *audit.Writer
+	cookies          *auth.CookieWriter
+	log              *slog.Logger
+	build            BuildInfo
+	health           *HealthRegistry
+	static           *StaticHandler
+	certificateHosts []string
+	tunnels          *tunnel.Service
+	reconcile        *reconcile.Service
+	routes           *route.Service
+	accounting       *route.Accounting
+	routeDiag        *route.Diagnostics
+	routeMonitor     *route.Monitor
+	sourceLists      *sourcelist.Repo
+	tuning           *tuning.Manager
+	quota            *quota.Checker
+	monitor          *monitor.Supervisor
+	metrics          *metrics.Sampler
+	diag             *diag.Service
+	persist          *persist.Store
+	updates          *Updates
+	notifications    *telegram.Notifier
+	ruleBackend      rules.Detection
+	started          time.Time
 
 	// notifyMu guards notifyLast, the per-account test-message timestamps.
 	notifyMu   sync.Mutex
@@ -220,6 +221,14 @@ func New(d Deps) (*Server, error) {
 	if d.EnvFilePath == "" {
 		d.EnvFilePath = config.EnvFilePath
 	}
+	certificateHosts := []string{}
+	if d.Config.TLSEnabled() {
+		if hosts, hostErr := address.CertificateHosts(d.Config.TLSCertFile); hostErr != nil {
+			log.Warn("reading panel certificate host names failed", "error", hostErr)
+		} else {
+			certificateHosts = hosts
+		}
+	}
 
 	static, err := NewStaticHandler(d.Config.BasePath(), d.Config.APIBasePath(), d.Build.Version)
 	if err != nil {
@@ -227,34 +236,35 @@ func New(d Deps) (*Server, error) {
 	}
 
 	s := &Server{
-		cfg:           d.Config,
-		db:            d.DB,
-		settings:      d.Settings,
-		auth:          d.Auth,
-		audit:         d.Audit,
-		cookies:       auth.NewCookieWriterWithTrustedProxies(d.Config.BasePath(), d.Settings.StringSlice("security.trusted_proxies")),
-		log:           log,
-		build:         d.Build,
-		health:        health,
-		static:        static,
-		tunnels:       d.Tunnels,
-		reconcile:     d.Reconcile,
-		routes:        d.Routes,
-		accounting:    d.RouteAccounting,
-		routeDiag:     d.RouteDiag,
-		routeMonitor:  d.RouteMonitor,
-		sourceLists:   d.SourceLists,
-		tuning:        d.Tuning,
-		quota:         d.Quota,
-		monitor:       d.Monitor,
-		metrics:       d.Metrics,
-		diag:          d.Diag,
-		persist:       d.Persist,
-		updates:       d.Updates,
-		notifications: d.Notifications,
-		ruleBackend:   d.RuleBackend,
-		started:       time.Now(),
-		notifyLast:    map[int64]time.Time{},
+		cfg:              d.Config,
+		db:               d.DB,
+		settings:         d.Settings,
+		auth:             d.Auth,
+		audit:            d.Audit,
+		cookies:          auth.NewCookieWriterWithTrustedProxies(d.Config.BasePath(), d.Settings.StringSlice("security.trusted_proxies")),
+		log:              log,
+		build:            d.Build,
+		health:           health,
+		static:           static,
+		certificateHosts: certificateHosts,
+		tunnels:          d.Tunnels,
+		reconcile:        d.Reconcile,
+		routes:           d.Routes,
+		accounting:       d.RouteAccounting,
+		routeDiag:        d.RouteDiag,
+		routeMonitor:     d.RouteMonitor,
+		sourceLists:      d.SourceLists,
+		tuning:           d.Tuning,
+		quota:            d.Quota,
+		monitor:          d.Monitor,
+		metrics:          d.Metrics,
+		diag:             d.Diag,
+		persist:          d.Persist,
+		updates:          d.Updates,
+		notifications:    d.Notifications,
+		ruleBackend:      d.RuleBackend,
+		started:          time.Now(),
+		notifyLast:       map[int64]time.Time{},
 
 		routeGuard:      d.RouteGuard,
 		addressFallback: d.AddressFallback,
@@ -355,6 +365,7 @@ func (s *Server) buildRouter() http.Handler {
 				// configured and is unreachable at the next boot.
 				r.Get("/system/address", s.handleGetAddress)
 				r.Post("/system/address", s.handleSetAddress)
+				r.Post("/system/address/certificate-hosts", s.handleGetCertificateHosts)
 
 				// Whether the release host is serving something newer, and
 				// installing it. The status is separate from /system/info

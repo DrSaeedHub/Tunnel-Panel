@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/drs/gre-panel/internal/auth"
+	"github.com/drs/gre-panel/internal/config"
 	"github.com/drs/gre-panel/internal/i18n"
 	"github.com/drs/gre-panel/internal/model"
 )
@@ -169,13 +170,21 @@ func toError(v any) error {
 // an operator already reached it on is precisely the case the product creates.
 // A bare "*" would have been the easy fix and would have let the page talk to
 // anywhere on the internet.
-func connectSrc(requestHost string) string {
-	const self = "connect-src 'self'"
-	host := hostWithoutPort(requestHost)
-	if host == "" {
-		return self
+func connectSrc(requestHost string, additionalHosts ...string) string {
+	sources := []string{"connect-src 'self'"}
+	seen := map[string]bool{}
+	for _, candidate := range append([]string{hostWithoutPort(requestHost)}, additionalHosts...) {
+		host, err := config.NormalizePublicHost(candidate)
+		if err != nil || host == "" || seen[host] {
+			continue
+		}
+		seen[host] = true
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		sources = append(sources, "http://"+host+":*", "https://"+host+":*")
 	}
-	return self + " http://" + host + ":* https://" + host + ":*"
+	return strings.Join(sources, " ")
 }
 
 // hostWithoutPort returns the host of a Host header, keeping the brackets an
@@ -231,7 +240,9 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.Set("Permissions-Policy", "geolocation=(), microphone=(), camera=(), interest-cohort=()")
-		h.Set("Content-Security-Policy", cspHead+connectSrc(r.Host)+cspTail)
+		connectHosts := []string{s.cfg.PublicHost}
+		connectHosts = append(connectHosts, s.certificateHosts...)
+		h.Set("Content-Security-Policy", cspHead+connectSrc(r.Host, connectHosts...)+cspTail)
 		// Only assert HSTS when the request actually arrived over TLS; sending it
 		// over plain HTTP would be ignored at best and lock out a panel reached
 		// by IP at worst.

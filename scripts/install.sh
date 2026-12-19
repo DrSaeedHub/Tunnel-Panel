@@ -66,6 +66,7 @@ PORT=""
 WEB_PATH=""
 TLS_CERT_FILE=""
 TLS_KEY_FILE=""
+PUBLIC_HOST=""
 BIND_ADDRESS="0.0.0.0"
 LANGUAGE=""
 VERSION="latest"
@@ -597,6 +598,7 @@ if [[ $UPGRADE_EXISTING -eq 1 ]]; then
         GRE_PANEL_BIND_PORT) PORT="${PORT:-$value}" ;;
         GRE_PANEL_WEB_PATH) WEB_PATH="${WEB_PATH:-$value}" ;;
         GRE_PANEL_BIND_HOST) BIND_ADDRESS="$value" ;;
+        GRE_PANEL_PUBLIC_HOST) PUBLIC_HOST="$(systemd_env_unquote "$value")" ;;
         GRE_PANEL_TLS_CERT_FILE)
           if (( TLS_CERT_FILE_GIVEN == 0 )); then
             TLS_CERT_FILE="$(systemd_env_unquote "$value")"
@@ -839,6 +841,7 @@ GRE_PANEL_BIND_PORT=$PORT
 GRE_PANEL_WEB_PATH=$WEB_PATH
 GRE_PANEL_TLS_CERT_FILE=$(systemd_env_quote "$TLS_CERT_FILE")
 GRE_PANEL_TLS_KEY_FILE=$(systemd_env_quote "$TLS_KEY_FILE")
+GRE_PANEL_PUBLIC_HOST=$(systemd_env_quote "$PUBLIC_HOST")
 GRE_PANEL_LANGUAGE=$LANGUAGE
 ENV
   chmod 0600 "$ENV_PATH"

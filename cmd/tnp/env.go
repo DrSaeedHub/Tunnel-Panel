@@ -153,6 +153,7 @@ type panelEnv struct {
 	DataDir     string
 	DBPath      string
 	Host        string
+	PublicHost  string
 	Port        int
 	WebPath     string
 	TLSCertFile string
@@ -207,6 +208,8 @@ func readPanelEnv(path string) (*panelEnv, error) {
 	}
 	out.TLSCertFile, _ = file.Get(config.EnvTLSCertFile)
 	out.TLSKeyFile, _ = file.Get(config.EnvTLSKeyFile)
+	out.PublicHost, _ = file.Get(config.EnvPublicHost)
+	out.PublicHost = strings.TrimSpace(out.PublicHost)
 	out.TLSCertFile = strings.TrimSpace(out.TLSCertFile)
 	out.TLSKeyFile = strings.TrimSpace(out.TLSKeyFile)
 	if (out.TLSCertFile == "") != (out.TLSKeyFile == "") {

@@ -19,10 +19,10 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"os"
 	"strings"
 
+	"github.com/drs/gre-panel/internal/address"
 	"github.com/drs/gre-panel/internal/audit"
 	"github.com/drs/gre-panel/internal/config"
 	"github.com/drs/gre-panel/internal/db"
@@ -288,31 +288,14 @@ func (a *app) loopbackHost(env *panelEnv) string {
 	return env.Host
 }
 
-// publicHost is what to put in a URL the operator will use. It is the bind
-// address unless that is a wildcard, in which case the machine's own first
-// address stands in — a URL saying 0.0.0.0 helps nobody.
+// publicHost is what to put in a URL the operator will use.
 func (a *app) publicHost(env *panelEnv) string {
-	switch env.Host {
-	case "0.0.0.0", "::", "":
-		if addr := firstNonLoopbackAddress(); addr != "" {
-			return addr
+	var certificateHosts []string
+	if env.TLSCertFile != "" {
+		hosts, err := address.CertificateHosts(env.TLSCertFile)
+		if err == nil {
+			certificateHosts = hosts
 		}
-		return "127.0.0.1"
 	}
-	return env.Host
-}
-
-func firstNonLoopbackAddress() string {
-	addrs, err := net.InterfaceAddrs()
-	if err != nil {
-		return ""
-	}
-	for _, a := range addrs {
-		ipnet, ok := a.(*net.IPNet)
-		if !ok || ipnet.IP.IsLoopback() || ipnet.IP.To4() == nil {
-			continue
-		}
-		return ipnet.IP.String()
-	}
-	return ""
+	return address.PublicHost(env.PublicHost, certificateHosts, env.Host)
 }

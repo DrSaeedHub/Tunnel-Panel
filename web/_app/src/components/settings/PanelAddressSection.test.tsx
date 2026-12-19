@@ -27,6 +27,9 @@ function address(overrides: Record<string, unknown> = {}) {
   return {
     bind_host: '0.0.0.0',
     port: 8443,
+    public_host: '',
+    url_host: '203.0.113.10',
+    certificate_hosts: [],
     web_path: 'panel-a1b2c3',
     base_path: '/panel-a1b2c3/',
     url: 'http://203.0.113.10:8443/panel-a1b2c3/',
@@ -122,6 +125,7 @@ describe('PanelAddressSection', () => {
       web_path: '',
       health_url: 'http://203.0.113.10:8443/api/v1/system/health',
       restarting: true,
+      automatic_redirect: true,
       session_survives: false,
       detail: '',
     } as never)
@@ -146,6 +150,7 @@ describe('PanelAddressSection', () => {
         web_path: '',
         tls_cert_file: '',
         tls_key_file: '',
+        public_host: '',
       }),
     )
   })
@@ -159,6 +164,7 @@ describe('PanelAddressSection', () => {
       tls_enabled: true,
       health_url: 'https://203.0.113.10:8443/panel-a1b2c3/api/v1/system/health',
       restarting: false,
+      automatic_redirect: true,
       session_survives: true,
       detail: 'The panel is restarting.',
     } as never)
@@ -183,6 +189,49 @@ describe('PanelAddressSection', () => {
         web_path: 'panel-a1b2c3',
         tls_cert_file: '/etc/letsencrypt/live/panel/fullchain.pem',
         tls_key_file: '/etc/letsencrypt/live/panel/privkey.pem',
+        public_host: '',
+      }),
+    )
+  })
+
+  it('discovers a certificate hostname and uses it in the HTTPS preview', async () => {
+    vi.mocked(api.post)
+      .mockResolvedValueOnce({ hosts: ['panel.example.com'] } as never)
+      .mockResolvedValueOnce({
+        url: 'https://panel.example.com:8443/panel-a1b2c3/',
+        previous_url: 'http://203.0.113.10:8443/panel-a1b2c3/',
+        port: 8443,
+        web_path: 'panel-a1b2c3',
+        tls_enabled: true,
+        health_url: 'https://panel.example.com:8443/panel-a1b2c3/api/v1/system/health',
+        restarting: false,
+        automatic_redirect: false,
+        session_survives: false,
+        detail: 'The panel is restarting.',
+      } as never)
+    mount()
+    fireEvent.click(await screen.findByRole('switch', { name: /enable https/i }))
+    fireEvent.change(screen.getByLabelText(/certificate file/i), {
+      target: { value: '/etc/letsencrypt/live/panel/fullchain.pem' },
+    })
+    fireEvent.change(screen.getByLabelText(/private key file/i), {
+      target: { value: '/etc/letsencrypt/live/panel/privkey.pem' },
+    })
+    fireEvent.click(screen.getByRole('button', { name: /read names from certificate/i }))
+
+    await waitFor(() => expect(screen.getByLabelText(/public hostname/i)).toHaveValue('panel.example.com'))
+    fireEvent.click(screen.getByRole('button', { name: /apply panel settings/i }))
+    expect((await screen.findByRole('dialog')).textContent).toContain(
+      'https://panel.example.com:8443/panel-a1b2c3/',
+    )
+    fireEvent.click(screen.getByRole('button', { name: /apply settings/i }))
+    await waitFor(() =>
+      expect(api.post).toHaveBeenLastCalledWith('/system/address', {
+        port: 8443,
+        web_path: 'panel-a1b2c3',
+        tls_cert_file: '/etc/letsencrypt/live/panel/fullchain.pem',
+        tls_key_file: '/etc/letsencrypt/live/panel/privkey.pem',
+        public_host: 'panel.example.com',
       }),
     )
   })
@@ -244,6 +293,7 @@ describe('the moving dialog links', () => {
       web_path: 'panel-a1b2c3',
       health_url: 'http://203.0.113.10:9000/api/v1/system/health',
       restarting: false,
+      automatic_redirect: true,
       session_survives: true,
       detail: 'The panel moved.',
       ...overrides,
@@ -292,6 +342,12 @@ describe('buildURL', () => {
   it('switches the preview scheme when HTTPS is toggled', () => {
     expect(buildURL('http://host:8443/abc/', 8443, 'abc', true)).toBe('https://host:8443/abc/')
     expect(buildURL('https://host:8443/abc/', 8443, 'abc', false)).toBe('http://host:8443/abc/')
+  })
+
+  it('uses the chosen public hostname in the preview', () => {
+    expect(buildURL('http://203.0.113.10:8443/abc/', 8443, 'abc', true, 'panel.example.com')).toBe(
+      'https://panel.example.com:8443/abc/',
+    )
   })
 
   it('returns the input unchanged when it is not a URL at all', () => {

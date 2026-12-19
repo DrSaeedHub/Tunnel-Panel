@@ -71,3 +71,15 @@ func TestConnectSrcHandlesAHostWithNoPort(t *testing.T) {
 		t.Errorf("connect-src = %q, want the host admitted even with no port in Host", got)
 	}
 }
+
+func TestConnectSrcAllowsConfiguredCertificateNamesOnly(t *testing.T) {
+	got := connectSrc("203.0.113.10:8443", "panel.example", "admin.panel.example", "bad host")
+	for _, host := range []string{"panel.example", "admin.panel.example"} {
+		if !strings.Contains(got, "https://"+host+":*") {
+			t.Errorf("connect-src = %q, missing certificate host %q", got, host)
+		}
+	}
+	if strings.Contains(got, "bad host") || strings.Contains(got, "evil.example") {
+		t.Errorf("connect-src = %q includes an unsafe or unconfigured host", got)
+	}
+}

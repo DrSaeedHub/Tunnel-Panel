@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -29,8 +28,11 @@ type AddressSources struct {
 
 // addressResponse is GET /system/address.
 type addressResponse struct {
-	BindHost string `json:"bind_host"`
-	Port     int    `json:"port"`
+	BindHost         string   `json:"bind_host"`
+	Port             int      `json:"port"`
+	PublicHost       string   `json:"public_host"`
+	URLHost          string   `json:"url_host"`
+	CertificateHosts []string `json:"certificate_hosts"`
 	// WebPath is empty when the panel is served at the root, which is a
 	// supported configuration rather than a missing value.
 	WebPath  string            `json:"web_path"`
@@ -50,8 +52,8 @@ type addressResponse struct {
 	// front so the form can say so before the operator submits.
 	ProtectedPorts []protectedPortInfo `json:"protected_ports"`
 	// EnvFile reports the bootstrap file used by systemd. The panel updates TLS
-	// certificate paths there; the database remains authoritative for address
-	// changes.
+	// certificate paths and the optional public hostname there; the database
+	// remains authoritative for listen address changes.
 	EnvFile addressEnvInfo `json:"env_file"`
 }
 
@@ -76,6 +78,16 @@ type panelAddressRequest struct {
 	WebPath     *string `json:"web_path"`
 	TLSCertFile *string `json:"tls_cert_file"`
 	TLSKeyFile  *string `json:"tls_key_file"`
+	PublicHost  *string `json:"public_host"`
+}
+
+type certificateHostsRequest struct {
+	TLSCertFile string `json:"tls_cert_file"`
+	TLSKeyFile  string `json:"tls_key_file"`
+}
+
+type certificateHostsResponse struct {
+	Hosts []string `json:"hosts"`
 }
 
 // addressChangeResponse is answered before anything is applied.
@@ -97,6 +109,10 @@ type addressChangeResponse struct {
 	// Restarting is false when the values were stored but nothing could apply
 	// them, which happens when the panel is not running under systemd.
 	Restarting bool `json:"restarting"`
+	// AutomaticRedirect is false when the current page's CSP does not allow
+	// polling a different hostname. The UI then leaves the new address as an
+	// explicit link instead of retrying a request the browser will block.
+	AutomaticRedirect bool `json:"automatic_redirect"`
 	// SessionSurvives is false when the change moves the cookie path, so the
 	// interface can warn that signing in again will be necessary rather than
 	// letting it look like a failure.
@@ -112,18 +128,21 @@ func (s *Server) handleGetAddress(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) addressSnapshot(ctx context.Context) addressResponse {
 	out := addressResponse{
-		BindHost:       s.cfg.BindHost,
-		Port:           s.cfg.BindPort,
-		WebPath:        s.cfg.WebPath,
-		BasePath:       s.cfg.BasePath(),
-		URL:            address.URL(s.cfg.URLScheme(), s.publicHost(), s.cfg.BindPort, s.cfg.WebPath),
-		TLSEnabled:     s.cfg.TLSEnabled(),
-		TLSCertFile:    s.cfg.TLSCertFile,
-		TLSKeyFile:     s.cfg.TLSKeyFile,
-		Sources:        s.addressSources,
-		Fallback:       s.addressFallback,
-		CanApply:       s.underSystemd,
-		ProtectedPorts: []protectedPortInfo{},
+		BindHost:         s.cfg.BindHost,
+		Port:             s.cfg.BindPort,
+		PublicHost:       s.cfg.PublicHost,
+		URLHost:          s.publicHost(),
+		CertificateHosts: []string{},
+		WebPath:          s.cfg.WebPath,
+		BasePath:         s.cfg.BasePath(),
+		URL:              address.URL(s.cfg.URLScheme(), s.publicHost(), s.cfg.BindPort, s.cfg.WebPath),
+		TLSEnabled:       s.cfg.TLSEnabled(),
+		TLSCertFile:      s.cfg.TLSCertFile,
+		TLSKeyFile:       s.cfg.TLSKeyFile,
+		Sources:          s.addressSources,
+		Fallback:         s.addressFallback,
+		CanApply:         s.underSystemd,
+		ProtectedPorts:   []protectedPortInfo{},
 		EnvFile: addressEnvInfo{
 			Path:      s.envFilePath,
 			Port:      s.cfg.SeedBindPort,
@@ -131,6 +150,7 @@ func (s *Server) addressSnapshot(ctx context.Context) addressResponse {
 			Disagrees: s.cfg.SeedBindPort != s.cfg.BindPort || s.cfg.SeedWebPath != s.cfg.WebPath,
 		},
 	}
+	out.CertificateHosts = s.certificateHostsFor(s.cfg.TLSCertFile)
 	if !out.CanApply {
 		out.CannotApplyWhy = i18n.T(ctx, "This panel was not started by systemd, so it cannot restart "+
 			"itself. A change made here is stored and takes effect the next time the panel starts.")
@@ -153,29 +173,18 @@ func (s *Server) addressSnapshot(ctx context.Context) addressResponse {
 // publicHost is the address to put in a URL an operator will click. A wildcard
 // bind is not a destination, so the host's own first address stands in for it.
 func (s *Server) publicHost() string {
-	switch s.cfg.BindHost {
-	case "0.0.0.0", "::", "":
-		if addr := firstNonLoopbackAddress(); addr != "" {
-			return addr
-		}
-		return "127.0.0.1"
-	}
-	return s.cfg.BindHost
+	return address.PublicHost(s.cfg.PublicHost, s.certificateHostsFor(s.cfg.TLSCertFile), s.cfg.BindHost)
 }
 
-func firstNonLoopbackAddress() string {
-	addrs, err := net.InterfaceAddrs()
+func (s *Server) certificateHostsFor(certFile string) []string {
+	if certFile == s.cfg.TLSCertFile {
+		return s.certificateHosts
+	}
+	hosts, err := address.CertificateHosts(certFile)
 	if err != nil {
-		return ""
+		return nil
 	}
-	for _, a := range addrs {
-		ipnet, ok := a.(*net.IPNet)
-		if !ok || ipnet.IP.IsLoopback() || ipnet.IP.To4() == nil {
-			continue
-		}
-		return ipnet.IP.String()
-	}
-	return ""
+	return hosts
 }
 
 // handleSetAddress changes the port, the web path, or both.
@@ -195,7 +204,7 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 			"", nil)
 		return
 	}
-	if req.Port == nil && req.WebPath == nil && req.TLSCertFile == nil && req.TLSKeyFile == nil {
+	if req.Port == nil && req.WebPath == nil && req.TLSCertFile == nil && req.TLSKeyFile == nil && req.PublicHost == nil {
 		writeError(w, http.StatusBadRequest, CodeValidationFailed,
 			i18n.T(ctx, "Give a port, a web path, or TLS certificate paths."), "", nil)
 		return
@@ -235,7 +244,30 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 	}
 	tlsChanged := certFile != s.cfg.TLSCertFile || keyFile != s.cfg.TLSKeyFile
 
-	if port == s.cfg.BindPort && webPath == s.cfg.WebPath && !tlsChanged {
+	publicHost := s.cfg.PublicHost
+	if req.PublicHost != nil {
+		normalized, err := config.NormalizePublicHost(*req.PublicHost)
+		if err != nil {
+			writeError(w, http.StatusUnprocessableEntity, CodeValidationFailed,
+				i18n.T(ctx, "The public host must be a DNS hostname or IP address, without a scheme, port, or path."),
+				"public_host", nil)
+			return
+		}
+		publicHost = normalized
+	}
+	publicHostChanged := publicHost != s.cfg.PublicHost
+	certificateHosts := s.certificateHostsFor(certFile)
+	if certFile != "" {
+		targetHost := address.PublicHost(publicHost, certificateHosts, s.cfg.BindHost)
+		if err := address.CertificateCoversHost(certFile, targetHost); err != nil {
+			writeError(w, http.StatusUnprocessableEntity, CodeValidationFailed,
+				i18n.T(ctx, "The TLS certificate does not cover the public host %q. Choose a hostname listed in the certificate.",
+					targetHost), "public_host", map[string]any{"host": targetHost})
+			return
+		}
+	}
+
+	if port == s.cfg.BindPort && webPath == s.cfg.WebPath && !tlsChanged && !publicHostChanged {
 		writeError(w, http.StatusUnprocessableEntity, CodeValidationFailed,
 			i18n.T(ctx, "The panel already has these settings, so there is nothing to change."), "", nil)
 		return
@@ -261,10 +293,11 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 		s.writeDomainError(w, r, err)
 		return
 	}
-	if tlsChanged {
+	if tlsChanged || publicHostChanged {
 		if err := config.SetEnvFileValues(s.envFilePath, map[string]string{
 			config.EnvTLSCertFile: certFile,
 			config.EnvTLSKeyFile:  keyFile,
+			config.EnvPublicHost:  publicHost,
 		}); err != nil {
 			rollbackErr := address.Set(ctx, s.db, s.cfg.BindPort, s.cfg.WebPath,
 				address.Seed{Port: s.cfg.SeedBindPort, WebPath: s.cfg.SeedWebPath, PortProvided: s.cfg.SeedBindPortSet, WebPathProvided: s.cfg.SeedWebPathSet})
@@ -278,25 +311,27 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// A cookie is scoped to a path and not to a port, so moving the port keeps
-	// the session and moving the web path does not — unless the panel is moving
-	// out from the root, whose cookies are sent everywhere below it.
+	// A cookie is scoped to a hostname and path, not to a port, so moving the
+	// port keeps the session. A host or path change does not; leaving HTTPS
+	// also drops the secure cookie.
+	newHost := address.PublicHost(publicHost, certificateHosts, s.cfg.BindHost)
 	sessionSurvives := (webPath == s.cfg.WebPath || s.cfg.WebPath == "") &&
+		strings.EqualFold(newHost, s.publicHost()) &&
 		!(s.cfg.TLSEnabled() && certFile == "")
 	newScheme := "http"
 	if certFile != "" {
 		newScheme = "https"
 	}
-
 	response := addressChangeResponse{
-		URL:             address.URL(newScheme, s.publicHost(), port, webPath),
-		PreviousURL:     address.URL(s.cfg.URLScheme(), s.publicHost(), s.cfg.BindPort, s.cfg.WebPath),
-		Port:            port,
-		WebPath:         webPath,
-		TLSEnabled:      certFile != "",
-		HealthURL:       address.HealthURL(newScheme, s.publicHost(), port, webPath),
-		Restarting:      s.underSystemd,
-		SessionSurvives: sessionSurvives,
+		URL:               address.URL(newScheme, newHost, port, webPath),
+		PreviousURL:       address.URL(s.cfg.URLScheme(), s.publicHost(), s.cfg.BindPort, s.cfg.WebPath),
+		Port:              port,
+		WebPath:           webPath,
+		TLSEnabled:        certFile != "",
+		HealthURL:         address.HealthURL(newScheme, newHost, port, webPath),
+		Restarting:        s.underSystemd,
+		AutomaticRedirect: s.canPollHost(r.Host, newHost),
+		SessionSurvives:   sessionSurvives,
 	}
 	if s.underSystemd {
 		response.Detail = i18n.T(ctx, "The panel is restarting and will answer at the new address.")
@@ -312,6 +347,7 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 			TargetID:   fmt.Sprintf("%d%s", port, s.cfg.BasePath()),
 			Request: map[string]any{
 				"port": port, "web_path": webPath,
+				"public_host":   publicHost,
 				"previous_port": s.cfg.BindPort, "previous_web_path": s.cfg.WebPath,
 				"tls_enabled": certFile != "",
 				"actor":       "panel",
@@ -329,6 +365,41 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 	if s.underSystemd && s.restart != nil {
 		s.restart(fmt.Sprintf("the panel address changed to %s", response.URL))
 	}
+}
+
+func (s *Server) canPollHost(requestHost, targetHost string) bool {
+	for _, host := range append([]string{hostWithoutPort(requestHost), s.cfg.PublicHost}, s.certificateHosts...) {
+		if host != "" && strings.EqualFold(host, targetHost) {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) handleGetCertificateHosts(w http.ResponseWriter, r *http.Request) {
+	var req certificateHostsRequest
+	if !decodeJSON(w, r, &req) {
+		return
+	}
+	if req.TLSCertFile == "" || req.TLSKeyFile == "" {
+		writeError(w, http.StatusUnprocessableEntity, CodeValidationFailed,
+			i18n.T(r.Context(), "Give both the TLS certificate and private key paths."),
+			"tls_cert_file", nil)
+		return
+	}
+	certFile, _, err := validateTLSFiles(r.Context(), req.TLSCertFile, req.TLSKeyFile)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, CodeValidationFailed, err.Error(), "tls_cert_file", nil)
+		return
+	}
+	hosts, err := address.CertificateHosts(certFile)
+	if err != nil {
+		writeError(w, http.StatusUnprocessableEntity, CodeValidationFailed,
+			i18n.T(r.Context(), "The certificate's DNS and IP names could not be read: %v", err),
+			"tls_cert_file", nil)
+		return
+	}
+	writeJSON(w, http.StatusOK, certificateHostsResponse{Hosts: hosts})
 }
 
 func validateTLSFiles(ctx context.Context, certFile, keyFile string) (string, string, error) {

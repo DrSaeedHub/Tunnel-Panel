@@ -42,17 +42,39 @@ The packaged systemd unit does not hide home directories, so paths under `/root`
 other readable locations can be used directly. The installer and panel still verify that both
 files exist, are readable and form a matching PEM pair.
 Use a hostname covered by the certificate's subject alternative names when accessing the panel.
-With them configured, the panel serves `https://<host>:<port>/<web-path>/`; otherwise it serves
-HTTP. Everything lives under the web-path prefix; anything outside it returns a bare 404 that
-gives no sign the panel is there. Restart the service after certificate renewal.
+The panel reads these names from the certificate and suggests them under **Settings → Panel
+address**; you can also enter a DNS name or IP manually. The selected public hostname only changes
+the URLs the panel displays, not the interface it listens on. Leave it empty to use a name from
+the certificate, or the server address. The panel refuses a hostname that does not match the TLS
+certificate. With a certificate configured, it serves `https://<host>:<port>/<web-path>/`;
+otherwise it serves HTTP. Everything lives under the web-path prefix; anything outside it returns
+a bare 404. Restart the service after certificate renewal.
 
 Running the same line again once the panel is installed opens **`tnp`**, its management CLI,
 instead of installing over the top.
 
 HTTPS can also be enabled later from **Settings → Panel address** by entering the absolute paths
-to a matching PEM certificate chain and private key. The panel validates the pair, stores the
-paths in its systemd environment file and restarts the service; certificate renewal still
-requires a restart to load the renewed files.
+to a matching PEM certificate chain and private key. Use **Read names from certificate** to
+suggest hostnames from the certificate, or type the public hostname yourself. If changing from an
+IP-based URL to a new domain over HTTP, apply the hostname first, reopen the panel at that domain,
+then enable HTTPS; this avoids the browser's cross-origin security policy interrupting the
+restart check. The panel validates the certificate/hostname pair, stores the paths and host in its
+systemd environment file and restarts the service; certificate renewal still requires a restart.
+
+## Performance and exposure hardening
+
+The **Monitor**, **Metrics**, **System** and **Security** settings already expose the main
+trade-offs. For a small host, increase monitor and metrics sampling intervals and reduce chart
+history; increase the reconcile interval if the host rarely changes outside the panel. Keep login
+limits enabled: defaults allow 5 attempts per minute, block an address after 5 failed attempts in
+15 minutes, and block it for 15 minutes. Trusted proxy ranges should contain only proxies you
+operate; leaving the list empty makes the panel ignore forwarded client-IP headers.
+
+A secret web path and HTTPS reduce casual discovery and credential exposure, but neither prevents
+port scans or denial-of-service. For an internet-facing panel, restrict its port at the host or
+cloud firewall to your admin IP/VPN, keep the OS and panel updated, use a unique strong password,
+and place it behind a maintained reverse proxy/WAF if you need network-level filtering. Do not
+trust `X-Forwarded-For` or `X-Forwarded-Proto` unless the immediate proxy is listed as trusted.
 
 If an older installation still points at `drs/gre-panel` or the previous `AirShark/Tunnel-Panel`
 source and its CLI cannot move sources itself, run this fork's installer once to migrate it. This upgrades in place and
@@ -379,7 +401,7 @@ tnp uninstall       # remove the panel; tunnels and database are asked about sep
 | `/usr/local/bin/gre-panel` | The panel |
 | `/usr/local/bin/tnp` | The management CLI |
 | `/var/lib/gre-panel/` | Database and JWT key, mode `0700` |
-| `/etc/gre-panel/gre-panel.env` | Bind address, port, web path and TLS paths, mode `0600` |
+| `/etc/gre-panel/gre-panel.env` | Bind address, port, web path, TLS paths and optional public hostname, mode `0600` |
 | `/etc/systemd/system/gre-panel.service` | The unit |
 
 The unit runs as root with `CAP_NET_ADMIN` and `CAP_NET_RAW` retained. `NoNewPrivileges`,
@@ -406,6 +428,7 @@ configured in the panel itself and stored in the database.
 | `GRE_PANEL_WEB_PATH` | — | Secret URL prefix; everything is served under it |
 | `GRE_PANEL_TLS_CERT_FILE` | — | PEM certificate chain; enables HTTPS when paired with the key |
 | `GRE_PANEL_TLS_KEY_FILE` | — | Matching PEM private key |
+| `GRE_PANEL_PUBLIC_HOST` | — | Optional DNS name or IP used for panel URLs; empty selects a certificate SAN or server address |
 | `GRE_PANEL_DEV_MODE` | `false` | Fake link manager, for running unprivileged |
 | `GRE_PANEL_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `GRE_PANEL_SYSTEMD_DIR` | `/etc/systemd/system` | Where tunnel units are written |

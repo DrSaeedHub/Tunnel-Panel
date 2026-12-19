@@ -96,6 +96,7 @@ var specifiedEndpoints = []string{
 	"GET /api/v1/system/health",
 	"GET /api/v1/system/address",
 	"POST /api/v1/system/address",
+	"POST /api/v1/system/address/certificate-hosts",
 
 	// Audit
 	"GET /api/v1/audit",

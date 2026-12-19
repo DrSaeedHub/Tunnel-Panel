@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery } from '@tanstack/react-query'
-import { AlertTriangle, ExternalLink } from 'lucide-react'
+import { AlertTriangle, ExternalLink, Search } from 'lucide-react'
 
 import { ApiError, api } from '@/lib/api'
 import type { PanelAddress, PanelAddressChange } from '@/lib/types'
@@ -59,6 +59,8 @@ export function PanelAddressSection() {
   const [tlsEnabled, setTlsEnabled] = useState(false)
   const [tlsCertFile, setTlsCertFile] = useState('')
   const [tlsKeyFile, setTlsKeyFile] = useState('')
+  const [publicHost, setPublicHost] = useState('')
+  const [certificateHosts, setCertificateHosts] = useState<string[]>([])
   const [confirming, setConfirming] = useState(false)
   const [errors, setErrors] = useState<Record<string, string>>({})
   const [moving, setMoving] = useState<PanelAddressChange | null>(null)
@@ -72,6 +74,8 @@ export function PanelAddressSection() {
     setTlsEnabled(current.tls_enabled)
     setTlsCertFile(current.tls_cert_file)
     setTlsKeyFile(current.tls_key_file)
+    setPublicHost(current.public_host)
+    setCertificateHosts(current.certificate_hosts)
   }, [current])
 
   const nextWebPath = atRoot ? '' : webPath.trim()
@@ -83,7 +87,8 @@ export function PanelAddressSection() {
       nextWebPath !== current.web_path ||
       tlsEnabled !== current.tls_enabled ||
       nextTLSCertFile !== current.tls_cert_file ||
-      nextTLSKeyFile !== current.tls_key_file)
+      nextTLSKeyFile !== current.tls_key_file ||
+      publicHost.trim() !== current.public_host)
 
   const moveMutation = useMutation({
     mutationFn: () =>
@@ -92,6 +97,7 @@ export function PanelAddressSection() {
         web_path: nextWebPath,
         tls_cert_file: nextTLSCertFile,
         tls_key_file: nextTLSKeyFile,
+        public_host: publicHost.trim(),
       }),
     onSuccess: (result) => {
       setConfirming(false)
@@ -105,6 +111,32 @@ export function PanelAddressSection() {
         tone: 'error',
         title: t('settings.address.failed'),
         description: describeError(error, t).message,
+      })
+    },
+  })
+
+  const certificateHostsMutation = useMutation({
+    mutationFn: () =>
+      api.post<{ hosts: string[] }>('/system/address/certificate-hosts', {
+        tls_cert_file: tlsCertFile,
+        tls_key_file: tlsKeyFile,
+      }),
+    onSuccess: ({ hosts }) => {
+      setCertificateHosts(hosts)
+      setErrors((previous) => {
+        const next = { ...previous }
+        delete next['tls_cert_file']
+        return next
+      })
+      if (hosts.length > 0) setPublicHost(hosts[0])
+    },
+    onError: (error) => {
+      const message = describeError(error, t).message
+      setErrors((previous) => ({ ...previous, tls_cert_file: message }))
+      toast({
+        tone: 'error',
+        title: t('settings.address.hostDiscoveryFailed'),
+        description: message,
       })
     },
   })
@@ -123,8 +155,11 @@ export function PanelAddressSection() {
   }
   if (!current) return null
 
-  const previewURL = buildURL(current.url, Number(port), nextWebPath, tlsEnabled)
+  const previewHost =
+    publicHost.trim() || (tlsEnabled ? certificateHosts[0] : '') || current.url_host
+  const previewURL = buildURL(current.url, Number(port), nextWebPath, tlsEnabled, previewHost)
   const willLoseSession =
+    previewHost.toLowerCase() !== current.url_host.toLowerCase() ||
     (nextWebPath !== current.web_path && current.web_path !== '') ||
     (current.tls_enabled && !tlsEnabled)
 
@@ -213,6 +248,24 @@ export function PanelAddressSection() {
           onCheckedChange={(next) => setAtRoot(next)}
         />
 
+        <Field
+          label={t('settings.address.publicHost')}
+          description={t('settings.address.publicHostHelp')}
+          error={errors['public_host']}
+        >
+          {(props) => (
+            <Input
+              {...props}
+              dir="ltr"
+              autoComplete="off"
+              list="panel-certificate-hosts"
+              placeholder={current.url_host}
+              value={publicHost}
+              onChange={(event) => setPublicHost(event.target.value)}
+            />
+          )}
+        </Field>
+
         <SwitchField
           label={t('settings.address.https')}
           description={t('settings.address.httpsHelp')}
@@ -233,7 +286,10 @@ export function PanelAddressSection() {
                   dir="ltr"
                   autoComplete="off"
                   value={tlsCertFile}
-                  onChange={(event) => setTlsCertFile(event.target.value)}
+                  onChange={(event) => {
+                    setTlsCertFile(event.target.value)
+                    setCertificateHosts([])
+                  }}
                 />
               )}
             </Field>
@@ -248,10 +304,39 @@ export function PanelAddressSection() {
                   dir="ltr"
                   autoComplete="off"
                   value={tlsKeyFile}
-                  onChange={(event) => setTlsKeyFile(event.target.value)}
+                  onChange={(event) => {
+                    setTlsKeyFile(event.target.value)
+                    setCertificateHosts([])
+                  }}
                 />
               )}
             </Field>
+          </div>
+        ) : null}
+        {tlsEnabled ? (
+          <div className="space-y-2">
+            <datalist id="panel-certificate-hosts">
+              {certificateHosts.map((host) => (
+                <option key={host} value={host} />
+              ))}
+            </datalist>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={!tlsCertFile || !tlsKeyFile}
+              loading={certificateHostsMutation.isPending}
+              onClick={() => certificateHostsMutation.mutate()}
+            >
+              <Search className="size-3.5" aria-hidden="true" />
+              {t('settings.address.detectCertificateHosts')}
+            </Button>
+            {certificateHosts.length > 0 ? (
+              <p className="text-2xs text-muted-foreground">
+                {t('settings.address.certificateHostsFound', {
+                  hosts: certificateHosts.join(', '),
+                })}
+              </p>
+            ) : null}
           </div>
         ) : null}
 
@@ -372,7 +457,7 @@ function MovingDialog({ change, onGiveUp }: { change: PanelAddressChange; onGive
   const healthHref = safeHref(change.health_url)
 
   useEffect(() => {
-    if (!change.restarting) return
+    if (!change.restarting || !change.automatic_redirect) return
     let cancelled = false
 
     const tick = async () => {
@@ -404,7 +489,7 @@ function MovingDialog({ change, onGiveUp }: { change: PanelAddressChange; onGive
     return () => {
       cancelled = true
     }
-  }, [change.restarting, healthHref, newHref])
+  }, [change.automatic_redirect, change.restarting, healthHref, newHref])
 
   return (
     <Dialog open onOpenChange={() => undefined}>
@@ -414,7 +499,9 @@ function MovingDialog({ change, onGiveUp }: { change: PanelAddressChange; onGive
             {gaveUp ? t('settings.address.stillWaitingTitle') : t('settings.address.movingTitle')}
           </DialogTitle>
           <DialogDescription>
-            {change.restarting
+            {change.restarting && !change.automatic_redirect
+              ? t('settings.address.manualHostRedirect')
+              : change.restarting
               ? gaveUp
                 ? t('settings.address.stillWaitingBody')
                 : t('settings.address.movingBody', { seconds: Math.round(elapsed / 1000) })
@@ -436,7 +523,7 @@ function MovingDialog({ change, onGiveUp }: { change: PanelAddressChange; onGive
               <Technical className="block text-sm">{change.url}</Technical>
             )}
           </div>
-          {gaveUp || !change.restarting ? (
+          {gaveUp || !change.restarting || !change.automatic_redirect ? (
             <div>
               <p className="text-xs text-muted-foreground">{t('settings.address.oldUrl')}</p>
               {previousHref ? (
@@ -456,7 +543,7 @@ function MovingDialog({ change, onGiveUp }: { change: PanelAddressChange; onGive
             <p className="text-xs text-warning">{t('settings.address.confirmSignIn')}</p>
           ) : null}
         </DialogBody>
-        {gaveUp || !change.restarting ? (
+        {gaveUp || !change.restarting || !change.automatic_redirect ? (
           <DialogFooter>
             <Button variant="ghost" size="sm" onClick={onGiveUp}>
               {t('actions.close')}
@@ -480,6 +567,7 @@ export function buildURL(
   port: number,
   webPath: string,
   tlsEnabled?: boolean,
+  publicHost?: string,
 ): string {
   let origin: URL
   try {
@@ -490,5 +578,10 @@ export function buildURL(
   origin.port = String(port)
   origin.pathname = webPath ? `/${webPath}/` : '/'
   if (tlsEnabled !== undefined) origin.protocol = tlsEnabled ? 'https:' : 'http:'
+  if (publicHost?.trim()) {
+    let hostname = publicHost.trim()
+    if (hostname.includes(':') && !hostname.startsWith('[')) hostname = `[${hostname}]`
+    origin.hostname = hostname
+  }
   return origin.toString()
 }

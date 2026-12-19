@@ -1832,6 +1832,11 @@ export interface RouteAllowedSourceInput {
 export interface PanelAddress {
   bind_host: string
   port: number
+  /** Empty means the server chooses a certificate name or bind address. */
+  public_host: string
+  /** The host used in the URL reported to the operator. */
+  url_host: string
+  certificate_hosts: string[]
   web_path: string
   base_path: string
   url: string
@@ -1870,6 +1875,7 @@ export interface PanelAddressChange {
   tls_enabled: boolean
   health_url: string
   restarting: boolean
+  automatic_redirect: boolean
   /** False when the change moves the cookie path, so signing in again is expected. */
   session_survives: boolean
   detail: string
