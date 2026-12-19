@@ -656,6 +656,14 @@ func TestSystemdSandboxAllowsPanelHTTPSSettingsToPersist(t *testing.T) {
 	if !strings.Contains(script, "ReadWritePaths=$DATA_DIR $ENV_PATH") {
 		t.Error("the panel cannot update TLS certificate paths while ProtectSystem=full is active")
 	}
+	if !strings.Contains(script, "ProtectHome=yes") ||
+		!strings.Contains(script, "is_hidden_by_protect_home \"$TLS_CERT_FILE\"") ||
+		!strings.Contains(script, "is_hidden_by_protect_home \"$TLS_KEY_FILE\"") {
+		t.Error("the installer accepts TLS paths that ProtectHome=yes hides from the panel service")
+	}
+	if !strings.Contains(script, `readlink -f -- "$path"`) {
+		t.Error("the installer does not resolve TLS symlinks before checking protected home paths")
+	}
 }
 
 func TestDeploymentScriptsUseTheShellgateFork(t *testing.T) {

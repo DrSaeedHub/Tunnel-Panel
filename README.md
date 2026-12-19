@@ -38,6 +38,9 @@ bash <(curl -Ls https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/alfa/sc
 ```
 
 The files must be readable by the root-run service and contain a matching PEM certificate/key.
+The packaged systemd unit uses `ProtectHome=yes`, which hides `/root`, `/home` and `/run/user`
+from the service. Store TLS files outside those directories (for example under
+`/etc/gre-panel/certs`); the installer and panel reject hidden paths with an actionable error.
 Use a hostname covered by the certificate's subject alternative names when accessing the panel.
 With them configured, the panel serves `https://<host>:<port>/<web-path>/`; otherwise it serves
 HTTP. Everything lives under the web-path prefix; anything outside it returns a bare 404 that

@@ -253,8 +253,52 @@ func TestHTTPSRejectsUnmatchedOrUnreadableCertificatePaths(t *testing.T) {
 	if resp.StatusCode != http.StatusUnprocessableEntity {
 		t.Fatalf("POST /system/address = %d, want 422\nbody: %s", resp.StatusCode, body)
 	}
+	if !strings.Contains(string(body), "ProtectHome=yes") {
+		t.Errorf("unreadable paths do not include systemd access guidance:\n%s", body)
+	}
 	if restart.count() != 0 {
 		t.Error("an invalid TLS certificate triggered a restart")
+	}
+}
+
+func TestHTTPSExplainsSystemdProtectedHomePaths(t *testing.T) {
+	h, restart := addressHarness(t, testWebPath, []int{22})
+	c, api := session(t, h)
+	certPath := filepath.Join("/root", fmt.Sprintf("gre-panel-missing-cert-%d.pem", os.Getpid()))
+	keyPath := filepath.Join(t.TempDir(), "privkey.pem")
+
+	resp, body := c.request(http.MethodPost, api+"/system/address", map[string]any{
+		"port": h.cfg.BindPort, "web_path": h.cfg.WebPath,
+		"tls_cert_file": certPath, "tls_key_file": keyPath,
+	})
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("POST /system/address = %d, want 422\nbody: %s", resp.StatusCode, body)
+	}
+	for _, want := range []string{"ProtectHome=yes", "/root", "/etc/gre-panel/certs"} {
+		if !strings.Contains(string(body), want) {
+			t.Errorf("error does not explain the protected path; missing %q:\n%s", want, body)
+		}
+	}
+	if restart.count() != 0 {
+		t.Error("an inaccessible TLS path triggered a restart")
+	}
+}
+
+func TestIsSystemdHomePath(t *testing.T) {
+	for _, tc := range []struct {
+		path string
+		want bool
+	}{
+		{path: "/root", want: true},
+		{path: "/root/cert/fullchain.pem", want: true},
+		{path: "/home/operator/cert.pem", want: true},
+		{path: "/run/user/1000/cert.pem", want: true},
+		{path: "/rooted/cert.pem", want: false},
+		{path: "/etc/gre-panel/certs/fullchain.pem", want: false},
+	} {
+		if got := isSystemdHomePath(tc.path); got != tc.want {
+			t.Errorf("isSystemdHomePath(%q) = %v, want %v", tc.path, got, tc.want)
+		}
 	}
 }
 

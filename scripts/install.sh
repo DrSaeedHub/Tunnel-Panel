@@ -304,6 +304,16 @@ source_is_remote() {
   esac
 }
 
+is_hidden_by_protect_home() {
+  local path="$1"
+  local resolved
+  resolved="$(readlink -f -- "$path" 2>/dev/null || printf '%s' "$path")"
+  case "$resolved" in
+    /root|/root/*|/home|/home/*|/run/user|/run/user/*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # ---------------------------------------------------------------- validation
 #
 # Anything the operator actually supplied is checked here, before the script
@@ -342,6 +352,10 @@ validate_supplied() {
       fail "$EXIT_BAD_ARGUMENTS" "--tls-cert-file must be a readable absolute file path."
     [[ "$TLS_KEY_FILE" == /* && -f "$TLS_KEY_FILE" && -r "$TLS_KEY_FILE" ]] ||
       fail "$EXIT_BAD_ARGUMENTS" "--tls-key-file must be a readable absolute file path."
+    is_hidden_by_protect_home "$TLS_CERT_FILE" &&
+      fail "$EXIT_BAD_ARGUMENTS" "The systemd service uses ProtectHome=yes and cannot read TLS files under /root, /home or /run/user. Move both files outside those directories, for example to /etc/gre-panel/certs."
+    is_hidden_by_protect_home "$TLS_KEY_FILE" &&
+      fail "$EXIT_BAD_ARGUMENTS" "The systemd service uses ProtectHome=yes and cannot read TLS files under /root, /home or /run/user. Move both files outside those directories, for example to /etc/gre-panel/certs."
   fi
 }
 validate_supplied

@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -223,7 +224,7 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 	certFile, keyFile := s.cfg.TLSCertFile, s.cfg.TLSKeyFile
 	if req.TLSCertFile != nil {
 		var err error
-		certFile, keyFile, err = validateTLSFiles(ctx, *req.TLSCertFile, *req.TLSKeyFile)
+		certFile, keyFile, err = validateTLSFiles(ctx, s.underSystemd, *req.TLSCertFile, *req.TLSKeyFile)
 		if err != nil {
 			field := "tls_cert_file"
 			if strings.Contains(err.Error(), "private key") {
@@ -331,7 +332,7 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func validateTLSFiles(ctx context.Context, certFile, keyFile string) (string, string, error) {
+func validateTLSFiles(ctx context.Context, underSystemd bool, certFile, keyFile string) (string, string, error) {
 	certFile, keyFile = strings.TrimSpace(certFile), strings.TrimSpace(keyFile)
 	if certFile == "" && keyFile == "" {
 		return "", "", nil
@@ -354,10 +355,30 @@ func validateTLSFiles(ctx context.Context, certFile, keyFile string) (string, st
 		}
 	}
 	certFile, keyFile = filepath.Clean(certFile), filepath.Clean(keyFile)
+	if underSystemd && (isSystemdHomePath(certFile) || isSystemdHomePath(keyFile)) {
+		return "", "", i18n.Errorf(ctx, "The TLS paths are hidden from this systemd service by ProtectHome=yes. "+
+			"Move both files outside /root, /home and /run/user, for example to /etc/gre-panel/certs.")
+	}
 	if _, err := tls.LoadX509KeyPair(certFile, keyFile); err != nil {
+		if underSystemd && (errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission)) {
+			return "", "", i18n.Errorf(ctx, "The TLS certificate and private key could not be read: %v. "+
+				"Check that both files are readable by the panel service and are outside paths hidden by "+
+				"ProtectHome=yes (/root, /home and /run/user).", err)
+		}
 		return "", "", i18n.Errorf(ctx, "The TLS certificate and private key could not be loaded: %v", err)
 	}
 	return certFile, keyFile, nil
+}
+
+func isSystemdHomePath(path string) bool {
+	for _, root := range []string{"/root", "/home", "/run/user"} {
+		relative, err := filepath.Rel(root, path)
+		if err == nil && (relative == "." ||
+			(relative != ".." && !strings.HasPrefix(relative, ".."+string(filepath.Separator)))) {
+			return true
+		}
+	}
+	return false
 }
 
 // addressRefusal is a validation failure that carries its own code, so the
