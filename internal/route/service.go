@@ -510,6 +510,14 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 	}
 	defer release()
 
+	// State-dependent validation must be repeated after acquiring the global
+	// mutation lock: another request may have installed a conflicting listener
+	// while this one was waiting.
+	warnings, err = s.validate(ctx, &in)
+	if err != nil {
+		return Result{}, err
+	}
+
 	trace := audit.NewTrace()
 	ctx = audit.WithTrace(ctx, trace)
 
@@ -551,6 +559,16 @@ func (s *Service) Update(ctx context.Context, id int64, req Request) (Result, er
 		return Result{}, err
 	}
 	defer release()
+
+	// Refresh and revalidate under the lock so the stored update is checked
+	// against the ruleset that will actually be replaced.
+	if _, err := s.repo.ByID(ctx, id); err != nil {
+		return Result{}, err
+	}
+	warnings, err = s.validate(ctx, &in)
+	if err != nil {
+		return Result{}, err
+	}
 
 	trace := audit.NewTrace()
 	ctx = audit.WithTrace(ctx, trace)

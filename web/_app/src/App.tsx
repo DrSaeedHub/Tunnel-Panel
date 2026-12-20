@@ -16,6 +16,7 @@ const TunnelsPage = lazy(() => import('./pages/TunnelsPage'))
 const TunnelDetailPage = lazy(() => import('./pages/TunnelDetailPage'))
 const RoutesPage = lazy(() => import('./pages/RoutesPage'))
 const RouteDetailPage = lazy(() => import('./pages/RouteDetailPage'))
+const TestsPage = lazy(() => import('./pages/TestsPage'))
 const SettingsPage = lazy(() => import('./pages/SettingsPage'))
 const RestorePage = lazy(() => import('./pages/RestorePage'))
 const NotFoundPage = lazy(() => import('./pages/NotFoundPage'))
@@ -41,6 +42,7 @@ export default function App() {
             <Route path="/tunnels/:id" element={<TunnelDetailPage />} />
             <Route path="/routes" element={<RoutesPage />} />
             <Route path="/routes/:id" element={<RouteDetailPage />} />
+            <Route path="/tests" element={<TestsPage />} />
             <Route path="/settings" element={<SettingsPage />} />
             <Route path="/restore" element={<RestorePage />} />
             <Route path="*" element={<NotFoundPage />} />

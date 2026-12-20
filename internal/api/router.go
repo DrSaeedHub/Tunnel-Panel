@@ -439,6 +439,7 @@ func (s *Server) buildRouter() http.Handler {
 					r.Group(func(r chi.Router) {
 						r.Use(s.requireDiag)
 
+						r.Post("/tunnels/{id}/diagnostics/ping-once", s.handleDiagPingOnce)
 						r.Post("/tunnels/{id}/diagnostics/ping", s.handleDiagPing)
 						r.Post("/tunnels/{id}/diagnostics/mtu-probe", s.handleDiagMtuProbe)
 						r.Post("/tunnels/{id}/diagnostics/tcp", s.handleDiagTcpCheck)

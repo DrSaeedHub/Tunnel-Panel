@@ -5,6 +5,7 @@ import { useQuery } from '@tanstack/react-query'
 import {
   ChevronDown,
   ExternalLink,
+  FlaskConical,
   Gauge,
   Github,
   KeyRound,
@@ -60,6 +61,7 @@ const NAV_ITEMS: Array<{
   { to: '/', labelKey: 'nav.dashboard', Icon: Gauge, end: true },
   { to: '/tunnels', labelKey: 'nav.tunnels', Icon: Network, end: false, tree: 'tunnels' },
   { to: '/routes', labelKey: 'nav.routes', Icon: Waypoints, end: false, tree: 'routes' },
+  { to: '/tests', labelKey: 'nav.tests', Icon: FlaskConical, end: false },
   { to: '/settings', labelKey: 'nav.settings', Icon: SettingsIcon, end: false, tree: 'settings' },
 ]
 
@@ -157,7 +159,7 @@ export function AppShell() {
   )
 }
 
-/** The phone navigation: four fixed tabs at the bottom edge. */
+/** The phone navigation uses fixed tabs at the bottom edge. */
 function MobileTabBar() {
   const { t } = useTranslation()
   return (
@@ -166,7 +168,7 @@ function MobileTabBar() {
       style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       aria-label={t('nav.dashboard')}
     >
-      <div className="mx-auto grid max-w-md grid-cols-4">
+      <div className="mx-auto grid max-w-md grid-cols-5">
         {NAV_ITEMS.map(({ to, labelKey, Icon, end }) => (
           <NavLink
             key={to}

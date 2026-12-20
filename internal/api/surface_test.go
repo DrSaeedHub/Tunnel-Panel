@@ -59,6 +59,7 @@ var specifiedEndpoints = []string{
 	"GET /api/v1/system/metrics/history",
 
 	// Diagnostics
+	"POST /api/v1/tunnels/{id}/diagnostics/ping-once",
 	"POST /api/v1/tunnels/{id}/diagnostics/ping",
 	"POST /api/v1/tunnels/{id}/diagnostics/mtu-probe",
 	"POST /api/v1/tunnels/{id}/diagnostics/traceroute",
@@ -535,8 +536,31 @@ func TestDiagnosticsEndpoints(t *testing.T) {
 	c, api := session(t, h)
 	id := tunnelID(t, createTunnel(t, c, api, nil))
 
+	// A temporary comparison measurement returns its summary without creating
+	// the historical diagnostic-run row used by the interactive tool.
+	resp, body := c.request(http.MethodPost, api+"/tunnels/"+id+"/diagnostics/ping-once",
+		map[string]any{"count": 3, "interval_seconds": 0.05, "timeout_seconds": 0.5})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST diagnostics/ping-once = %d\nbody: %s", resp.StatusCode, body)
+	}
+	var measurement struct {
+		Sent     int      `json:"sent"`
+		Received int      `json:"received"`
+		JitterMs *float64 `json:"jitter_ms"`
+	}
+	if err := json.Unmarshal(body, &measurement); err != nil {
+		t.Fatal(err)
+	}
+	if measurement.Sent != 3 || measurement.Received != 3 || measurement.JitterMs == nil {
+		t.Fatalf("temporary ping measurement is incomplete: %s", body)
+	}
+	resp, body = c.request(http.MethodGet, api+"/diagnostics/runs", nil)
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"total":0`) {
+		t.Fatalf("temporary ping created a stored run: %d\nbody: %s", resp.StatusCode, body)
+	}
+
 	// The ping streams, so it is read as an event stream rather than one body.
-	resp, body := c.request(http.MethodPost, api+"/tunnels/"+id+"/diagnostics/ping",
+	resp, body = c.request(http.MethodPost, api+"/tunnels/"+id+"/diagnostics/ping",
 		map[string]any{"count": 3, "interval_seconds": 0.01, "timeout_seconds": 0.5})
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("POST diagnostics/ping = %d\nbody: %s", resp.StatusCode, body)

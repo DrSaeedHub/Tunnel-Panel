@@ -55,6 +55,7 @@ var routeDescriptions = map[string]routeSummary{
 	"GET /api/v1/system/metrics/stream":  {"Live metrics stream", "Server-sent events, one per sampling interval.", "metrics"},
 	"GET /api/v1/system/metrics/history": {"Recent readings", "The in-memory ring buffer, for sparklines.", "metrics"},
 
+	"POST /api/v1/tunnels/{id}/diagnostics/ping-once":  {"Temporary ping measurement", "Runs a bounded ping without storing a diagnostic run; useful for comparing configured tunnels.", "diagnostics"},
 	"POST /api/v1/tunnels/{id}/diagnostics/ping":       {"High-precision ping", "Streams each packet as it is decided. Delete the run to stop it.", "diagnostics"},
 	"POST /api/v1/tunnels/{id}/diagnostics/mtu-probe":  {"Path MTU probe", "Binary search with the Don't-Fragment bit set. Returns the recommended tunnel MTU and how to apply it.", "diagnostics"},
 	"POST /api/v1/tunnels/{id}/diagnostics/traceroute": {"Trace the path", "", "diagnostics"},

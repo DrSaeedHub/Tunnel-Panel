@@ -741,29 +741,6 @@ func (s *Service) Update(ctx context.Context, id int64, req Request) (Result, er
 	if err != nil {
 		return Result{}, err
 	}
-	if len(diffs) == 0 {
-		// Nothing the kernel would notice. Some fields are stored and never
-		// applied — the monitoring overrides are read by the prober, not by ip
-		// link — so "no kernel diff" is not the same as "nothing to write". The
-		// early return used to cover both, which made an override that changed
-		// only the probe interval return 200 and change nothing at all.
-		if !storedFieldsDiffer(current, desired) {
-			return Result{Tunnel: current, Plan: Plan{Operation: OpUpdate, Interface: current.InterfaceName}}, nil
-		}
-		if err := s.repo.Update(ctx, id, mergedInput(desired), desired.IsNameTemplated); err != nil {
-			return Result{}, err
-		}
-		stored, err := s.repo.ByID(ctx, id)
-		if err != nil {
-			return Result{}, err
-		}
-		s.notifyChanged()
-		return Result{
-			Tunnel: stored,
-			Plan:   Plan{Operation: OpUpdate, Interface: current.InterfaceName},
-		}, nil
-	}
-
 	if recreate, reasons := RequiresRecreate(ctx, diffs); recreate && !req.ConfirmRecreate {
 		return Result{}, &RecreateRequiredError{
 			Interface: current.InterfaceName, Reasons: reasons, lang: i18n.Language(ctx),
@@ -780,6 +757,46 @@ func (s *Service) Update(ctx context.Context, id int64, req Request) (Result, er
 		return Result{}, err
 	}
 	defer release()
+
+	// Re-read and validate under the mutation lock. Without this refresh, two
+	// queued edits could both plan from the same old tunnel and the later write
+	// would silently discard the earlier one.
+	current, err = s.repo.ByID(ctx, id)
+	if err != nil {
+		return Result{}, err
+	}
+	desired, validation, diffs, err = s.prepareUpdate(ctx, current, req)
+	if err != nil {
+		return Result{}, err
+	}
+	if recreate, reasons := RequiresRecreate(ctx, diffs); recreate && !req.ConfirmRecreate {
+		return Result{}, &RecreateRequiredError{
+			Interface: current.InterfaceName, Reasons: reasons, lang: i18n.Language(ctx),
+		}
+	}
+	if err := safety.CheckClientConnection(req.ClientIP, AddressesOf(current), req.IUnderstandIMayLoseAccess); err != nil {
+		return Result{}, err
+	}
+
+	if len(diffs) == 0 {
+		// Stored-only fields include the monitoring overrides and display name;
+		// neither changes the kernel, but both still need a serialized DB write.
+		if !storedFieldsDiffer(current, desired) {
+			return Result{Tunnel: current, Plan: Plan{Operation: OpUpdate, Interface: current.InterfaceName}}, nil
+		}
+		if err := s.repo.Update(ctx, id, mergedInput(desired), desired.IsNameTemplated); err != nil {
+			return Result{}, err
+		}
+		stored, err := s.repo.ByID(ctx, id)
+		if err != nil {
+			return Result{}, err
+		}
+		s.notifyChanged()
+		return Result{
+			Tunnel: stored,
+			Plan:   Plan{Operation: OpUpdate, Interface: current.InterfaceName},
+		}, nil
+	}
 
 	trace := audit.NewTrace()
 	ctx = audit.WithTrace(ctx, trace)

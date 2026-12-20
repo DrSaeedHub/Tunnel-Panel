@@ -337,6 +337,46 @@ func TestPingStreamsEveryPacketAndRecordsTheRun(t *testing.T) {
 	}
 }
 
+func TestPingOnceDoesNotPersistAResult(t *testing.T) {
+	h := newHarness(t, alwaysAnswer)
+	ctx := context.Background()
+
+	var before int
+	if err := h.service.db.Read.QueryRowContext(ctx, `SELECT COUNT(*) FROM DiagnosticRun`).Scan(&before); err != nil {
+		t.Fatal(err)
+	}
+	result, err := h.service.PingOnce(ctx, h.tunnelID, PingParams{
+		Count: 3, IntervalSecs: 0.05, TimeoutSecs: 0.5,
+	})
+	if err != nil {
+		t.Fatalf("PingOnce failed: %v", err)
+	}
+	if result.Sent != 3 || result.Received != 3 || result.JitterMs == nil {
+		t.Fatalf("PingOnce result = %+v, want three replies and a jitter measurement", result)
+	}
+
+	var after int
+	if err := h.service.db.Read.QueryRowContext(ctx, `SELECT COUNT(*) FROM DiagnosticRun`).Scan(&after); err != nil {
+		t.Fatal(err)
+	}
+	if after != before {
+		t.Errorf("PingOnce stored a diagnostic run: count changed from %d to %d", before, after)
+	}
+}
+
+func TestPingOnceCapsPacketCount(t *testing.T) {
+	h := newHarness(t, alwaysAnswer)
+	result, err := h.service.PingOnce(context.Background(), h.tunnelID, PingParams{
+		Count: 100, IntervalSecs: 0.05, TimeoutSecs: 1,
+	})
+	if err != nil {
+		t.Fatalf("PingOnce failed: %v", err)
+	}
+	if result.Sent != 20 || result.Received != 20 {
+		t.Fatalf("PingOnce sent/received %d/%d packets, want the 20-packet cap", result.Sent, result.Received)
+	}
+}
+
 func TestPingCountIsBoundedBySettings(t *testing.T) {
 	h := newHarness(t, alwaysAnswer)
 	ctx := context.Background()

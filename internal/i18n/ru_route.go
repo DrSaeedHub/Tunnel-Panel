@@ -11,6 +11,7 @@ func init() {
 		"The connection tracking table holds %d connections, which a busy relay can exhaust. The panel keeps it sized for the traffic these rules carry and will raise it within a minute.": "Таблица conntrack вмещает %d соединений, что загруженное реле может исчерпать. Панель держит её размер под трафик этих правил и увеличит в течение минуты.",
 		"writing %s: %w": "запись %s: %w",
 		"reading %s: %w": "чтение %s: %w",
+		"restoring %s: %w": "восстановление %s: %w",
 		"setting %s: %w": "установка %s: %w",
 		"%s was not written by the panel, so the panel will not remove it": "%s не записан панелью, поэтому панель его не удалит",
 
