@@ -186,17 +186,7 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
   if (response.status === 204) return undefined as T
 
-  const contentLength = response.headers.get('Content-Length')
-  if (contentLength && parseInt(contentLength, 10) > MAX_RESPONSE_SIZE) {
-    throw new ApiError(response.status, {
-      code: 'RESPONSE_TOO_LARGE',
-      message: 'Response exceeds maximum allowed size',
-      field: '',
-      details: {},
-    })
-  }
-
-  const text = await response.text()
+  const text = await readResponseText(response)
   const parsed = parseJson(text)
 
   if (!response.ok) {
@@ -217,6 +207,53 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
   }
 
   return parsed as T
+}
+
+async function readResponseText(response: Response): Promise<string> {
+  const contentLength = response.headers.get('Content-Length')
+  if (contentLength && parseInt(contentLength, 10) > MAX_RESPONSE_SIZE) {
+    await response.body?.cancel()
+    throw responseTooLargeError(response.status)
+  }
+  if (!response.body) return ''
+
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let totalSize = 0
+
+  let done = false
+  while (!done) {
+    const result = await reader.read()
+    if (result.done) {
+      done = true
+      continue
+    }
+    const value = result.value
+
+    totalSize += value.byteLength
+    if (totalSize > MAX_RESPONSE_SIZE) {
+      await reader.cancel()
+      throw responseTooLargeError(response.status)
+    }
+    chunks.push(value)
+  }
+
+  const bytes = new Uint8Array(totalSize)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return new TextDecoder().decode(bytes)
+}
+
+function responseTooLargeError(status: number): ApiError {
+  return new ApiError(status, {
+    code: 'RESPONSE_TOO_LARGE',
+    message: 'Response exceeds maximum allowed size',
+    field: '',
+    details: {},
+  })
 }
 
 function parseJson(text: string): unknown {

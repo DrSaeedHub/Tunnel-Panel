@@ -36,7 +36,7 @@ const SAMPLE_OPTIONS = [
 async function loadTunnels(): Promise<TunnelResponse[]> {
   const pageSize = 1000
   const tunnels: TunnelResponse[] = []
-  let total = 0
+  let total: number
   do {
     const page = await api.get<TunnelListResponse>('/tunnels', {
       query: { limit: pageSize, offset: tunnels.length },
