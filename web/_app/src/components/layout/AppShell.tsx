@@ -15,6 +15,7 @@ import {
   PanelLeftClose,
   PanelLeftOpen,
   Settings as SettingsIcon,
+  Search,
   Waypoints,
   Sun,
   User as UserIcon,
@@ -50,6 +51,7 @@ import { HealthIndicator } from './HealthIndicator'
 import { LiveIndicator } from './LiveIndicator'
 import { LanguageMenu } from './LanguageMenu'
 import { ShortcutsDialog, useShortcuts } from './ShortcutsDialog'
+import { QuickActionsDialog } from './QuickActionsDialog'
 
 const NAV_ITEMS: Array<{
   to: string
@@ -89,11 +91,15 @@ export function AppShell() {
   const { t } = useTranslation()
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('gre-panel:sidebar') === 'collapsed')
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [quickActionsOpen, setQuickActionsOpen] = useState(false)
 
   // One monitoring subscription for the whole application.
   const monitor = useMonitorSummary(true)
 
-  useShortcuts({ onShowShortcuts: () => setShortcutsOpen(true) })
+  useShortcuts({
+    onShowShortcuts: () => setShortcutsOpen(true),
+    onShowQuickActions: () => setQuickActionsOpen(true),
+  })
 
   useEffect(() => {
     localStorage.setItem('gre-panel:sidebar', collapsed ? 'collapsed' : 'expanded')
@@ -136,7 +142,11 @@ export function AppShell() {
           {/* The plate: everything the pages draw floats on this. On a phone it
               runs edge to edge, the way an app does. */}
           <div className="flex min-w-0 flex-1 flex-col bg-plate sm:rounded-[1.75rem] sm:border sm:border-border/50 sm:shadow-card">
-            <TopBar monitor={monitor} onShowShortcuts={() => setShortcutsOpen(true)} />
+            <TopBar
+              monitor={monitor}
+              onShowShortcuts={() => setShortcutsOpen(true)}
+              onShowQuickActions={() => setQuickActionsOpen(true)}
+            />
             {/* tabIndex -1 so the skip link can move focus here; it is not a tab
                 stop. The bottom padding under lg clears the tab bar. */}
             <main
@@ -154,6 +164,7 @@ export function AppShell() {
         <MobileTabBar />
 
         <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+        <QuickActionsDialog open={quickActionsOpen} onOpenChange={setQuickActionsOpen} />
       </div>
     </UpdateProvider>
   )
@@ -498,9 +509,11 @@ function TreeLeaf({ to, children }: { to: string; children: React.ReactNode }) {
 function TopBar({
   monitor,
   onShowShortcuts,
+  onShowQuickActions,
 }: {
   monitor: ReturnType<typeof useMonitorSummary>
   onShowShortcuts: () => void
+  onShowQuickActions: () => void
 }) {
   const { t } = useTranslation()
   const location = useLocation()
@@ -518,6 +531,20 @@ function TopBar({
       <h1 className="display min-w-0 flex-1 truncate text-lg font-bold tracking-tight sm:text-xl">{title}</h1>
 
       <div className="flex items-center gap-1 sm:gap-2">
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={onShowQuickActions}
+          aria-keyshortcuts="Control+K Meta+K"
+          aria-label={t('quickActions.open')}
+          className="size-9 shrink-0 gap-2 px-0 text-xs sm:h-8 sm:w-auto sm:px-3"
+        >
+          <Search className="size-3.5" aria-hidden="true" />
+          <span className="sr-only sm:not-sr-only">{t('quickActions.open')}</span>
+          <kbd dir="ltr" className="hidden rounded border border-border/70 bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground md:inline">
+            Ctrl K
+          </kbd>
+        </Button>
         <HealthIndicator counts={monitor.counts} />
         <LiveIndicator stream={monitor.stream} />
         <ThemeMenu />

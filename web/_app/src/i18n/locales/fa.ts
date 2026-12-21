@@ -65,6 +65,15 @@ export default {
     skipToContent: 'رفتن به محتوا',
   },
 
+  quickActions: {
+    title: 'دسترسی سریع',
+    open: 'رفتن به',
+    search: 'جست‌وجوی صفحه‌ها و کارها',
+    results: 'صفحه‌ها و کارهای همخوان',
+    noResults: 'صفحه یا کار همخوانی پیدا نشد',
+    hint: 'برای باز کردن Ctrl K یا ⌘ K · برای بستن Esc',
+  },
+
   tests: {
     title: 'آزمایش تونل‌ها',
     subtitle: 'مسیر تونل‌های فعال را با یک آزمون کوتاه و موقت ICMP مقایسه کنید.',
@@ -1220,6 +1229,7 @@ export default {
     settings: 'رفتن به تنظیمات',
     close: 'بستن پنجره',
     help: 'نمایش این فهرست',
+    palette: 'باز کردن دسترسی سریع',
   },
 
   routesSummary: {

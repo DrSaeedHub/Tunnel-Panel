@@ -64,6 +64,15 @@ export default {
     skipToContent: 'Skip to content',
   },
 
+  quickActions: {
+    title: 'Quick actions',
+    open: 'Jump to',
+    search: 'Search pages and actions',
+    results: 'Matching pages and actions',
+    noResults: 'No matching pages or actions',
+    hint: 'Use Ctrl K or ⌘ K to open · Esc to close',
+  },
+
   tests: {
     title: 'Tunnel tests',
     subtitle: 'Compare the live tunnel paths with a short, temporary ICMP test.',
@@ -1240,6 +1249,7 @@ export default {
     settings: 'Go to settings',
     close: 'Close dialog',
     help: 'Show this list',
+    palette: 'Open quick actions',
   },
 
   routesSummary: {
