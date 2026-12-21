@@ -7,7 +7,7 @@
 # The frontend is built first, so the bundle embedded in the binary is always
 # the one in the working tree rather than whatever was there last time.
 #
-#   scripts/build-release.sh [--version v0.2.18] [--output dist/release]
+#   scripts/build-release.sh [--version v0.2.19] [--output dist/release]
 #                            [--arch amd64,arm64] [--skip-frontend]
 #
 set -euo pipefail

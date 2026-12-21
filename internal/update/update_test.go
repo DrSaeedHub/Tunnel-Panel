@@ -58,22 +58,10 @@ func TestParseVersionRejectsWhatItCannotOrder(t *testing.T) {
 	}
 }
 
-func TestInstallerURLForCommitUsesAnImmutableCommit(t *testing.T) {
-	const prefix = "https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/"
-	const suffix = "/scripts/install.sh"
-	commit := "11503eee12e95bac9283e28776b478d9fefadda6"
-	installerURL := InstallerURLForCommit(commit)
-	if !strings.HasPrefix(installerURL, prefix) || !strings.HasSuffix(installerURL, suffix) {
-		t.Fatalf("InstallerURLForCommit = %q, want a pinned sageparadax installer URL", installerURL)
-	}
-	if installerURL != prefix+commit+suffix {
-		t.Fatalf("InstallerURLForCommit = %q, want revision %s", installerURL, commit)
-	}
-	for _, invalid := range []string{"", "alfa", strings.Repeat("a", 39), strings.Repeat("g", 40)} {
-		if got := InstallerURLForCommit(invalid); got != DefaultInstallerURL {
-			t.Errorf("InstallerURLForCommit(%q) = %q, want development fallback %q",
-				invalid, got, DefaultInstallerURL)
-		}
+func TestDefaultInstallerURLTracksLiveAlfaBranch(t *testing.T) {
+	const want = "https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/alfa/scripts/install.sh"
+	if DefaultInstallerURL != want {
+		t.Fatalf("DefaultInstallerURL = %q, want live alfa URL %q", DefaultInstallerURL, want)
 	}
 }
 

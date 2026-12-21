@@ -6,18 +6,13 @@ import (
 	"github.com/drs/gre-panel/internal/update"
 )
 
-func TestInstallerMigrationPinsTheBuildCommit(t *testing.T) {
-	previous := commit
-	commit = "11503eee12e95bac9283e28776b478d9fefadda6"
-	t.Cleanup(func() { commit = previous })
-
+func TestInstallerMigrationMovesPinnedForkInstallerToLiveAlfa(t *testing.T) {
 	got := migrateInstallerConfig(installerConfig{
 		ReleaseBase:  DefaultReleaseBase,
-		InstallerURL: update.DefaultInstallerURL,
+		InstallerURL: "https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/11503eee12e95bac9283e28776b478d9fefadda6/scripts/install.sh",
 	})
-	want := update.InstallerURLForCommit(commit)
-	if got.InstallerURL != want {
-		t.Fatalf("installer URL = %q, want pinned build URL %q", got.InstallerURL, want)
+	if got.InstallerURL != update.DefaultInstallerURL {
+		t.Fatalf("installer URL = %q, want live alfa URL %q", got.InstallerURL, update.DefaultInstallerURL)
 	}
 }
 

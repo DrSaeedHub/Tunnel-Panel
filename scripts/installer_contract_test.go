@@ -758,8 +758,7 @@ func TestDeploymentScriptsUseThisFork(t *testing.T) {
 	}
 
 	deploy := readScript(t, "deploy.sh")
-	if !strings.Contains(deploy, `INSTALLER_COMMIT="$(git rev-parse HEAD)"`) ||
-		!strings.Contains(deploy, `raw.githubusercontent.com/sageparadax/Tunnel-Panel/$INSTALLER_COMMIT/scripts/install.sh`) {
-		t.Error("the deploy script does not fetch the installer from its exact source commit")
+	if !strings.Contains(deploy, "raw.githubusercontent.com/sageparadax/Tunnel-Panel/alfa/scripts/install.sh") {
+		t.Error("the deploy script does not fetch the installer from the live alfa branch")
 	}
 }
