@@ -32,6 +32,30 @@ func readScript(t *testing.T, name string) string {
 	return strings.ReplaceAll(string(body), "\r\n", "\n")
 }
 
+func TestDocumentedScriptsAreExecutable(t *testing.T) {
+	for _, path := range []string{
+		"scripts/build-release.sh",
+		"scripts/check-deployed.sh",
+		"scripts/check-static.sh",
+		"scripts/deploy.sh",
+		"scripts/install-hooks.sh",
+		"scripts/install.sh",
+		"scripts/offline/build_bundle.sh",
+		"scripts/offline/install_offline.sh",
+		"scripts/offline/validate_bundle.sh",
+		"scripts/test-go.sh",
+	} {
+		info, err := os.Stat(filepath.Join("..", path))
+		if err != nil {
+			t.Errorf("stat %s: %v", path, err)
+			continue
+		}
+		if info.Mode().Perm()&0o111 == 0 {
+			t.Errorf("%s is not executable, so its documented direct invocation fails", path)
+		}
+	}
+}
+
 // TestTheDocumentedExitCodesAreTheOnesTheInstallerCanProduce holds the two
 // halves of §3.4's requirement to prove every documented exit code.
 //
