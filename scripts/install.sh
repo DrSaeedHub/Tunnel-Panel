@@ -54,7 +54,7 @@ readonly RECOMMENDED_PASSWORD_LENGTH=12
 # to persist.OwnershipMarker, which a test asserts.
 readonly PANEL_FILE_MARKER="# gre-panel:managed=1"
 readonly DEFAULT_RELEASE_BASE="https://github.com/sageparadax/Tunnel-Panel/releases/download"
-readonly DEFAULT_INSTALLER_URL="https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/v0.2.17/scripts/install.sh"
+readonly DEFAULT_INSTALLER_URL="https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/alfa/scripts/install.sh"
 
 # ---------------------------------------------------------------- arguments
 
