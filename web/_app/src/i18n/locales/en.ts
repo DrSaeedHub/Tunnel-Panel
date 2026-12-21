@@ -435,6 +435,13 @@ export default {
       emptyTitle: 'No tunnels yet',
       emptyBody: 'Create the first tunnel on this server, or import one from a pairing code.',
     },
+    certificateExpiry: {
+      title: 'TLS certificate needs attention',
+      expiresSoon: 'The certificate expires in {{days}} days, on {{date}}.',
+      expired: 'The certificate expired on {{date}}.',
+      inspectionFailed: 'The configured certificate expiration could not be inspected.',
+      openSettings: 'Certificate settings',
+    },
     system: {
       hostname: 'Host',
       distro: 'Distribution',
@@ -561,9 +568,9 @@ export default {
       flowLabel:
         'The IPv6 flow label on the outer header: "inherit", a number, or a hexadecimal value such as 0x1f. Leave it as inherit unless a policy on the path reads it.',
       erspanVersion: 'The ERSPAN encapsulation version: 1 or 2.',
-      erspanIndex: 'The ERSPAN session index, between 0 and 4294967295.',
+      erspanIndex: 'The ERSPAN v1 session index, between 0 and 1048575.',
       erspanDirection: 'Whether this end sends (ingress) or receives (egress) mirrored traffic.',
-      erspanHardwareId: 'The ERSPAN hardware identifier, between 0 and 4294967295.',
+      erspanHardwareId: 'The ERSPAN v2 hardware identifier, between 0 and 63.',
       bareudpPort: 'The UDP destination port the tunnel sends to, between 1 and 65535.',
       bareudpSrcPort: 'The UDP source port the tunnel sends from, between 0 and 65535.',
       bareudpEtherType: 'The ethertype of the payload, as a hexadecimal value such as 0x88be.',
@@ -1015,9 +1022,9 @@ export default {
       https: 'Enable HTTPS',
       httpsHelp: 'Serve HTTPS directly from the panel using a PEM certificate and matching private key. The certificate must be trusted by browsers and valid for this host.',
       tlsCertFile: 'Certificate file',
-      tlsCertFileHelp: 'Absolute path to the PEM certificate or certificate chain. The root-run service can read any path visible on the host.',
+      tlsCertFileHelp: 'Absolute path to a PEM certificate or chain (.pem, .crt, or .cert). The file extension does not affect parsing.',
       tlsKeyFile: 'Private key file',
-      tlsKeyFileHelp: 'Absolute path to the matching PEM private key, readable by the panel service.',
+      tlsKeyFileHelp: 'Absolute path to the matching PEM private key (.key or .pem). It must be owned by the service account and not readable or writable by group or others.',
       protected: 'Cannot be used:',
       move: 'Apply panel settings',
       moveConfirm: 'Apply settings',
@@ -1567,6 +1574,15 @@ export default {
       tunnelDown: '{{name}} is not up. The rule will install correctly and carry nothing until it is.',
       add: 'Add destination',
       remove: 'Remove destination',
+      monitorOverrides: 'Monitoring overrides for this destination',
+      inheritRule: 'Inherit from rule',
+      fields: {
+        monitorPolicy: 'Probe policy',
+      },
+      help: {
+        monitorPolicy: 'Monitor this destination independently of the rule-wide setting, or inherit it.',
+        monitorOverride: 'Leave empty to inherit the rule-wide value.',
+      },
     },
 
     nat: {

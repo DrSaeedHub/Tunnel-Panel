@@ -43,6 +43,35 @@ func writeHostCertificate(t *testing.T, dnsNames []string, ips []net.IP) string 
 	return path
 }
 
+func TestValidatePrivateKeyFileRequiresPrivateRegularOwnedFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "private.key")
+	if err := os.WriteFile(path, []byte("private key"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidatePrivateKeyFile(path); err != nil {
+		t.Fatalf("private key with mode 0600 was rejected: %v", err)
+	}
+	symlink := filepath.Join(t.TempDir(), "private.key")
+	if err := os.Symlink(path, symlink); err != nil {
+		t.Skipf("cannot create symlink: %v", err)
+	}
+	if err := ValidatePrivateKeyFile(symlink); err != nil {
+		t.Fatalf("secure symlinked private key was rejected: %v", err)
+	}
+	if err := os.Chmod(path, 0o640); err != nil {
+		t.Fatal(err)
+	}
+	if err := ValidatePrivateKeyFile(path); err == nil {
+		t.Fatal("private key readable by its group was accepted")
+	}
+	if err := ValidatePrivateKeyFile(symlink); err == nil {
+		t.Fatal("symlink to private key readable by its group was accepted")
+	}
+	if err := ValidatePrivateKeyFile(t.TempDir()); err == nil {
+		t.Fatal("directory was accepted as a private key")
+	}
+}
+
 func TestCertificateHostsReturnsUsableSANsAndOmitsWildcards(t *testing.T) {
 	path := writeHostCertificate(t, []string{"Panel.Example.test", "*.example.test", "panel.example.test"}, []net.IP{net.ParseIP("203.0.113.7")})
 	got, err := CertificateHosts(path)
@@ -52,6 +81,17 @@ func TestCertificateHostsReturnsUsableSANsAndOmitsWildcards(t *testing.T) {
 	want := []string{"panel.example.test", "203.0.113.7"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("CertificateHosts() = %#v, want %#v", got, want)
+	}
+}
+
+func TestCertificateExpiryReturnsLeafExpiration(t *testing.T) {
+	path := writeHostCertificate(t, []string{"panel.example.test"}, nil)
+	expiresAt, err := CertificateExpiry(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if time.Until(expiresAt) <= 0 || time.Until(expiresAt) > time.Hour {
+		t.Errorf("certificate expires at %s, expected within the next hour", expiresAt)
 	}
 }
 

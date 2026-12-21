@@ -23,9 +23,24 @@ import (
 // and installing from another.
 const DefaultReleaseBase = "https://github.com/Shellgate/Tunnel-Panel/releases/download"
 
-// DefaultInstallerURL is the branch-pinned installer used for fresh installs
-// and self-updates from this fork.
+// DefaultInstallerURL is the bootstrap URL used by an un-stamped development
+// build. Release builds should use InstallerURLForCommit instead.
 const DefaultInstallerURL = "https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/alfa/scripts/install.sh"
+
+// InstallerURLForCommit returns the installer from the exact source revision
+// embedded in a release binary. Invalid or unavailable build metadata falls
+// back to the bootstrap URL used by development builds.
+func InstallerURLForCommit(commit string) string {
+	if len(commit) != 40 {
+		return DefaultInstallerURL
+	}
+	for _, char := range commit {
+		if !strings.ContainsRune("0123456789abcdef", char) {
+			return DefaultInstallerURL
+		}
+	}
+	return fmt.Sprintf("https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/%s/scripts/install.sh", commit)
+}
 
 // CLIEnvPath is where the installer records what it installed from. Reading it
 // is how the check follows an installation that came from a fork or a mirror

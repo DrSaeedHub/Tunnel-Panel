@@ -37,13 +37,18 @@ bash <(curl -Ls https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/alfa/sc
   --tls-key-file /etc/letsencrypt/live/panel.example.com/privkey.pem
 ```
 
-The files must be readable by the root-run service and contain a matching PEM certificate/key.
-The packaged systemd unit makes home directories read-only, so TLS files under `/root`, `/home`
-and other readable locations remain usable without allowing the service to modify home data.
-The installer and panel verify that both files exist, are readable and form a matching PEM pair.
+Use PEM-encoded certificate files such as `.pem`, `.crt` or `.cert`, and matching private-key
+files such as `.key` or `.pem`; extensions do not control parsing. The private key must be owned
+by the root-run service and have no group or other permissions (for example, mode `0600`).
+The packaged systemd unit makes home directories read-only, so TLS files remain usable without
+allowing the service to modify home data. The installer and panel verify the key permissions and
+that both files form a matching PEM pair.
 Use a hostname covered by the certificate's subject alternative names when accessing the panel.
 The panel reads these names from the certificate and suggests them under **Settings → Panel
-address**; you can also enter a DNS name or IP manually. The selected public hostname only changes
+address**; the dashboard also warns when the active certificate expires within 30 days or has
+expired. The panel does not renew certificates; renew them through your existing certificate
+process and restart the service to load the renewed file. You can also enter a DNS name or IP
+manually. The selected public hostname only changes
 the URLs the panel displays, not the interface it listens on. Leave it empty to use a name from
 the certificate, or the server address. The panel refuses a hostname that does not match the TLS
 certificate. With a certificate configured, it serves `https://<host>:<port>/<web-path>/`;

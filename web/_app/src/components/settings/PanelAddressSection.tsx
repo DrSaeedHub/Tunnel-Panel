@@ -132,7 +132,11 @@ export function PanelAddressSection() {
     },
     onError: (error) => {
       const message = describeError(error, t).message
-      setErrors((previous) => ({ ...previous, tls_cert_file: message }))
+      if (error instanceof ApiError && Object.keys(error.fieldErrors).length > 0) {
+        setErrors((previous) => ({ ...previous, ...error.fieldErrors }))
+      } else {
+        setErrors((previous) => ({ ...previous, tls_cert_file: message }))
+      }
       toast({
         tone: 'error',
         title: t('settings.address.hostDiscoveryFailed'),

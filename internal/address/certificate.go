@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"strings"
+	"time"
 )
 
 // CertificateHosts returns concrete DNS and IP subject alternative names from
@@ -49,6 +50,34 @@ func CertificateCoversHost(path, host string) error {
 	}
 	if err := cert.VerifyHostname(host); err != nil {
 		return fmt.Errorf("certificate does not cover %q: %w", host, err)
+	}
+	return nil
+}
+
+// CertificateExpiry returns the leaf certificate's expiration time.
+func CertificateExpiry(path string) (time.Time, error) {
+	cert, err := readLeafCertificate(path)
+	if err != nil {
+		return time.Time{}, err
+	}
+	return cert.NotAfter, nil
+}
+
+// ValidatePrivateKeyFile ensures a TLS private key is a regular file owned by
+// the service account and inaccessible to group and other users.
+func ValidatePrivateKeyFile(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("inspecting private key file: %w", err)
+	}
+	if !info.Mode().IsRegular() {
+		return errors.New("private key is not a regular file")
+	}
+	if info.Mode().Perm()&0o077 != 0 {
+		return errors.New("private key is accessible to group or others")
+	}
+	if err := validatePrivateKeyOwner(info); err != nil {
+		return fmt.Errorf("private key ownership check failed: %w", err)
 	}
 	return nil
 }

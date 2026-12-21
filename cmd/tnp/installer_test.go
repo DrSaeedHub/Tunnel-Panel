@@ -1,6 +1,25 @@
 package main
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/drs/gre-panel/internal/update"
+)
+
+func TestInstallerMigrationPinsTheBuildCommit(t *testing.T) {
+	previous := commit
+	commit = "11503eee12e95bac9283e28776b478d9fefadda6"
+	t.Cleanup(func() { commit = previous })
+
+	got := migrateInstallerConfig(installerConfig{
+		ReleaseBase:  DefaultReleaseBase,
+		InstallerURL: update.DefaultInstallerURL,
+	})
+	want := update.InstallerURLForCommit(commit)
+	if got.InstallerURL != want {
+		t.Fatalf("installer URL = %q, want pinned build URL %q", got.InstallerURL, want)
+	}
+}
 
 // An offline bundle's release base is a path on the machine it was extracted
 // to, or a file:// URL pointing at the same thing — either way, a directory

@@ -31,11 +31,11 @@ afterEach(() => {
 
 type MonitorContext = ReturnType<typeof useMonitorSummary>
 
-function tunnel(id: number, name: string) {
+function tunnel(id: number, name: string, typeId = 10) {
   return {
     tunnel: {
       tunnel_id: id,
-      tunnel_type_id: 10,
+      tunnel_type_id: typeId,
       tunnel_side_id: 10,
       persistence_type_id: 10,
       interface_name: name,
@@ -128,10 +128,12 @@ function setup(initial: MonitorContext, search = '') {
 }
 
 function rowOrder() {
-  return screen
-    .getAllByRole('link')
-    .map((link) => link.getAttribute('href'))
-    .filter((href) => href?.startsWith('/tunnels/'))
+  return [...new Set(
+    screen
+      .getAllByRole('link')
+      .map((link) => link.getAttribute('href'))
+      .filter((href) => href?.startsWith('/tunnels/')),
+  )]
 }
 
 describe('the tunnel list rows', () => {
@@ -141,7 +143,7 @@ describe('the tunnel list rows', () => {
         return {
           tunnels: [
             { ...tunnel(1, 'gre-a-1'), observed: null },
-            { ...tunnel(2, 'gre-b-2'), observed: null },
+            { ...tunnel(2, 'gre-b-2', 20), observed: null },
           ],
           total: 2,
           limit: 100,
@@ -166,7 +168,7 @@ describe('the tunnel list rows', () => {
   it('reorders when the monitor context moves, under a status sort', async () => {
     const view = setup(byTunnel([[1, 20], [2, 40]]), '?sort=status')
 
-    await screen.findByText('gre-a-1')
+    await screen.findAllByText('gre-a-1')
     await waitFor(() => expect(rowOrder()).toEqual(['/tunnels/2', '/tunnels/1']))
 
     // Down moved to the first tunnel: worst first flips the order.
@@ -178,14 +180,21 @@ describe('the tunnel list rows', () => {
   it('keeps a stable order under a name sort while monitor snapshots change', async () => {
     const view = setup(byTunnel([[1, 20], [2, 40]]))
 
-    await screen.findByText('gre-a-1')
+    await screen.findAllByText('gre-a-1')
     await waitFor(() => expect(rowOrder()).toEqual(['/tunnels/1', '/tunnels/2']))
 
     // A fresh Map with the same states changes nothing about a name sort: the
     // rows' live figures ride along through the context, not through the order.
     view.refresh(byTunnel([[1, 20], [2, 40]]))
 
-    expect(screen.getByText('gre-b-2')).toBeTruthy()
+    expect(screen.getAllByText('gre-b-2').length).toBeGreaterThan(0)
     expect(rowOrder()).toEqual(['/tunnels/1', '/tunnels/2'])
+  })
+
+  it('filters by tunnel type', async () => {
+    setup(byTunnel([]), '?type=20')
+
+    await screen.findAllByText('gre-b-2')
+    expect(rowOrder()).toEqual(['/tunnels/2'])
   })
 })

@@ -114,20 +114,19 @@ func TestVerifyRejectsMalformedHashes(t *testing.T) {
 }
 
 func TestValidatePassword(t *testing.T) {
-	// One is the enforced floor; twelve is advice the interface gives and
-	// nothing rejects. A rule that refuses a password somebody has already
-	// chosen mostly teaches them to append two digits to it.
-	if MinPasswordLength != 1 {
-		t.Fatalf("MinPasswordLength = %d, want the enforced floor of 1", MinPasswordLength)
+	if MinPasswordLength != 8 {
+		t.Fatalf("MinPasswordLength = %d, want the enforced floor of 8", MinPasswordLength)
 	}
 	if RecommendedPasswordLength != 12 {
 		t.Fatalf("RecommendedPasswordLength = %d, want 12", RecommendedPasswordLength)
 	}
-	// Anything at or above the floor is explicitly allowed.
 	if err := ValidatePassword("aB3xY7zQ"); err != nil {
-		t.Errorf("an 8-character password was refused: %v; 12 is a recommendation, not a rule", err)
+		t.Errorf("an ordinary 8-character password was refused: %v", err)
 	}
-	tooShort := "" // 0 characters, under the floor
+	if err := ValidatePassword("operator"); err != nil {
+		t.Errorf("a normal short password was refused: %v", err)
+	}
+	tooShort := "x"
 	if err := ValidatePassword(tooShort); !errors.Is(err, ErrPasswordTooShort) {
 		t.Errorf("ValidatePassword(%q) = %v, want ErrPasswordTooShort", tooShort, err)
 	}
@@ -152,12 +151,6 @@ func TestValidatePassword(t *testing.T) {
 	if err := ValidatePassword("administrator"); !errors.Is(err, ErrPasswordWeak) {
 		t.Error("a password on the weak list was accepted")
 	}
-	// Username reuse is not part of the password policy; it is left to the
-	// configured credential-strength rules above.
-	if err := ValidatePassword("operator"); err != nil {
-		t.Errorf("a password matching a non-weak username was refused: %v", err)
-	}
-
 	good := []string{
 		testPassword,
 		"Tr0ubador&3-Horse",

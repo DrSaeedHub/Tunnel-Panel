@@ -11,17 +11,7 @@ import { describeError } from '@/components/ui/feedback'
 import { LanguageMenu } from '@/components/layout/LanguageMenu'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 
-/**
- * The hard floor the backend enforces. Below it the form will not submit,
- * because the request would only come back rejected.
- */
-const MIN_PASSWORD_LENGTH = 1
-
-/**
- * Advice, not a rule. A longer password is better and the hint says so, but
- * nothing here refuses one that is shorter: a form that rejects the password
- * somebody has already chosen mostly teaches them to append two digits to it.
- */
+const MIN_PASSWORD_LENGTH = 8
 const RECOMMENDED_PASSWORD_LENGTH = 12
 
 export default function SetupPage() {

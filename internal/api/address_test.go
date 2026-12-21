@@ -189,6 +189,51 @@ func TestAddressEndpointUsesHTTPSWhenTLSIsConfigured(t *testing.T) {
 	}
 }
 
+func TestAddressSnapshotReportsCertificateExpiryAndInspectionFailure(t *testing.T) {
+	h, _ := addressHarness(t, testWebPath, []int{22})
+	certPath, keyPath := writeTLSKeyPair(t)
+	h.cfg.TLSCertFile, h.cfg.TLSKeyFile = certPath, keyPath
+	expiresAt, err := address.CertificateExpiry(certPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.server.certificateExpiresAt = &expiresAt
+
+	got := h.server.addressSnapshot(context.Background())
+	if got.TLSCertificateExpiry == nil {
+		t.Fatal("configured TLS certificate has no expiry information")
+	}
+	if got.TLSCertificateExpiry.Expired || got.TLSCertificateExpiry.DaysRemaining < 0 {
+		t.Errorf("fresh test certificate reported as expired: %+v", got.TLSCertificateExpiry)
+	}
+	if got.TLSCertificateExpiryError {
+		t.Error("valid certificate reported an inspection error")
+	}
+
+	expiresSoon := time.Now().Add(30 * 24 * time.Hour)
+	h.server.certificateExpiresAt = &expiresSoon
+	got = h.server.addressSnapshot(context.Background())
+	if got.TLSCertificateExpiry == nil || got.TLSCertificateExpiry.DaysRemaining != 30 {
+		t.Errorf("certificate expiring in 30 days reported as %+v", got.TLSCertificateExpiry)
+	}
+
+	expiredAt := time.Now().Add(-time.Hour)
+	h.server.certificateExpiresAt = &expiredAt
+	got = h.server.addressSnapshot(context.Background())
+	if got.TLSCertificateExpiry == nil || !got.TLSCertificateExpiry.Expired {
+		t.Errorf("expired certificate reported as %+v", got.TLSCertificateExpiry)
+	}
+
+	h.cfg.TLSCertFile = filepath.Join(t.TempDir(), "missing.pem")
+	h.server.certificateExpiresAt = nil
+	h.server.certificateExpiryError = true
+	got = h.server.addressSnapshot(context.Background())
+	if got.TLSCertificateExpiry != nil || !got.TLSCertificateExpiryError {
+		t.Errorf("unreadable configured certificate expiry = %+v, error=%v",
+			got.TLSCertificateExpiry, got.TLSCertificateExpiryError)
+	}
+}
+
 func TestAddressChangeRedirectOnlyPollsHostsAllowedByCurrentCSP(t *testing.T) {
 	h, _ := addressHarness(t, testWebPath, []int{22})
 	h.cfg.PublicHost = "admin.example.test"
@@ -257,6 +302,53 @@ func TestCertificateHostsEndpointReturnsSANsForTheProvidedPair(t *testing.T) {
 	if !strings.Contains(strings.Join(got.Hosts, ","), "panel.test") ||
 		!strings.Contains(strings.Join(got.Hosts, ","), "admin.panel.test") {
 		t.Errorf("certificate host suggestions = %#v", got.Hosts)
+	}
+}
+
+func TestValidateTLSFilesAcceptsCommonPEMExtensions(t *testing.T) {
+	certPath, keyPath := writeTLSKeyPair(t)
+	certCRT, keyKEY := certPath+".crt", keyPath+".key"
+	if err := os.Rename(certPath, certCRT); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(keyPath, keyKEY); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := validateTLSFiles(context.Background(), certCRT, keyKEY); err != nil {
+		t.Fatalf("valid PEM .crt and .key files were rejected: %v", err)
+	}
+}
+
+func TestValidateTLSFilesRejectsPrivateKeysAccessibleToOthers(t *testing.T) {
+	certPath, keyPath := writeTLSKeyPair(t)
+	if err := os.Chmod(keyPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := validateTLSFiles(context.Background(), certPath, keyPath); err == nil ||
+		!strings.Contains(err.Error(), "group or others") {
+		t.Fatalf("TLS key with mode 0644 returned %v, want a permissions error", err)
+	}
+}
+
+func TestCertificateHostsEndpointReportsPrivateKeyErrorsOnTheKeyField(t *testing.T) {
+	h, _ := addressHarness(t, testWebPath, []int{22})
+	certPath, keyPath := writeTLSKeyPair(t)
+	if err := os.Chmod(keyPath, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	c, api := session(t, h)
+
+	resp, body := c.request(http.MethodPost, api+"/system/address/certificate-hosts",
+		map[string]string{"tls_cert_file": certPath, "tls_key_file": keyPath})
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("POST certificate-hosts = %d, want 422\nbody: %s", resp.StatusCode, body)
+	}
+	var response ErrorEnvelope
+	if err := json.Unmarshal(body, &response); err != nil {
+		t.Fatalf("decoding response: %v\nbody: %s", err, body)
+	}
+	if response.Error.Field != "tls_key_file" {
+		t.Errorf("error field = %q, want tls_key_file", response.Error.Field)
 	}
 }
 

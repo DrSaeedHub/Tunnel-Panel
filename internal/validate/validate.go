@@ -440,7 +440,11 @@ func validateBareUDP(ctx context.Context, in TunnelInput, errs *Errors) {
 // them is changed. A field the schema does not describe is left alone rather
 // than guessed at.
 func validateMonitorOverrides(ctx context.Context, in TunnelInput, errs *Errors) {
-	for _, o := range in.MonitorOverrides() {
+	validateSettingOverrides(ctx, in.MonitorOverrides(), CodeInvalidMonitorOverride, errs)
+}
+
+func validateSettingOverrides(ctx context.Context, overrides []MonitorOverride, code string, errs *Errors) {
+	for _, o := range overrides {
 		if o.Value == nil {
 			continue // null means inherit, which is always allowed
 		}
@@ -450,12 +454,12 @@ func validateMonitorOverrides(ctx context.Context, in TunnelInput, errs *Errors)
 		}
 		value := *o.Value
 		if o.Whole && value != math.Trunc(value) {
-			errs.Add(o.Field, CodeInvalidMonitorOverride, i18n.T(ctx, "This must be a whole number."), nil)
+			errs.Add(o.Field, code, i18n.T(ctx, "This must be a whole number."), nil)
 			continue
 		}
 		min, max := def.Constraints.Min, def.Constraints.Max
 		if (min != nil && value < *min) || (max != nil && value > *max) {
-			errs.Add(o.Field, CodeInvalidMonitorOverride, overrideRange(ctx, min, max), nil)
+			errs.Add(o.Field, code, overrideRange(ctx, min, max), nil)
 		}
 	}
 }
