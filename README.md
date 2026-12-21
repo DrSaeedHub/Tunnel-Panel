@@ -101,9 +101,9 @@ trust `X-Forwarded-For` or `X-Forwarded-Proto` unless the immediate proxy is lis
 The panel sends `X-Robots-Tag: noindex` to discourage search engines from listing its pages; this
 is not an access control and does not stop scanners.
 
-If an older installation still points at `drs/gre-panel` or the previous `AirShark/Tunnel-Panel`
-source and its CLI cannot move sources itself, run this fork's installer once to migrate it. This upgrades in place and
-preserves the database and tunnels:
+If an older installation still points at `drs/gre-panel`, `Shellgate/Tunnel-Panel`, or the previous
+`AirShark/Tunnel-Panel` source and its CLI cannot move sources itself, run this fork's installer
+once to migrate it. This upgrades in place and preserves the database and tunnels:
 
 ```bash
 bash <(curl -Ls https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/alfa/scripts/install.sh) --upgrade --yes
