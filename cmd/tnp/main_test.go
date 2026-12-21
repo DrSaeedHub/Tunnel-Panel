@@ -11,8 +11,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/address"
-	"github.com/drs/gre-panel/internal/config"
+	"github.com/sageparadax/Tunnel-Panel/internal/address"
+	"github.com/sageparadax/Tunnel-Panel/internal/config"
 )
 
 func TestGlobalFlagsAreAcceptedOnEitherSideOfTheSubcommand(t *testing.T) {

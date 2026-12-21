@@ -13,19 +13,19 @@ import (
 	"sync"
 	"time"
 
-	"github.com/drs/gre-panel/internal/config"
-	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/config"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
 )
 
 // DefaultReleaseBase mirrors the installer's own default, and cmd/tnp's copy of
 // it. A test pins the three literals together, because a release base that
 // disagrees with the installer's would have the panel checking one repository
 // and installing from another.
-const DefaultReleaseBase = "https://github.com/Shellgate/Tunnel-Panel/releases/download"
+const DefaultReleaseBase = "https://github.com/sageparadax/Tunnel-Panel/releases/download"
 
 // DefaultInstallerURL is the bootstrap URL used by an un-stamped development
 // build. Release builds should use InstallerURLForCommit instead.
-const DefaultInstallerURL = "https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/alfa/scripts/install.sh"
+const DefaultInstallerURL = "https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/alfa/scripts/install.sh"
 
 // InstallerURLForCommit returns the installer from the exact source revision
 // embedded in a release binary. Invalid or unavailable build metadata falls
@@ -39,7 +39,7 @@ func InstallerURLForCommit(commit string) string {
 			return DefaultInstallerURL
 		}
 	}
-	return fmt.Sprintf("https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/%s/scripts/install.sh", commit)
+	return fmt.Sprintf("https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/%s/scripts/install.sh", commit)
 }
 
 // CLIEnvPath is where the installer records what it installed from. Reading it
@@ -213,9 +213,9 @@ func installedReleaseBase() string {
 	return NormalizeReleaseBase(base)
 }
 
-// NormalizeReleaseBase moves installations recorded against the old upstream
-// or the previous AirShark fork to this project's release source. Other GitHub
-// forks and explicitly configured mirrors remain untouched.
+// NormalizeReleaseBase moves installations recorded against the old upstream,
+// the previous AirShark fork, or the former source repository to this project.
+// Other GitHub forks and explicitly configured mirrors remain untouched.
 func NormalizeReleaseBase(base string) string {
 	parsed, err := url.Parse(strings.TrimSpace(base))
 	if err != nil || !strings.EqualFold(parsed.Hostname(), "github.com") {
@@ -225,6 +225,7 @@ func NormalizeReleaseBase(base string) string {
 	if len(parts) >= 2 {
 		owner, name := strings.ToLower(parts[0]), strings.ToLower(parts[1])
 		if (owner == "drs" && name == "gre-panel") ||
+			(owner == "shellgate" && name == "tunnel-panel") ||
 			(owner == "airshark" && name == "tunnel-panel") {
 			return DefaultReleaseBase
 		}
@@ -243,7 +244,7 @@ func isLocalReleaseBase(base string) bool {
 // an endpoint that cannot answer: a mirror serving the binaries over plain HTTP
 // still publishes its releases here.
 func repositoryOf(base string) string {
-	fallback := "Shellgate/Tunnel-Panel"
+	fallback := "sageparadax/Tunnel-Panel"
 	base = NormalizeReleaseBase(base)
 	parsed, err := url.Parse(strings.TrimSpace(base))
 	if err != nil || parsed.Host != "github.com" {

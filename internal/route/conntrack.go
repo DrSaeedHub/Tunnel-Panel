@@ -12,8 +12,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/drs/gre-panel/internal/i18n"
-	"github.com/drs/gre-panel/internal/rules"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/rules"
 )
 
 // Flow is one live connection crossing a relay, as connection tracking sees it

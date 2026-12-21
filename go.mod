@@ -1,4 +1,4 @@
-module github.com/drs/gre-panel
+module github.com/sageparadax/Tunnel-Panel
 
 go 1.27.0
 

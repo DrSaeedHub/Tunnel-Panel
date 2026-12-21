@@ -5,7 +5,7 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/auth"
+	"github.com/sageparadax/Tunnel-Panel/internal/auth"
 )
 
 // TestRefreshTokenCannotBeReusedThroughTheApi covers CR-024 at the HTTP layer:

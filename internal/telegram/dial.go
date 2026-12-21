@@ -6,7 +6,7 @@ import (
 	"net"
 	"net/netip"
 
-	"github.com/drs/gre-panel/internal/settings"
+	"github.com/sageparadax/Tunnel-Panel/internal/settings"
 )
 
 // resolver is the part of net.Resolver this package needs. It is an interface

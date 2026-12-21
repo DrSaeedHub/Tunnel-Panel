@@ -12,9 +12,9 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/drs/gre-panel/internal/i18n"
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/rules"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/rules"
 )
 
 // Verdicts (§8). They are stable strings: the frontend renders a different

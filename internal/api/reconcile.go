@@ -4,9 +4,9 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/drs/gre-panel/internal/i18n"
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/reconcile"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/reconcile"
 )
 
 // handleReconcile compares what the panel believes against what the host

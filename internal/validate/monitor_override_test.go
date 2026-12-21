@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/settings"
+	"github.com/sageparadax/Tunnel-Panel/internal/settings"
 )
 
 // A per-tunnel override must be held to the same bounds as the global it

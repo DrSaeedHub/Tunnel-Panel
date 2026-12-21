@@ -12,8 +12,8 @@ import (
 	"strings"
 	"testing"
 
-	panelexec "github.com/drs/gre-panel/internal/exec"
-	"github.com/drs/gre-panel/internal/model"
+	panelexec "github.com/sageparadax/Tunnel-Panel/internal/exec"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
 )
 
 func simpleRuleset() Ruleset { return Ruleset{Routes: []RouteSpec{baseSpec()}} }

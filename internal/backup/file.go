@@ -10,8 +10,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/drs/gre-panel/internal/db"
-	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/db"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
 )
 
 // sqliteMagic is the first 16 bytes of every SQLite 3 file. Checking it costs

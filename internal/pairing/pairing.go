@@ -22,9 +22,9 @@ import (
 	"io"
 	"strings"
 
-	"github.com/drs/gre-panel/internal/i18n"
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/validate"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/validate"
 )
 
 // Version is the current code version. The prefix is part of the string so a

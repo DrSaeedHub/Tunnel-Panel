@@ -12,7 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/drs/gre-panel/internal/db"
+	"github.com/sageparadax/Tunnel-Panel/internal/db"
 )
 
 func TestResolveAppliesThePrecedenceRules(t *testing.T) {

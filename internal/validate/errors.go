@@ -16,7 +16,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
 )
 
 // Machine-readable error codes. The frontend switches on these, so they are

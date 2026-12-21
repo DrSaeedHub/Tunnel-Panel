@@ -8,7 +8,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/drs/gre-panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
 )
 
 // Monitoring a forwarding rule's destinations (§10).

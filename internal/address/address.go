@@ -44,8 +44,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/drs/gre-panel/internal/db"
-	"github.com/drs/gre-panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/db"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
 )
 
 // Source names where an effective value came from, so the panel and the CLI can

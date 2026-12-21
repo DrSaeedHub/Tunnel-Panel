@@ -101,7 +101,7 @@ func sourceUses(t *testing.T) ([]use, []string) {
 // importName is what a file calls this package, or "" when it does not import it.
 func importName(file *ast.File) string {
 	for _, spec := range file.Imports {
-		if path, _ := strconv.Unquote(spec.Path.Value); path == "github.com/drs/gre-panel/internal/i18n" {
+		if path, _ := strconv.Unquote(spec.Path.Value); path == "github.com/sageparadax/Tunnel-Panel/internal/i18n" {
 			if spec.Name != nil {
 				return spec.Name.Name
 			}

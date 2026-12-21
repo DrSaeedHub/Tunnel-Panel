@@ -4,9 +4,9 @@ import (
 	"context"
 	"time"
 
-	"github.com/drs/gre-panel/internal/i18n"
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/monitor"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/monitor"
 )
 
 // TracerouteParams is a path trace.

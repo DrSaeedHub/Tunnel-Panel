@@ -7,10 +7,10 @@ import (
 	"sync"
 	"time"
 
-	"github.com/drs/gre-panel/internal/i18n"
-	"github.com/drs/gre-panel/internal/link"
-	"github.com/drs/gre-panel/internal/metrics"
-	"github.com/drs/gre-panel/internal/monitor"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/link"
+	"github.com/sageparadax/Tunnel-Panel/internal/metrics"
+	"github.com/sageparadax/Tunnel-Panel/internal/monitor"
 )
 
 // Component status values reported by GET /system/health (§20).

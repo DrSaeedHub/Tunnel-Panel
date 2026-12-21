@@ -13,9 +13,9 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/backup"
-	"github.com/drs/gre-panel/internal/db"
-	"github.com/drs/gre-panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/backup"
+	"github.com/sageparadax/Tunnel-Panel/internal/db"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
 )
 
 // TestMalformedMultipartUploadIsABadRequest covers CR-045: only an upload that

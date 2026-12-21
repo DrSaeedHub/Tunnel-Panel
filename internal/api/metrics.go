@@ -5,8 +5,8 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/drs/gre-panel/internal/i18n"
-	"github.com/drs/gre-panel/internal/metrics"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/metrics"
 )
 
 // requireMetrics answers clearly when the sampler is not wired.

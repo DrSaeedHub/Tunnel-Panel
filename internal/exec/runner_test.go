@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/drs/gre-panel/internal/audit"
+	"github.com/sageparadax/Tunnel-Panel/internal/audit"
 )
 
 func TestRunCapturesOutputAndExitCode(t *testing.T) {

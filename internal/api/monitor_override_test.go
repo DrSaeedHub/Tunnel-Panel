@@ -6,7 +6,7 @@ import (
 	"regexp"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/validate"
+	"github.com/sageparadax/Tunnel-Panel/internal/validate"
 )
 
 // A control that collects a value and a request that never carries it is the

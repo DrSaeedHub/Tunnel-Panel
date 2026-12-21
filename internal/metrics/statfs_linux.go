@@ -7,7 +7,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
 )
 
 // statfs measures one mount point.

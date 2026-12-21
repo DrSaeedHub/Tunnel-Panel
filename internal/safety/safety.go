@@ -19,9 +19,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/drs/gre-panel/internal/i18n"
-	"github.com/drs/gre-panel/internal/link"
-	"github.com/drs/gre-panel/internal/persist"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/link"
+	"github.com/sageparadax/Tunnel-Panel/internal/persist"
 )
 
 // Violation codes. They are stable, because the frontend explains each one

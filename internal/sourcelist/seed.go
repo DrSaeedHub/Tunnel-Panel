@@ -7,7 +7,7 @@ import (
 	"log/slog"
 	"strings"
 
-	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
 )
 
 //go:embed seed/*.txt

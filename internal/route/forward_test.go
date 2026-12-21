@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/exec"
-	"github.com/drs/gre-panel/internal/persist"
+	"github.com/sageparadax/Tunnel-Panel/internal/exec"
+	"github.com/sageparadax/Tunnel-Panel/internal/persist"
 )
 
 func TestEnableRollsBackWhenIPv6ForwardingCannotBeSet(t *testing.T) {

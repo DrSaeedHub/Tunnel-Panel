@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/monitor"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/monitor"
 )
 
 // specifiedEndpoints is the whole API surface of §15, transcribed from the

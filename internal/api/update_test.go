@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/exec"
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/update"
+	"github.com/sageparadax/Tunnel-Panel/internal/exec"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/update"
 )
 
 // updateHarness builds a panel whose release host is a test server and whose

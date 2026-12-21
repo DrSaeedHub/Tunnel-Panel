@@ -6,9 +6,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/rules"
-	"github.com/drs/gre-panel/internal/validate"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/rules"
+	"github.com/sageparadax/Tunnel-Panel/internal/validate"
 )
 
 // newAccounting returns accounting over a fresh database with one stored rule,

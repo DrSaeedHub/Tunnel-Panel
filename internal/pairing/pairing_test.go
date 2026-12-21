@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
 )
 
 func i64(v int64) *int64 { return &v }

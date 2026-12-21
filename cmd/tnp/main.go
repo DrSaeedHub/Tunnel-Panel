@@ -11,7 +11,7 @@ import (
 	"strings"
 	"syscall"
 
-	"github.com/drs/gre-panel/internal/config"
+	"github.com/sageparadax/Tunnel-Panel/internal/config"
 )
 
 func main() {

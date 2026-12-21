@@ -13,9 +13,9 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/drs/gre-panel/internal/db"
-	"github.com/drs/gre-panel/internal/i18n"
-	"github.com/drs/gre-panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/db"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
 )
 
 // Window is how long a download link lives.

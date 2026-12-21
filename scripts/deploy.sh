@@ -108,7 +108,7 @@ fi
 for host in "${HOSTS[@]}"; do
   step "Installing on $host through the published installer"
   ssh -o ConnectTimeout=20 "$host" \
-    "bash <(curl -Ls https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/$INSTALLER_COMMIT/scripts/install.sh) --upgrade --yes --json" ||
+    "bash <(curl -Ls https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/$INSTALLER_COMMIT/scripts/install.sh) --upgrade --yes --json" ||
     fail "installing on $host failed"
 done
 

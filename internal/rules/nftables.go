@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/drs/gre-panel/internal/exec"
-	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/exec"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
 )
 
 // DefaultNftBin is used only when nothing better was resolved at startup.

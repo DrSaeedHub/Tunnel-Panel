@@ -4,8 +4,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/link"
-	"github.com/drs/gre-panel/internal/persist"
+	"github.com/sageparadax/Tunnel-Panel/internal/link"
+	"github.com/sageparadax/Tunnel-Panel/internal/persist"
 )
 
 // The unit file is a root-owned file systemd parses itself. An argv word with a

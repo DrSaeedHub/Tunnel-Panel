@@ -5,10 +5,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/drs/gre-panel/internal/i18n"
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/route"
-	"github.com/drs/gre-panel/internal/rules"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/route"
+	"github.com/sageparadax/Tunnel-Panel/internal/rules"
 )
 
 // backendSupportsIPv6 reports whether the backend can carry IPv6 at all. A
@@ -256,7 +256,7 @@ func (s *Service) classifyRoutes(ctx context.Context, records []route.Record, li
 
 		default:
 			ipv6 := backendSupportsIPv6(s.ruleBackend)
-		if diffs := missingRuleDiffs(ctx, rec, live, ipv6); len(diffs) > 0 {
+			if diffs := missingRuleDiffs(ctx, rec, live, ipv6); len(diffs) > 0 {
 				item.ReconcileStatusID = model.ReconcileStatusDrifted
 				item.Status = StatusDrifted
 				item.Diffs = diffs

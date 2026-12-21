@@ -22,7 +22,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
 )
 
 // Group decides whether the panel keeps a parameter set by itself or offers it.

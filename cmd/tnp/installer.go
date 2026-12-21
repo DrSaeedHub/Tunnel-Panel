@@ -11,13 +11,13 @@ import (
 	"strings"
 	"time"
 
-	"github.com/drs/gre-panel/internal/update"
+	"github.com/sageparadax/Tunnel-Panel/internal/update"
 )
 
 // DefaultReleaseBase mirrors the installer's own default. The value the
 // installation was actually created with is recorded in cli.env and wins over
 // this; a test pins the two literals together.
-const DefaultReleaseBase = "https://github.com/Shellgate/Tunnel-Panel/releases/download"
+const DefaultReleaseBase = "https://github.com/sageparadax/Tunnel-Panel/releases/download"
 
 // DefaultInstallerURL is the bootstrap URL for an un-stamped development
 // build. Release builds pin the installer to their embedded source commit.

@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/drs/gre-panel/internal/exec"
+	"github.com/sageparadax/Tunnel-Panel/internal/exec"
 )
 
 // The rule this whole feature rests on: a build that did not come from a
@@ -59,12 +59,12 @@ func TestParseVersionRejectsWhatItCannotOrder(t *testing.T) {
 }
 
 func TestInstallerURLForCommitUsesAnImmutableCommit(t *testing.T) {
-	const prefix = "https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/"
+	const prefix = "https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/"
 	const suffix = "/scripts/install.sh"
 	commit := "11503eee12e95bac9283e28776b478d9fefadda6"
 	installerURL := InstallerURLForCommit(commit)
 	if !strings.HasPrefix(installerURL, prefix) || !strings.HasSuffix(installerURL, suffix) {
-		t.Fatalf("InstallerURLForCommit = %q, want a pinned Shellgate installer URL", installerURL)
+		t.Fatalf("InstallerURLForCommit = %q, want a pinned sageparadax installer URL", installerURL)
 	}
 	if installerURL != prefix+commit+suffix {
 		t.Fatalf("InstallerURLForCommit = %q, want revision %s", installerURL, commit)
@@ -149,15 +149,16 @@ func TestPrereleasesOrderTheWaySemverOrdersThem(t *testing.T) {
 // serve, and the install would then fail on a 404.
 func TestTheRepositoryFollowsTheReleaseBase(t *testing.T) {
 	cases := map[string]string{
-		DefaultReleaseBase: "Shellgate/Tunnel-Panel",
-		"https://github.com/drs/gre-panel/releases/download":         "Shellgate/Tunnel-Panel",
-		"https://github.com/AirShark/Tunnel-Panel/releases/download": "Shellgate/Tunnel-Panel",
-		"https://github.com/someone/their-fork/releases/download":    "someone/their-fork",
+		DefaultReleaseBase: "sageparadax/Tunnel-Panel",
+		"https://github.com/drs/gre-panel/releases/download":          "sageparadax/Tunnel-Panel",
+		"https://github.com/Shellgate/Tunnel-Panel/releases/download": "sageparadax/Tunnel-Panel",
+		"https://github.com/AirShark/Tunnel-Panel/releases/download":  "sageparadax/Tunnel-Panel",
+		"https://github.com/someone/their-fork/releases/download":     "someone/their-fork",
 		// Not a GitHub URL, and an offline bundle's local directory: neither
 		// names a repository, and the default is the only place left to ask.
-		"https://mirror.example.com/panel": "Shellgate/Tunnel-Panel",
-		"/opt/gre-panel-bundle/artifacts":  "Shellgate/Tunnel-Panel",
-		"":                                 "Shellgate/Tunnel-Panel",
+		"https://mirror.example.com/panel": "sageparadax/Tunnel-Panel",
+		"/opt/gre-panel-bundle/artifacts":  "sageparadax/Tunnel-Panel",
+		"":                                 "sageparadax/Tunnel-Panel",
 	}
 	for base, want := range cases {
 		if got := repositoryOf(base); got != want {
@@ -173,6 +174,8 @@ func TestNormalizeReleaseBaseMigratesOnlyTheOldUpstream(t *testing.T) {
 	}{
 		{"https://github.com/drs/gre-panel/releases/download", DefaultReleaseBase},
 		{"https://github.com/DRS/GRE-PANEL/releases/download", DefaultReleaseBase},
+		{"https://github.com/Shellgate/Tunnel-Panel/releases/download", DefaultReleaseBase},
+		{"https://github.com/SHELLGATE/TUNNEL-PANEL/releases/download", DefaultReleaseBase},
 		{"https://github.com/AirShark/Tunnel-Panel/releases/download", DefaultReleaseBase},
 		{"https://github.com/AIRSHARK/TUNNEL-PANEL/releases/download", DefaultReleaseBase},
 		{DefaultReleaseBase, DefaultReleaseBase},
@@ -230,7 +233,7 @@ func TestAnAvailableUpdateIsReportedWithWhereItCameFrom(t *testing.T) {
 	if status.CheckedAt == "" || status.Error != "" {
 		t.Errorf("a successful check reported %q at %q", status.Error, status.CheckedAt)
 	}
-	if status.Source != "Shellgate/Tunnel-Panel" {
+	if status.Source != "sageparadax/Tunnel-Panel" {
 		t.Errorf("source = %q", status.Source)
 	}
 }

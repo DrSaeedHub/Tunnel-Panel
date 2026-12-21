@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/drs/gre-panel/internal/rules"
+	"github.com/sageparadax/Tunnel-Panel/internal/rules"
 )
 
 // staleSnapshotBackend hands out one lower reading first and a higher one

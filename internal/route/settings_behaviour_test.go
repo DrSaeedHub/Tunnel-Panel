@@ -8,10 +8,10 @@ import (
 	"testing"
 	"time"
 
-	"github.com/drs/gre-panel/internal/db"
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/rules"
-	"github.com/drs/gre-panel/internal/validate"
+	"github.com/sageparadax/Tunnel-Panel/internal/db"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/rules"
+	"github.com/sageparadax/Tunnel-Panel/internal/validate"
 )
 
 // These tests cover the routes.* settings whose consumers live in this package.

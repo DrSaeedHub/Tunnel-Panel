@@ -9,8 +9,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/drs/gre-panel/internal/db"
-	"github.com/drs/gre-panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/db"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
 )
 
 // harness is a checker over a real database and fake counters and switches, so

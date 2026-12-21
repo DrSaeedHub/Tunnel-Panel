@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/drs/gre-panel/internal/update"
+	"github.com/sageparadax/Tunnel-Panel/internal/update"
 )
 
 func TestInstallerMigrationPinsTheBuildCommit(t *testing.T) {
@@ -40,7 +40,7 @@ func TestIsLocalReleaseBase(t *testing.T) {
 
 	remote := []string{
 		DefaultReleaseBase,
-		"https://github.com/Shellgate/Tunnel-Panel/releases/download",
+		"https://github.com/sageparadax/Tunnel-Panel/releases/download",
 		"https://example.com/mirror/dist/release",
 	}
 	for _, base := range remote {
@@ -50,14 +50,14 @@ func TestIsLocalReleaseBase(t *testing.T) {
 	}
 }
 
-func TestMigrateInstallerConfigUsesShellgateForPreviousSources(t *testing.T) {
+func TestMigrateInstallerConfigUsesThisRepositoryForPreviousSources(t *testing.T) {
 	legacy := migrateInstallerConfig(installerConfig{
 		ReleaseBase:  "https://github.com/drs/gre-panel/releases/download",
 		InstallerURL: "https://raw.githubusercontent.com/drs/gre-panel/main/scripts/install.sh",
 		Version:      "v0.1.0",
 	})
 	if legacy.ReleaseBase != DefaultReleaseBase || legacy.InstallerURL != DefaultInstallerURL {
-		t.Errorf("legacy config = %+v, want Shellgate release and installer URLs", legacy)
+		t.Errorf("legacy config = %+v, want this repository's release and installer URLs", legacy)
 	}
 	if legacy.Version != "v0.1.0" {
 		t.Errorf("migration changed installed version to %q", legacy.Version)
@@ -70,7 +70,17 @@ func TestMigrateInstallerConfigUsesShellgateForPreviousSources(t *testing.T) {
 	}
 	if got := migrateInstallerConfig(previousFork); got.ReleaseBase != DefaultReleaseBase ||
 		got.InstallerURL != DefaultInstallerURL {
-		t.Errorf("previous fork config = %+v, want Shellgate release and installer URLs", got)
+		t.Errorf("previous fork config = %+v, want this repository's release and installer URLs", got)
+	}
+
+	formerSource := installerConfig{
+		ReleaseBase:  "https://github.com/Shellgate/Tunnel-Panel/releases/download",
+		InstallerURL: "https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/alfa/scripts/install.sh",
+		Version:      "v0.2.1",
+	}
+	if got := migrateInstallerConfig(formerSource); got.ReleaseBase != DefaultReleaseBase ||
+		got.InstallerURL != DefaultInstallerURL {
+		t.Errorf("former source config = %+v, want this repository's release and installer URLs", got)
 	}
 
 	custom := installerConfig{

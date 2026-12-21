@@ -9,11 +9,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/drs/gre-panel/internal/db"
-	"github.com/drs/gre-panel/internal/link"
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/settings"
-	"github.com/drs/gre-panel/internal/tunnel"
+	"github.com/sageparadax/Tunnel-Panel/internal/db"
+	"github.com/sageparadax/Tunnel-Panel/internal/link"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/settings"
+	"github.com/sageparadax/Tunnel-Panel/internal/tunnel"
 )
 
 // fakeTunnels is the set of tunnels the supervisor should monitor.

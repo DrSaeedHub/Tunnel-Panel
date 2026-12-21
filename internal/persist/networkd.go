@@ -5,7 +5,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/drs/gre-panel/internal/link"
+	"github.com/sageparadax/Tunnel-Panel/internal/link"
 )
 
 // networkd file suffixes.

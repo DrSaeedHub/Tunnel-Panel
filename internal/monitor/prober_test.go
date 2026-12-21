@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/drs/gre-panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
 )
 
 // probeConfig is a workable configuration for a prober under test: fast enough

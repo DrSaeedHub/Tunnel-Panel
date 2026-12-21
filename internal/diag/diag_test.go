@@ -15,14 +15,14 @@ import (
 	"golang.org/x/net/icmp"
 	"golang.org/x/net/ipv4"
 
-	"github.com/drs/gre-panel/internal/db"
-	"github.com/drs/gre-panel/internal/exec"
-	"github.com/drs/gre-panel/internal/link"
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/monitor"
-	"github.com/drs/gre-panel/internal/settings"
-	"github.com/drs/gre-panel/internal/tunnel"
-	"github.com/drs/gre-panel/internal/validate"
+	"github.com/sageparadax/Tunnel-Panel/internal/db"
+	"github.com/sageparadax/Tunnel-Panel/internal/exec"
+	"github.com/sageparadax/Tunnel-Panel/internal/link"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/monitor"
+	"github.com/sageparadax/Tunnel-Panel/internal/settings"
+	"github.com/sageparadax/Tunnel-Panel/internal/tunnel"
+	"github.com/sageparadax/Tunnel-Panel/internal/validate"
 )
 
 // ---------------------------------------------------------------- fake network

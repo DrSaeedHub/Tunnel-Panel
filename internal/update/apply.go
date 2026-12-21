@@ -14,8 +14,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/drs/gre-panel/internal/exec"
-	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/exec"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
 )
 
 // Stage is where an update has got to. It is deliberately coarse: the detail

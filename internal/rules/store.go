@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"strings"
 
-	"github.com/drs/gre-panel/internal/audit"
-	"github.com/drs/gre-panel/internal/i18n"
-	"github.com/drs/gre-panel/internal/persist"
+	"github.com/sageparadax/Tunnel-Panel/internal/audit"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/persist"
 )
 
 // DefaultDir is where rendered rulesets live. It sits inside the data

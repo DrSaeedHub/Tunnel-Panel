@@ -16,8 +16,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/drs/gre-panel/internal/i18n"
-	webui "github.com/drs/gre-panel/web"
+	webui "github.com/sageparadax/Tunnel-Panel/web"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
 )
 
 // indexFile is the single-page app entry point every client-side route falls

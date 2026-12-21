@@ -10,10 +10,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/drs/gre-panel/internal/i18n"
-	"github.com/drs/gre-panel/internal/link"
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/settings"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/link"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/settings"
 )
 
 // Numeric bounds of §7.3.

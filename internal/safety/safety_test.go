@@ -6,9 +6,9 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/audit"
-	"github.com/drs/gre-panel/internal/link"
-	"github.com/drs/gre-panel/internal/persist"
+	"github.com/sageparadax/Tunnel-Panel/internal/audit"
+	"github.com/sageparadax/Tunnel-Panel/internal/link"
+	"github.com/sageparadax/Tunnel-Panel/internal/persist"
 )
 
 func newGuard(t *testing.T) (*Guard, *link.Fake, string) {

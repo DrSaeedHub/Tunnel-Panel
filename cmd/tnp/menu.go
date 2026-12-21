@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/drs/gre-panel/internal/address"
+	"github.com/sageparadax/Tunnel-Panel/internal/address"
 )
 
 // currentAddress resolves where the panel is, for the subcommands that change

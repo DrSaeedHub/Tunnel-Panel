@@ -4,9 +4,9 @@ import (
 	"errors"
 	"net/http"
 
-	"github.com/drs/gre-panel/internal/i18n"
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/update"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/update"
 )
 
 // updateResponse is the body of GET /system/update and of both of its POSTs.

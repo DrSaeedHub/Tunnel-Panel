@@ -6,7 +6,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
 )
 
 // Netlink is unavailable off Linux. The panel manages Linux kernel tunnels and

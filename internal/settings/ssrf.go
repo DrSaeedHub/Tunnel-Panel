@@ -6,7 +6,7 @@ import (
 	"net/url"
 	"strings"
 
-	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
 )
 
 // SSRF protection for the Telegram API base URL.

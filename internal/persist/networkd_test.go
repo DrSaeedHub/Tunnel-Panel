@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/link"
+	"github.com/sageparadax/Tunnel-Panel/internal/link"
 )
 
 func intPtr(v int) *int { return &v }

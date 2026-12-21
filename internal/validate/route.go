@@ -6,10 +6,10 @@ import (
 	"net/netip"
 	"strings"
 
-	"github.com/drs/gre-panel/internal/i18n"
-	"github.com/drs/gre-panel/internal/link"
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/rules"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/link"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/rules"
 )
 
 // RouteValidator checks a forwarding rule against §6.1 and §6.2 of the port

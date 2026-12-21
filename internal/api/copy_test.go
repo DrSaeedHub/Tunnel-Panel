@@ -9,10 +9,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/diag"
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/route"
-	"github.com/drs/gre-panel/internal/settings"
+	"github.com/sageparadax/Tunnel-Panel/internal/diag"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/route"
+	"github.com/sageparadax/Tunnel-Panel/internal/settings"
 )
 
 // The interface builds many of its labels by interpolating a value this backend

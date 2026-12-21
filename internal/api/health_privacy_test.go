@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/address"
-	"github.com/drs/gre-panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/address"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
 )
 
 // TestHealthDoesNotExposeDatabasePathOrBindError covers CR-047: the health

@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/config"
+	"github.com/sageparadax/Tunnel-Panel/internal/config"
 )
 
 func writeEnv(t *testing.T, body string) string {

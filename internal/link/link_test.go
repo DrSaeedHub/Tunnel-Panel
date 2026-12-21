@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/exec"
+	"github.com/sageparadax/Tunnel-Panel/internal/exec"
 )
 
 func u32(v uint32) *uint32 { return &v }

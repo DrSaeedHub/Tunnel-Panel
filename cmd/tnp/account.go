@@ -7,8 +7,8 @@ import (
 	"fmt"
 	"strings"
 
-	"github.com/drs/gre-panel/internal/auth"
-	"github.com/drs/gre-panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/auth"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
 )
 
 // accountChange is what a reset or a rename did.

@@ -6,8 +6,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/drs/gre-panel/internal/i18n"
-	"github.com/drs/gre-panel/internal/link"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/link"
 )
 
 // Settings is the slice of the settings store this package reads.

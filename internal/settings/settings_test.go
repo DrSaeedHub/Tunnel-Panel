@@ -10,8 +10,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/db"
-	"github.com/drs/gre-panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/db"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
 )
 
 func newTestStore(t *testing.T) (context.Context, *db.DB, *Store) {

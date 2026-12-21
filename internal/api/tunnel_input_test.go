@@ -4,8 +4,8 @@ import (
 	"encoding/json"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/tunnel"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/tunnel"
 )
 
 // TestTunnelInputOfKeepsErspanAndBareUDPFields covers CR-009: tunnelInputOf is

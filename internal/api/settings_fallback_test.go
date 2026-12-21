@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/settings"
+	"github.com/sageparadax/Tunnel-Panel/internal/settings"
 )
 
 // A page that reads a setting has to cope with not having it yet: the settings

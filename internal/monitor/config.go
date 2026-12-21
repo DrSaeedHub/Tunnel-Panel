@@ -4,8 +4,8 @@ import (
 	"context"
 	"time"
 
-	"github.com/drs/gre-panel/internal/i18n"
-	"github.com/drs/gre-panel/internal/tunnel"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/tunnel"
 )
 
 // Settings is the slice of the settings store this package reads.

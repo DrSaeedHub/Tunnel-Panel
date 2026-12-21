@@ -9,13 +9,13 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/drs/gre-panel/internal/audit"
-	"github.com/drs/gre-panel/internal/i18n"
-	"github.com/drs/gre-panel/internal/link"
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/pairing"
-	"github.com/drs/gre-panel/internal/tunnel"
-	"github.com/drs/gre-panel/internal/validate"
+	"github.com/sageparadax/Tunnel-Panel/internal/audit"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/link"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/pairing"
+	"github.com/sageparadax/Tunnel-Panel/internal/tunnel"
+	"github.com/sageparadax/Tunnel-Panel/internal/validate"
 )
 
 // tunnelResponse is one tunnel as the API reports it: the stored desired state

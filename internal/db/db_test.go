@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
 )
 
 // openTemp opens a database in a temporary directory and initialises it once.

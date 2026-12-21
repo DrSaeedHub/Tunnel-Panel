@@ -27,9 +27,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/drs/gre-panel/internal/db"
-	"github.com/drs/gre-panel/internal/i18n"
-	"github.com/drs/gre-panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/db"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
 )
 
 // Subject names one limited thing. Exactly one of the three shapes is filled:
@@ -381,8 +381,8 @@ func (c *Checker) prefetchSubjects(ctx context.Context, rows []row) (map[int64]s
 		case model.QuotaScopeDestination:
 			dests[Subject{
 				RouteRuleID: stored.subject.RouteRuleID,
-				Address:    stored.subject.Address,
-				Port:       stored.subject.Port,
+				Address:     stored.subject.Address,
+				Port:        stored.subject.Port,
 			}] = true
 		}
 	}
@@ -505,8 +505,8 @@ func (c *Checker) prefetchSubjects(ctx context.Context, rows []row) (map[int64]s
 		case model.QuotaScopeDestination:
 			key := Subject{
 				RouteRuleID: stored.subject.RouteRuleID,
-				Address:    stored.subject.Address,
-				Port:       stored.subject.Port,
+				Address:     stored.subject.Address,
+				Port:        stored.subject.Port,
 			}
 			if state, ok := destStates[key]; ok {
 				info.alive, info.enabled, info.destID = true, state.enabled, state.id

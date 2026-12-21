@@ -8,7 +8,7 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
 )
 
 // pseudoFilesystems are the kernel's own filesystems: real enough to appear in

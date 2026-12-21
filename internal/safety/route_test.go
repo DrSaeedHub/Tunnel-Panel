@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/rules"
-	"github.com/drs/gre-panel/internal/validate"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/rules"
+	"github.com/sageparadax/Tunnel-Panel/internal/validate"
 )
 
 // recordedSockets is a socket table taken from a host rather than invented, so

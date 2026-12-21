@@ -11,9 +11,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/rules"
-	"github.com/drs/gre-panel/internal/safety"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/rules"
+	"github.com/sageparadax/Tunnel-Panel/internal/safety"
 )
 
 // TestTrafficReachesTheDestination is the first claim §13 asks for: a rule

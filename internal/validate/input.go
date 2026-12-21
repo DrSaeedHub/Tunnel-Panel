@@ -3,8 +3,8 @@ package validate
 import (
 	"context"
 
-	"github.com/drs/gre-panel/internal/link"
-	"github.com/drs/gre-panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/link"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
 )
 
 // AddressInput is one address the operator asked to put on a tunnel.

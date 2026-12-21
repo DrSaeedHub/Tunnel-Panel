@@ -10,10 +10,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/auth"
-	"github.com/drs/gre-panel/internal/db"
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/settings"
+	"github.com/sageparadax/Tunnel-Panel/internal/auth"
+	"github.com/sageparadax/Tunnel-Panel/internal/db"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/settings"
 )
 
 // testApp builds a CLI pointed at a temporary installation: its own environment

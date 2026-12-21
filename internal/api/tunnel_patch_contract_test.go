@@ -5,8 +5,8 @@ import (
 	"net/http"
 	"testing"
 
-	"github.com/drs/gre-panel/internal/model"
-	"github.com/drs/gre-panel/internal/validate"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/validate"
 )
 
 // formBody is the request the tunnel form sends: every field toPatch writes,

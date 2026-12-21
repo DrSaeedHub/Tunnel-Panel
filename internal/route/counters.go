@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/drs/gre-panel/internal/db"
-	"github.com/drs/gre-panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/db"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
 )
 
 // Volume is one forwarding rule's cumulative traffic as the panel accounts for

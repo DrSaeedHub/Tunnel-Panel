@@ -3,7 +3,7 @@ package route
 import (
 	"testing"
 
-	"github.com/drs/gre-panel/internal/model"
+	"github.com/sageparadax/Tunnel-Panel/internal/model"
 )
 
 // TestDesiredOmitsARuleWhoseSourceSetWouldBeUndeclared covers CR-006: an IPv4

@@ -1,8 +1,8 @@
 package api
 
 import (
-	"github.com/drs/gre-panel/internal/route"
-	"github.com/drs/gre-panel/internal/validate"
+	"github.com/sageparadax/Tunnel-Panel/internal/route"
+	"github.com/sageparadax/Tunnel-Panel/internal/validate"
 )
 
 // routePatch is the request body for creating, previewing and updating a

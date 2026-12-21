@@ -1,8 +1,8 @@
 package scripts
 
 import (
-	"github.com/drs/gre-panel/internal/persist"
-	"github.com/drs/gre-panel/internal/update"
+	"github.com/sageparadax/Tunnel-Panel/internal/persist"
+	"github.com/sageparadax/Tunnel-Panel/internal/update"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -722,15 +722,20 @@ func TestInstallerEnvironmentQuotingPreservesArbitraryPathCharacters(t *testing.
 	}
 }
 
-func TestDeploymentScriptsUseTheShellgateFork(t *testing.T) {
+func TestDeploymentScriptsUseThisFork(t *testing.T) {
 	checkDeployed := readScript(t, "check-deployed.sh")
-	if !strings.Contains(checkDeployed, "https://github.com/Shellgate/Tunnel-Panel/releases/download") {
-		t.Error("the deployed-version check does not read releases from Shellgate/Tunnel-Panel")
+	if !strings.Contains(checkDeployed, "https://github.com/sageparadax/Tunnel-Panel/releases/download") {
+		t.Error("the deployed-version check does not read releases from sageparadax/Tunnel-Panel")
+	}
+
+	installer := readScript(t, "install.sh")
+	if !strings.Contains(installer, "https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/alfa/scripts/install.sh") {
+		t.Error("the installer's bootstrap URL does not point at sageparadax/Tunnel-Panel")
 	}
 
 	deploy := readScript(t, "deploy.sh")
 	if !strings.Contains(deploy, `INSTALLER_COMMIT="$(git rev-parse HEAD)"`) ||
-		!strings.Contains(deploy, `/Tunnel-Panel/$INSTALLER_COMMIT/scripts/install.sh`) {
+		!strings.Contains(deploy, `raw.githubusercontent.com/sageparadax/Tunnel-Panel/$INSTALLER_COMMIT/scripts/install.sh`) {
 		t.Error("the deploy script does not fetch the installer from its exact source commit")
 	}
 }
