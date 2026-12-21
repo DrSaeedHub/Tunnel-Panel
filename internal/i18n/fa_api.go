@@ -66,7 +66,7 @@ func init() {
 		"invalid username or password":                                                             "نام کاربری یا گذرواژه نادرست است",
 		"too many login attempts":                                                                  "تلاش‌های ورود بیش از حد بود",
 		"account is not active":                                                                    "حساب فعال نیست",
-		"username must be 1-64 characters from A-Z a-z 0-9 . _ - and start with a letter or digit": "نام کاربری باید ۱ تا ۶۴ نویسه از A-Z a-z 0-9 . _ - باشد و با یک حرف یا رقم آغاز شود",
+		"username must be 4-64 characters from A-Z a-z 0-9 . _ - and start with a letter or digit": "نام کاربری باید ۴ تا ۶۴ نویسه از A-Z a-z 0-9 . _ - باشد و با یک حرف یا رقم آغاز شود",
 		`verifying password for "%s": %w`:                                                          "بررسی گذرواژهٔ «%s»: %w",
 		"locking account: %w":                                                                      "قفل کردن حساب: %w",
 		"recording failed login: %w":                                                               "ثبت ورود ناموفق: %w",

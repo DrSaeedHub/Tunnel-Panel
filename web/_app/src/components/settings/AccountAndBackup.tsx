@@ -15,7 +15,8 @@ import { Field, Input } from '../ui/form'
 import { Badge, describeError } from '../ui/feedback'
 import { Technical } from '../ui/technical'
 
-const MIN_PASSWORD_LENGTH = 8
+const MIN_USERNAME_LENGTH = 4
+const MIN_PASSWORD_LENGTH = 4
 const RECOMMENDED_PASSWORD_LENGTH = 12
 
 export function AccountSection() {
@@ -68,6 +69,8 @@ export function AccountSection() {
                 {...props}
                 dir="ltr"
                 autoComplete="username"
+                minLength={MIN_USERNAME_LENGTH}
+                maxLength={64}
                 value={username}
                 onChange={(event) => setUsername(event.target.value)}
               />

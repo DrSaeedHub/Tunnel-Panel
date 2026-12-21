@@ -11,7 +11,8 @@ import { describeError } from '@/components/ui/feedback'
 import { LanguageMenu } from '@/components/layout/LanguageMenu'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 
-const MIN_PASSWORD_LENGTH = 8
+const MIN_USERNAME_LENGTH = 4
+const MIN_PASSWORD_LENGTH = 4
 const RECOMMENDED_PASSWORD_LENGTH = 12
 
 export default function SetupPage() {
@@ -98,6 +99,8 @@ export default function SetupPage() {
                   onChange={(event) => setUsername(event.target.value)}
                   autoComplete="username"
                   autoFocus
+                  minLength={MIN_USERNAME_LENGTH}
+                  maxLength={64}
                   required
                   dir="ltr"
                 />

@@ -46,7 +46,7 @@ readonly SUPPORT_DIR="/usr/local/share/gre-panel"
 readonly CACHED_INSTALLER="$SUPPORT_DIR/install.sh"
 readonly CLI_ENV_PATH="$SUPPORT_DIR/cli.env"
 # Keep the installer aligned with the backend password policy.
-readonly MIN_PASSWORD_LENGTH=8
+readonly MIN_PASSWORD_LENGTH=4
 readonly RECOMMENDED_PASSWORD_LENGTH=12
 # The marker the panel writes into every file it generates. It is what tells a
 # file the panel owns from one adopted from a previous setup, and it is the only
@@ -344,6 +344,10 @@ systemd_env_unquote() {
 # download failure three steps later is no help at all.
 
 validate_supplied() {
+  if [[ -n "$USERNAME" ]]; then
+    [[ "$USERNAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{3,63}$ ]] ||
+      fail "$EXIT_BAD_ARGUMENTS" "--username must be 4-64 characters, start with a letter or digit, and contain only letters, digits, dot, underscore or hyphen."
+  fi
   if [[ -n "$PASSWORD" ]] && (( ${#PASSWORD} < MIN_PASSWORD_LENGTH )); then
     fail "$EXIT_BAD_ARGUMENTS" "--password must be at least $MIN_PASSWORD_LENGTH characters; the panel refuses anything shorter."
   fi
@@ -573,7 +577,7 @@ prompt_secret() {
     read -r -s -p "$label: " first </dev/tty || true
     printf '\n' >&2
     if (( ${#first} < MIN_PASSWORD_LENGTH )); then
-      warn "The password must be at least $MIN_PASSWORD_LENGTH character; $RECOMMENDED_PASSWORD_LENGTH or more is recommended."
+      warn "The password must be at least $MIN_PASSWORD_LENGTH characters; $RECOMMENDED_PASSWORD_LENGTH or more is recommended."
       continue
     fi
     read -r -s -p "Confirm password: " second </dev/tty || true

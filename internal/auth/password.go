@@ -17,7 +17,7 @@ import (
 )
 
 // MinPasswordLength is the hard floor for a new or changed password.
-const MinPasswordLength = 8
+const MinPasswordLength = 4
 
 // RecommendedPasswordLength is advice shown where a password is chosen.
 const RecommendedPasswordLength = 12

@@ -652,7 +652,8 @@ func TestThePanelChecksTheRepositoryTheInstallerInstallsFrom(t *testing.T) {
 func TestInstallerEnforcesPasswordAndPrivateKeyPolicies(t *testing.T) {
 	script := readScript(t, "install.sh")
 	for _, required := range []string{
-		"readonly MIN_PASSWORD_LENGTH=8",
+		"readonly MIN_PASSWORD_LENGTH=4",
+		`[[ "$USERNAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{3,63}$ ]]`,
 		`[[ "$TLS_KEY_FILE" == /* && -f "$TLS_KEY_FILE" && -r "$TLS_KEY_FILE" ]]`,
 		`key_owner="$(stat -c '%u' -- "$TLS_KEY_FILE")"`,
 		`key_mode="$(stat -c '%a' -- "$TLS_KEY_FILE")"`,
