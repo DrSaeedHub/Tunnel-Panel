@@ -753,7 +753,7 @@ func TestDeploymentScriptsUseThisFork(t *testing.T) {
 	}
 
 	installer := readScript(t, "install.sh")
-	if !strings.Contains(installer, "https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/alfa/scripts/install.sh") {
+	if !strings.Contains(installer, "https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/v0.2.17/scripts/install.sh") {
 		t.Error("the installer's bootstrap URL does not point at sageparadax/Tunnel-Panel")
 	}
 

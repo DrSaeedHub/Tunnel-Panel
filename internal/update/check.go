@@ -25,7 +25,7 @@ const DefaultReleaseBase = "https://github.com/sageparadax/Tunnel-Panel/releases
 
 // DefaultInstallerURL is the bootstrap URL used by an un-stamped development
 // build. Release builds should use InstallerURLForCommit instead.
-const DefaultInstallerURL = "https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/alfa/scripts/install.sh"
+const DefaultInstallerURL = "https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/v0.2.17/scripts/install.sh"
 
 // InstallerURLForCommit returns the installer from the exact source revision
 // embedded in a release binary. Invalid or unavailable build metadata falls

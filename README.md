@@ -33,7 +33,7 @@ checks deliver.
 ## Install
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/v0.2.16/scripts/install.sh)
+bash <(curl -Ls https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/v0.2.17/scripts/install.sh)
 ```
 
 It asks for an admin username, a password, a port and a web path — proposing a random port and
@@ -41,7 +41,7 @@ a random web path, so accepting the defaults is the safe choice rather than the 
 a certificate the panel serves HTTP; enable native HTTPS by supplying both certificate and key:
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/v0.2.16/scripts/install.sh) \
+bash <(curl -Ls https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/v0.2.17/scripts/install.sh) \
   --tls-cert-file /etc/letsencrypt/live/panel.example.com/fullchain.pem \
   --tls-key-file /etc/letsencrypt/live/panel.example.com/privkey.pem
 ```
@@ -106,7 +106,7 @@ If an older installation still points at `drs/gre-panel`, `Shellgate/Tunnel-Pane
 once to migrate it. This upgrades in place and preserves the database and tunnels:
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/v0.2.16/scripts/install.sh) --upgrade --yes
+bash <(curl -Ls https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/v0.2.17/scripts/install.sh) --upgrade --yes
 ```
 
 After that, both the panel's update button and `tnp update` use this repository's releases.
@@ -115,7 +115,7 @@ After that, both the panel's update button and `tnp update` use this repository'
 <summary><strong>Unattended installation, every flag, and the exit codes</strong></summary>
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/v0.2.16/scripts/install.sh) \
+bash <(curl -Ls https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/v0.2.17/scripts/install.sh) \
   --non-interactive --json \
   --username admin --password '…' --port 8443 --web-path $(openssl rand -hex 12)
 ```
@@ -472,7 +472,7 @@ Requires Go 1.27 and Node 24.
 
 ```bash
 # Everything: frontend, then a static binary per architecture, then SHA256SUMS
-scripts/build-release.sh --version v0.2.16
+scripts/build-release.sh --version v0.2.17
 
 # The frontend on its own — needed once in a fresh checkout, since web/dist is
 # generated rather than committed and the Go build embeds it
