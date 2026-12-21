@@ -7,7 +7,7 @@ import { PreferencesProvider } from '@/providers/PreferencesProvider'
 import { ToastProvider } from '@/providers/ToastProvider'
 import { TooltipProvider } from '@/components/ui/overlay'
 import { TunnelSide, TunnelType } from '@/lib/types'
-import { MAX_ERSPAN_KEY } from './tunnelForm/model'
+import { defaultsFrom, MAX_ERSPAN_HARDWARE_ID, MAX_ERSPAN_INDEX, MAX_ERSPAN_KEY } from './tunnelForm/model'
 
 vi.mock('@/lib/api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api')
@@ -19,6 +19,7 @@ vi.mock('@/lib/api', async () => {
 
 const { nextGreKeys, randomGreKey, resetTypeSpecificFields, toPatch, TunnelFormDialog } =
   await import('./TunnelFormDialog')
+const { TypeSpecificFields } = await import('./tunnelForm/TypeSpecificFields')
 
 afterEach(() => {
   cleanup()
@@ -196,6 +197,23 @@ describe('resetting type-specific fields', () => {
     expect(next.erspan_direction).toBe('')
     expect(next.erspan_hardware_id).toBeNull()
     expect(next.bareudp_port).toBeNull()
+  })
+
+  describe('ERSPAN form bounds', () => {
+    it('matches the kernel-supported index and hardware identifier ranges', () => {
+      const form = { ...defaultsFrom({}), tunnel_type_id: TunnelType.ERSPAN }
+      render(
+        wrapDialog(
+          <TypeSpecificFields form={form} set={() => undefined} fieldErrors={{}} />,
+        ),
+      )
+
+      expect(screen.getByLabelText('ERSPAN index')).toHaveAttribute('max', String(MAX_ERSPAN_INDEX))
+      expect(screen.getByLabelText('ERSPAN hardware identifier')).toHaveAttribute(
+        'max',
+        String(MAX_ERSPAN_HARDWARE_ID),
+      )
+    })
   })
 
   it('keeps the fields that belong to the type being selected', () => {

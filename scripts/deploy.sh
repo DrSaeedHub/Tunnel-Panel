@@ -16,6 +16,7 @@ set -euo pipefail
 
 REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$REPO_ROOT"
+INSTALLER_COMMIT="$(git rev-parse HEAD)"
 
 VERSION=""
 HOSTS=()
@@ -107,7 +108,7 @@ fi
 for host in "${HOSTS[@]}"; do
   step "Installing on $host through the published installer"
   ssh -o ConnectTimeout=20 "$host" \
-    "bash <(curl -Ls https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/alfa/scripts/install.sh) --upgrade --yes --json" ||
+    "bash <(curl -Ls https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/$INSTALLER_COMMIT/scripts/install.sh) --upgrade --yes --json" ||
     fail "installing on $host failed"
 done
 

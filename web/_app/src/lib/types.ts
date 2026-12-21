@@ -1795,6 +1795,12 @@ export interface RouteInput {
   fwmark?: number | null
   max_connections_per_source?: number | null
   connection_rate_limit?: number | null
+  is_monitor_enabled?: boolean | null
+  monitor_mode_id?: number | null
+  monitor_interval_seconds?: number | null
+  monitor_timeout_seconds?: number | null
+  monitor_failure_threshold?: number | null
+  monitor_recovery_threshold?: number | null
   is_enabled?: boolean
   sort_order?: number
   destinations?: RouteDestinationInput[]
@@ -1813,6 +1819,10 @@ export interface RouteDestinationInput {
   /** Null clears an override and goes back to inheriting the rule's. */
   is_monitor_enabled?: boolean | null
   monitor_port?: number | null
+  monitor_interval_seconds?: number | null
+  monitor_timeout_seconds?: number | null
+  monitor_failure_threshold?: number | null
+  monitor_recovery_threshold?: number | null
 }
 
 export interface RouteAllowedSourceInput {
@@ -1843,6 +1853,12 @@ export interface PanelAddress {
   tls_enabled: boolean
   tls_cert_file: string
   tls_key_file: string
+  tls_certificate_expiry?: {
+    expires_at: string
+    days_remaining: number
+    expired: boolean
+  }
+  tls_certificate_expiry_error?: boolean
   sources: { port: string; web_path: string }
   /** Present only when the configured port could not be bound. */
   fallback?: {

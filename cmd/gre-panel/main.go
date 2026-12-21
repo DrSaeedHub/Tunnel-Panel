@@ -111,6 +111,9 @@ func run() error {
 
 	var certificate *tls.Certificate
 	if cfg.TLSEnabled() {
+		if err := address.ValidatePrivateKeyFile(cfg.TLSKeyFile); err != nil {
+			return fmt.Errorf("validating TLS private key: %w", err)
+		}
 		loaded, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
 		if err != nil {
 			return fmt.Errorf("loading TLS certificate and key: %w", err)
@@ -639,7 +642,7 @@ func run() error {
 	go pruneRetention(pruneCtx, store, auditWriter, diagService, routeAccounting, log)
 
 	if hasUser, err := authService.HasUser(startupCtx); err == nil && !hasUser {
-		log.Warn("no operator account exists yet; the panel serves only setup and health "+
+		log.Warn("no operator account exists yet; the panel serves only setup and health " +
 			"until the first account is created")
 	}
 	warnIfExposed(cfg, log)

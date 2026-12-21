@@ -644,8 +644,24 @@ func TestThePanelChecksTheRepositoryTheInstallerInstallsFrom(t *testing.T) {
 			"installation it belongs to")
 	}
 	if !strings.Contains(script, `readonly DEFAULT_INSTALLER_URL="`+update.DefaultInstallerURL+`"`) {
-		t.Errorf("the installer's default update script is not from the fork's alfa branch: %s",
+		t.Errorf("the installer's default update script does not use the pinned upstream commit: %s",
 			update.DefaultInstallerURL)
+	}
+}
+
+func TestInstallerEnforcesPasswordAndPrivateKeyPolicies(t *testing.T) {
+	script := readScript(t, "install.sh")
+	for _, required := range []string{
+		"readonly MIN_PASSWORD_LENGTH=4",
+		`[[ "$USERNAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{3,63}$ ]]`,
+		`[[ "$TLS_KEY_FILE" == /* && -f "$TLS_KEY_FILE" && -r "$TLS_KEY_FILE" ]]`,
+		`key_owner="$(stat -c '%u' -- "$TLS_KEY_FILE")"`,
+		`key_mode="$(stat -c '%a' -- "$TLS_KEY_FILE")"`,
+		`(( (8#$key_mode & 077) == 0 ))`,
+	} {
+		if !strings.Contains(script, required) {
+			t.Errorf("installer is missing the security check %q", required)
+		}
 	}
 }
 
@@ -713,7 +729,8 @@ func TestDeploymentScriptsUseTheShellgateFork(t *testing.T) {
 	}
 
 	deploy := readScript(t, "deploy.sh")
-	if !strings.Contains(deploy, update.DefaultInstallerURL) {
-		t.Errorf("the deploy script does not use the fork's alfa installer: %s", update.DefaultInstallerURL)
+	if !strings.Contains(deploy, `INSTALLER_COMMIT="$(git rev-parse HEAD)"`) ||
+		!strings.Contains(deploy, `/Tunnel-Panel/$INSTALLER_COMMIT/scripts/install.sh`) {
+		t.Error("the deploy script does not fetch the installer from its exact source commit")
 	}
 }

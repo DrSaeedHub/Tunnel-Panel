@@ -11,17 +11,8 @@ import { describeError } from '@/components/ui/feedback'
 import { LanguageMenu } from '@/components/layout/LanguageMenu'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 
-/**
- * The hard floor the backend enforces. Below it the form will not submit,
- * because the request would only come back rejected.
- */
-const MIN_PASSWORD_LENGTH = 1
-
-/**
- * Advice, not a rule. A longer password is better and the hint says so, but
- * nothing here refuses one that is shorter: a form that rejects the password
- * somebody has already chosen mostly teaches them to append two digits to it.
- */
+const MIN_USERNAME_LENGTH = 4
+const MIN_PASSWORD_LENGTH = 4
 const RECOMMENDED_PASSWORD_LENGTH = 12
 
 export default function SetupPage() {
@@ -108,6 +99,8 @@ export default function SetupPage() {
                   onChange={(event) => setUsername(event.target.value)}
                   autoComplete="username"
                   autoFocus
+                  minLength={MIN_USERNAME_LENGTH}
+                  maxLength={64}
                   required
                   dir="ltr"
                 />

@@ -390,7 +390,47 @@ export default function RoutesPage() {
           </div>
 
           <StaleWrapper stale={metrics.stream.stale}>
-            <Card className="overflow-hidden">
+            <div className="grid gap-3 md:hidden">
+              {rows.map((row, index) => (
+                <RouteCard
+                  key={row.route.route_rule_id}
+                  entry={row}
+                  quota={ruleQuota(quotaQuery.data, row.route.route_rule_id)}
+                  index={index}
+                  count={rows.length}
+                  traffic={trafficById.get(row.route.route_rule_id)}
+                  tunnel={row.route.tunnel_id ? tunnelsById.get(row.route.tunnel_id) : undefined}
+                  selected={selected.has(row.route.route_rule_id)}
+                  onSelect={() => toggleSelected(row.route.route_rule_id)}
+                  expanded={expandedId === String(row.route.route_rule_id)}
+                  onToggleExpand={() =>
+                    setParam(
+                      'expanded',
+                      expandedId === String(row.route.route_rule_id) ? '' : String(row.route.route_rule_id),
+                    )
+                  }
+                  busy={actions.pending === row.route.route_rule_id || actions.bulkPending}
+                  canReorder={canReorder}
+                  onMove={(delta) => void move(index, index + delta)}
+                  onAction={(action) =>
+                    void actions.run(row.route.route_rule_id, action, row.route.route_rule_title)
+                  }
+                  onEdit={() => {
+                    setEditing(row.route)
+                    setFormOpen(true)
+                  }}
+                  onDuplicate={() =>
+                    void actions.duplicate(row.route.route_rule_id, row.route.route_rule_title)
+                  }
+                  onDelete={() => setDeleting(row.route)}
+                  rate={rate}
+                  formatVolumeText={(bytes) => formatVolume(bytes, units).text}
+                  formatCountText={(value) => formatCount(value, digits, language)}
+                />
+              ))}
+            </div>
+
+            <Card className="hidden overflow-hidden md:block">
               <table className="w-full border-collapse text-sm">
                 <caption className="sr-only">{t('routes.title')}</caption>
                 <thead className="display hidden border-b border-border bg-surface-sunken/70 text-2xs font-semibold text-muted-foreground md:table-header-group">
@@ -761,6 +801,153 @@ function RouteRow({
         </tr>
       ) : null}
     </>
+  )
+}
+
+function RouteCard({
+  entry,
+  quota,
+  index,
+  count,
+  traffic,
+  tunnel,
+  selected,
+  onSelect,
+  expanded,
+  onToggleExpand,
+  busy,
+  canReorder,
+  onMove,
+  onAction,
+  onEdit,
+  onDuplicate,
+  onDelete,
+  rate,
+  formatVolumeText,
+  formatCountText,
+}: {
+  entry: RouteResponse
+  quota?: QuotaStatus
+  index: number
+  count: number
+  traffic?: RelayTraffic
+  tunnel?: NamedTunnel
+  selected: boolean
+  onSelect: () => void
+  expanded: boolean
+  onToggleExpand: () => void
+  busy: boolean
+  canReorder: boolean
+  onMove: (delta: number) => void
+  onAction: (action: 'enable' | 'disable' | 'reapply') => void
+  onEdit: () => void
+  onDuplicate: () => void
+  onDelete: () => void
+  rate: (traffic: RelayTraffic | undefined) => { rx: string; tx: string }
+  formatVolumeText: (bytes: number) => string
+  formatCountText: (value: number) => string
+}) {
+  const { t } = useTranslation()
+  const rule = entry.route
+  const { rx, tx } = rate(traffic)
+  const bind = endpointLabel(
+    isAnyAddress(rule.bind_address) ? t('routes.anyAddress') : rule.bind_address,
+    rule.bind_port,
+    rule.bind_port_range_end,
+  )
+  const primary = rule.destinations[0]
+  const destination = primary
+    ? endpointLabel(primary.address, primary.port, primary.port_range_end)
+    : endpointLabel(rule.destination_address, rule.destination_port, rule.destination_port_range_end)
+  const extra = Math.max(0, (rule.destinations ?? []).length - 1)
+
+  return (
+    <Card className={cn('p-3', busy && 'animate-pulse-once')}>
+      <div className="flex items-start gap-2">
+        <Checkbox
+          checked={selected}
+          onCheckedChange={onSelect}
+          aria-label={t('a11y.selectRow', { name: rule.route_rule_title })}
+          className="mt-1"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to={`/routes/${rule.route_rule_id}`}
+              className="font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {rule.route_rule_title}
+            </Link>
+            <RouteStatusPill state={entry.health.state} detail={entry.health.detail} size="sm" />
+            <ApplyStatusBadge statusId={rule.apply_status_id} />
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-1">
+            <Badge>{t(`routes.protocol.${rule.route_protocol_id}`)}</Badge>
+            {tunnel ? (
+              <Badge tone="neutral">
+                <TunnelName tunnel={tunnel} className="text-2xs" />
+              </Badge>
+            ) : null}
+            {index === 0 && count > 1 ? <Badge tone="neutral">{t('routes.order.hint')}</Badge> : null}
+            <QuotaBadge status={quota} />
+          </div>
+        </div>
+        <div className="flex items-center gap-1">
+          {busy ? <Loader2 className="size-4 animate-spin text-muted-foreground" aria-hidden="true" /> : null}
+          <Button
+            variant="ghost"
+            size="iconSm"
+            onClick={onToggleExpand}
+            aria-expanded={expanded}
+            aria-label={expanded ? t('routes.rowCollapse') : t('routes.rowExpand')}
+          >
+            <ChevronDown
+              className={cn('size-4 transition-transform duration-250', expanded && 'rotate-180')}
+              aria-hidden="true"
+            />
+          </Button>
+          <RowMenu
+            rule={rule}
+            busy={busy}
+            canReorder={canReorder}
+            first={index === 0}
+            last={index === count - 1}
+            onMove={onMove}
+            onAction={onAction}
+            onEdit={onEdit}
+            onDuplicate={onDuplicate}
+            onDelete={onDelete}
+          />
+        </div>
+      </div>
+
+      <div className="mt-3 space-y-3 border-t border-border pt-3">
+        <RouteFlow
+          bind={bind}
+          destination={destination}
+          destinationNote={extra ? t('routes.moreDestinations', { count: extra }) : undefined}
+        />
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+          <span className="tabular flex items-center gap-1">
+            <ArrowDown className="size-3 text-ok" aria-hidden="true" />
+            {rx}
+          </span>
+          <span className="tabular flex items-center gap-1 text-muted-foreground">
+            <ArrowUp className="size-3 text-accent" aria-hidden="true" />
+            {tx}
+          </span>
+          <span className="text-muted-foreground">
+            {t('routes.columns.volume')} · {formatVolumeText(
+              (traffic?.rx_bytes_since_creation ?? 0) + (traffic?.tx_bytes_since_creation ?? 0),
+            )}
+          </span>
+          <span className="text-muted-foreground">
+            {formatCountText(traffic?.active_connections ?? 0)} {t('routes.columns.connections')}
+          </span>
+        </div>
+        {expanded ? <RouteExpansion entry={entry} tunnel={tunnel} /> : null}
+      </div>
+    </Card>
   )
 }
 

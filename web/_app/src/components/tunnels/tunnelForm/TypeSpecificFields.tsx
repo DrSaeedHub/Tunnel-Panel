@@ -5,8 +5,9 @@ import {
   BAREUDP_TUNNEL_TYPES,
   ERSPAN_TUNNEL_TYPES,
   IPV6_TUNNEL_TYPES,
+  MAX_ERSPAN_HARDWARE_ID,
+  MAX_ERSPAN_INDEX,
   MAX_ENCAP_LIMIT,
-  MAX_FWMARK,
   MAX_HOP_LIMIT,
   type FormSet,
   type FormState,
@@ -140,7 +141,7 @@ export function TypeSpecificFields({
                 dir="ltr"
                 className="tabular text-start"
                 min={0}
-                max={MAX_FWMARK}
+                max={MAX_ERSPAN_INDEX}
                 value={form.erspan_index ?? ''}
                 onChange={(event) =>
                   set('erspan_index', event.target.value === '' ? null : Number(event.target.value))
@@ -180,7 +181,7 @@ export function TypeSpecificFields({
                 dir="ltr"
                 className="tabular text-start"
                 min={0}
-                max={MAX_FWMARK}
+                max={MAX_ERSPAN_HARDWARE_ID}
                 value={form.erspan_hardware_id ?? ''}
                 onChange={(event) =>
                   set('erspan_hardware_id', event.target.value === '' ? null : Number(event.target.value))

@@ -62,7 +62,7 @@ func init() {
 		"invalid username or password":                                                             "неверное имя пользователя или пароль",
 		"too many login attempts":                                                                  "слишком много попыток входа",
 		"account is not active":                                                                    "учётная запись неактивна",
-		"username must be 1-64 characters from A-Z a-z 0-9 . _ - and start with a letter or digit": "имя пользователя должно быть 1-64 символа из A-Z a-z 0-9 . _ - и начинаться с буквы или цифры",
+		"username must be 4-64 characters from A-Z a-z 0-9 . _ - and start with a letter or digit": "имя пользователя должно содержать 4–64 символа из A-Z a-z 0-9 . _ - и начинаться с буквы или цифры",
 		`verifying password for "%s": %w`:                                                          "проверка пароля для «%s»: %w",
 		"locking account: %w":                                                                      "блокировка учётной записи: %w",
 		"recording failed login: %w":                                                               "запись неудачного входа: %w",

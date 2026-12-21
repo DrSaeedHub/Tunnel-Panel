@@ -44,8 +44,8 @@ const (
 	// CodeInvalidBareUDP covers a BareUDP port, source port or ethertype that is
 	// malformed or out of range.
 	CodeInvalidBareUDP = "INVALID_BAREUDP"
-	// CodeInvalidMonitorOverride covers a per-tunnel monitoring value outside
-	// the bounds the global setting it overrides declares.
+	// CodeInvalidMonitorOverride covers a monitoring value outside the bounds
+	// the global setting it overrides declares.
 	CodeInvalidMonitorOverride = "INVALID_MONITOR_OVERRIDE"
 	CodeInvalidAddress         = "INVALID_ADDRESS"
 	CodeInvalidPrefixLen       = "INVALID_PREFIX_LENGTH"
@@ -91,6 +91,7 @@ const (
 	CodeInvalidCidr            = "INVALID_CIDR"
 	CodeInvalidWeight          = "INVALID_WEIGHT"
 	CodeInvalidConnectionLimit = "INVALID_CONNECTION_LIMIT"
+	CodeInvalidRouteMonitor    = "INVALID_ROUTE_MONITOR"
 	CodeInterfaceNotFound      = "INTERFACE_NOT_FOUND"
 	CodeUnknownTunnel          = "UNKNOWN_TUNNEL"
 )

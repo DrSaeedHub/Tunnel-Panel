@@ -168,6 +168,34 @@ func TestRouteStaticRulesRejectMalformedInput(t *testing.T) {
 			zero := int64(0)
 			in.MaxConnectionsPerSource = &zero
 		}, CodeInvalidConnectionLimit, "max_connections_per_source"},
+		{"unknown monitor mode", func(in *RouteInput) {
+			unknown := int64(99)
+			in.MonitorModeID = &unknown
+		}, CodeInvalidRouteMonitor, "monitor_mode_id"},
+		{"monitor interval below its configured range", func(in *RouteInput) {
+			invalid := -1.0
+			in.MonitorIntervalSeconds = &invalid
+		}, CodeInvalidRouteMonitor, "monitor_interval_seconds"},
+		{"monitor timeout above its configured range", func(in *RouteInput) {
+			invalid := 61.0
+			in.MonitorTimeoutSeconds = &invalid
+		}, CodeInvalidRouteMonitor, "monitor_timeout_seconds"},
+		{"monitor failure threshold below one", func(in *RouteInput) {
+			invalid := int64(0)
+			in.MonitorFailureThreshold = &invalid
+		}, CodeInvalidRouteMonitor, "monitor_failure_threshold"},
+		{"destination probe port out of range", func(in *RouteInput) {
+			port := int64(65536)
+			in.Destinations = []RouteDestinationInput{{
+				Address: "198.51.100.21", Port: 2044, IsEnabled: true, MonitorPort: &port,
+			}}
+		}, CodeInvalidPort, "destinations.0.monitor_port"},
+		{"destination monitor override above the configured range", func(in *RouteInput) {
+			invalid := int64(101)
+			in.Destinations = []RouteDestinationInput{{
+				Address: "198.51.100.21", Port: 2044, IsEnabled: true, MonitorRecoveryThreshold: &invalid,
+			}}
+		}, CodeInvalidRouteMonitor, "destinations.0.monitor_recovery_threshold"},
 		{"firewall mark out of range", func(in *RouteInput) {
 			huge := int64(1) << 40
 			in.FwMark = &huge
@@ -191,6 +219,29 @@ func TestRouteStaticRulesRejectMalformedInput(t *testing.T) {
 				t.Errorf("the failure is not attributed to %s: %v", tc.field, errs.Fields)
 			}
 		})
+	}
+}
+
+func TestRouteMonitorOverridesAcceptConfiguredBounds(t *testing.T) {
+	mode := model.RouteMonitorModeFailover
+	interval, timeout := 1.0, 60.0
+	one, hundred := int64(1), int64(100)
+	port := int64(1)
+	in := validRoute()
+	in.MonitorModeID = &mode
+	in.MonitorIntervalSeconds = &interval
+	in.MonitorTimeoutSeconds = &timeout
+	in.MonitorFailureThreshold = &one
+	in.MonitorRecoveryThreshold = &hundred
+	in.Destinations = []RouteDestinationInput{{
+		Address: "198.51.100.21", Port: 2044, IsEnabled: true,
+		MonitorPort: &port, MonitorIntervalSeconds: &interval,
+		MonitorTimeoutSeconds: &timeout, MonitorFailureThreshold: &one,
+		MonitorRecoveryThreshold: &hundred,
+	}}
+
+	if errs := ValidateRouteStatic(in); !errs.Empty() {
+		t.Fatalf("valid monitoring bounds were rejected: %+v", errs.Fields)
 	}
 }
 

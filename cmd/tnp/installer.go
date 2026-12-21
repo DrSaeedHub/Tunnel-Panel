@@ -19,9 +19,8 @@ import (
 // this; a test pins the two literals together.
 const DefaultReleaseBase = "https://github.com/Shellgate/Tunnel-Panel/releases/download"
 
-// DefaultInstallerURL is where a fresh copy of the installer comes from. GitHub
-// serves release assets and repository files from different hosts, so this is
-// not derivable from DefaultReleaseBase.
+// DefaultInstallerURL is the bootstrap URL for an un-stamped development
+// build. Release builds pin the installer to their embedded source commit.
 const DefaultInstallerURL = update.DefaultInstallerURL
 
 // installerConfig is what the installer left behind about itself, so that
@@ -43,8 +42,12 @@ func isLocalReleaseBase(base string) bool {
 	return strings.HasPrefix(base, "file://") || strings.HasPrefix(base, "/")
 }
 
+func defaultInstallerURL() string {
+	return update.InstallerURLForCommit(commit)
+}
+
 func readInstallerConfig() installerConfig {
-	out := installerConfig{ReleaseBase: DefaultReleaseBase, InstallerURL: DefaultInstallerURL}
+	out := installerConfig{ReleaseBase: DefaultReleaseBase, InstallerURL: defaultInstallerURL()}
 	file, err := loadEnvFile(cliEnvFile)
 	if err != nil {
 		return out
@@ -63,9 +66,9 @@ func readInstallerConfig() installerConfig {
 
 func migrateInstallerConfig(out installerConfig) installerConfig {
 	releaseBase := update.NormalizeReleaseBase(out.ReleaseBase)
-	if releaseBase != out.ReleaseBase {
+	if releaseBase != out.ReleaseBase || out.InstallerURL == update.DefaultInstallerURL {
 		out.ReleaseBase = releaseBase
-		out.InstallerURL = DefaultInstallerURL
+		out.InstallerURL = defaultInstallerURL()
 	}
 	return out
 }
@@ -199,7 +202,7 @@ func (a *app) update(ctx context.Context, wantVersion string) error {
 		// actually serve something newer.
 		a.sayf("This installation came from an offline bundle at %s, which cannot serve a newer version; checking %s instead.",
 			releaseBase, DefaultReleaseBase)
-		releaseBase, installerURL = DefaultReleaseBase, DefaultInstallerURL
+		releaseBase, installerURL = DefaultReleaseBase, defaultInstallerURL()
 	}
 
 	script, cleanup, err := a.installerScriptFrom(ctx, true, installerURL)

@@ -13,6 +13,8 @@ export const MAX_ENCAP_LIMIT = 255
 export const MAX_GRE_KEY = 4294967295
 // ERSPAN carries its session id in the low ten bits of the GRE key.
 export const MAX_ERSPAN_KEY = 1023
+export const MAX_ERSPAN_INDEX = 1048575
+export const MAX_ERSPAN_HARDWARE_ID = 63
 
 export const IPV6_TUNNEL_TYPES: number[] = [TunnelType.IP6GRE, TunnelType.IP6GRETAP]
 export const ERSPAN_TUNNEL_TYPES: number[] = [TunnelType.ERSPAN]

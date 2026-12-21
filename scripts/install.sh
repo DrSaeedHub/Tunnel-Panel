@@ -45,10 +45,8 @@ readonly CLI_PATH="/usr/local/bin/tnp"
 readonly SUPPORT_DIR="/usr/local/share/gre-panel"
 readonly CACHED_INSTALLER="$SUPPORT_DIR/install.sh"
 readonly CLI_ENV_PATH="$SUPPORT_DIR/cli.env"
-# The backend refuses anything shorter, so the installer refuses it too rather
-# than creating an account the panel will reject. Twelve is advice, said once
-# where the password is chosen and never enforced.
-readonly MIN_PASSWORD_LENGTH=1
+# Keep the installer aligned with the backend password policy.
+readonly MIN_PASSWORD_LENGTH=4
 readonly RECOMMENDED_PASSWORD_LENGTH=12
 # The marker the panel writes into every file it generates. It is what tells a
 # file the panel owns from one adopted from a previous setup, and it is the only
@@ -346,6 +344,10 @@ systemd_env_unquote() {
 # download failure three steps later is no help at all.
 
 validate_supplied() {
+  if [[ -n "$USERNAME" ]]; then
+    [[ "$USERNAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{3,63}$ ]] ||
+      fail "$EXIT_BAD_ARGUMENTS" "--username must be 4-64 characters, start with a letter or digit, and contain only letters, digits, dot, underscore or hyphen."
+  fi
   if [[ -n "$PASSWORD" ]] && (( ${#PASSWORD} < MIN_PASSWORD_LENGTH )); then
     fail "$EXIT_BAD_ARGUMENTS" "--password must be at least $MIN_PASSWORD_LENGTH characters; the panel refuses anything shorter."
   fi
@@ -376,6 +378,14 @@ validate_supplied() {
       fail "$EXIT_BAD_ARGUMENTS" "--tls-cert-file must be a readable absolute file path."
     [[ "$TLS_KEY_FILE" == /* && -f "$TLS_KEY_FILE" && -r "$TLS_KEY_FILE" ]] ||
       fail "$EXIT_BAD_ARGUMENTS" "--tls-key-file must be a readable absolute file path."
+    key_owner="$(stat -c '%u' -- "$TLS_KEY_FILE")" ||
+      fail "$EXIT_BAD_ARGUMENTS" "Could not verify the TLS private key owner."
+    key_mode="$(stat -c '%a' -- "$TLS_KEY_FILE")" ||
+      fail "$EXIT_BAD_ARGUMENTS" "Could not verify the TLS private key permissions."
+    [[ "$key_owner" == "$(id -u)" ]] ||
+      fail "$EXIT_BAD_ARGUMENTS" "The TLS private key must be owned by the panel service account."
+    [[ "$key_mode" =~ ^[0-7]+$ ]] && (( (8#$key_mode & 077) == 0 )) ||
+      fail "$EXIT_BAD_ARGUMENTS" "The TLS private key must not be accessible to group or others."
   fi
 }
 validate_supplied

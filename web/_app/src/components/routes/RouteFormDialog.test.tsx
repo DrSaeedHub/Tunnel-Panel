@@ -158,21 +158,31 @@ describe('the parts of a destination this dialog does not edit', () => {
           {
             route_destination_id: 1, route_rule_id: 1, address: '198.51.100.20', port: 9300,
             weight: 1, is_enabled: true, monitor_failure_threshold: 5,
+            monitor_interval_seconds: 30, monitor_timeout_seconds: 2,
           },
           {
             route_destination_id: 2, route_rule_id: 1, address: '198.51.100.21', port: 9301,
             weight: 2, is_enabled: false, is_monitor_enabled: true, monitor_interval_seconds: 12,
+            monitor_timeout_seconds: 1.5, monitor_failure_threshold: 4, monitor_recovery_threshold: 6,
           },
         ] as unknown as RouteRule['destinations'],
       }),
     )
 
     const sent = toPatch(seeded).destinations as Record<string, unknown>[]
-    expect(sent[0]).toMatchObject({ is_enabled: true, monitor_failure_threshold: 5 })
+    expect(sent[0]).toMatchObject({
+      is_enabled: true,
+      monitor_interval_seconds: 30,
+      monitor_timeout_seconds: 2,
+      monitor_failure_threshold: 5,
+    })
     expect(sent[1]).toMatchObject({
       is_enabled: false,
       is_monitor_enabled: true,
       monitor_interval_seconds: 12,
+      monitor_timeout_seconds: 1.5,
+      monitor_failure_threshold: 4,
+      monitor_recovery_threshold: 6,
     })
   })
 
@@ -180,12 +190,61 @@ describe('the parts of a destination this dialog does not edit', () => {
     const seeded = formFromRoute(rule())
     const patch = toPatch({
       ...seeded,
-      destinations: [{ address: '198.51.100.30', port: '9302', weight: '1', monitor_port: '' }],
+      destinations: [{
+        address: '198.51.100.30',
+        port: '9302',
+        weight: '1',
+        monitor_port: '',
+        monitoring: {
+          is_monitor_enabled: null,
+          monitor_interval_seconds: '',
+          monitor_timeout_seconds: '',
+          monitor_failure_threshold: '',
+          monitor_recovery_threshold: '',
+        },
+      }],
     })
 
     const sent = patch.destinations as Record<string, unknown>[]
     expect(sent[1]).toMatchObject({ address: '198.51.100.30', is_enabled: true })
     expect(sent[1].is_monitor_enabled).toBeNull()
+  })
+
+  it('sends destination-specific monitoring overrides and preserves inheritance', () => {
+    const seeded = formFromRoute(rule({
+      destinations: [
+        {
+          route_destination_id: 1, route_rule_id: 1, address: '198.51.100.20', port: 9300,
+          weight: 1, is_enabled: true,
+        },
+        {
+          route_destination_id: 2, route_rule_id: 1, address: '198.51.100.21', port: 9301,
+          weight: 1, is_enabled: true,
+        },
+      ] as unknown as RouteRule['destinations'],
+    }))
+    const monitoring = {
+      ...seeded.destinations[0].monitoring,
+      is_monitor_enabled: false,
+      monitor_interval_seconds: '8',
+      monitor_timeout_seconds: '0.5',
+      monitor_failure_threshold: '2',
+      monitor_recovery_threshold: '4',
+    }
+
+    const sent = toPatch({
+      ...seeded,
+      destinations: [{ ...seeded.destinations[0], monitoring }],
+    }).destinations as Record<string, unknown>[]
+
+    expect(sent[1]).toMatchObject({
+      is_monitor_enabled: false,
+      monitor_interval_seconds: 8,
+      monitor_timeout_seconds: 0.5,
+      monitor_failure_threshold: 2,
+      monitor_recovery_threshold: 4,
+    })
+    expect(sent[0].is_monitor_enabled).toBeNull()
   })
 })
 

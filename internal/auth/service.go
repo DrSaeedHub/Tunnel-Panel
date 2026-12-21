@@ -36,16 +36,13 @@ var (
 	ErrSetupComplete       = errors.New("setup has already been completed")
 	ErrUsernameTaken       = errors.New("username is already in use")
 	ErrUserNotFound        = errors.New("user not found")
-	ErrInvalidUsername     = errors.New(i18n.N("username must be 1-64 characters from A-Z a-z 0-9 . _ - and " +
+	ErrInvalidUsername     = errors.New(i18n.N("username must be 4-64 characters from A-Z a-z 0-9 . _ - and " +
 		"start with a letter or digit"))
 )
 
-// usernameRe allows one character upwards. The floor was three, which refused
-// "jo" and "ab" for no reason anyone could act on: a username is an identifier
-// the operator picked, not a secret, and its length protects nothing. What is
-// still enforced is the shape — it must start with a letter or digit and hold
-// only characters that survive a URL, a log line and a shell without quoting.
-var usernameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+// usernameRe keeps names between 4 and 64 URL-safe characters, starting with
+// a letter or digit.
+var usernameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{3,63}$`)
 
 // LockedError reports how long an account remains locked.
 type LockedError struct {

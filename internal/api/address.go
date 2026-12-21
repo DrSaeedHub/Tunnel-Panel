@@ -6,7 +6,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"net/http"
+	"os"
 	"path/filepath"
 	"strings"
 	"time"
@@ -28,11 +30,13 @@ type AddressSources struct {
 
 // addressResponse is GET /system/address.
 type addressResponse struct {
-	BindHost         string   `json:"bind_host"`
-	Port             int      `json:"port"`
-	PublicHost       string   `json:"public_host"`
-	URLHost          string   `json:"url_host"`
-	CertificateHosts []string `json:"certificate_hosts"`
+	BindHost                  string                `json:"bind_host"`
+	Port                      int                   `json:"port"`
+	PublicHost                string                `json:"public_host"`
+	URLHost                   string                `json:"url_host"`
+	CertificateHosts          []string              `json:"certificate_hosts"`
+	TLSCertificateExpiry      *tlsCertificateExpiry `json:"tls_certificate_expiry,omitempty"`
+	TLSCertificateExpiryError bool                  `json:"tls_certificate_expiry_error,omitempty"`
 	// WebPath is empty when the panel is served at the root, which is a
 	// supported configuration rather than a missing value.
 	WebPath  string            `json:"web_path"`
@@ -55,6 +59,12 @@ type addressResponse struct {
 	// certificate paths and the optional public hostname there; the database
 	// remains authoritative for listen address changes.
 	EnvFile addressEnvInfo `json:"env_file"`
+}
+
+type tlsCertificateExpiry struct {
+	ExpiresAt     time.Time `json:"expires_at"`
+	DaysRemaining int       `json:"days_remaining"`
+	Expired       bool      `json:"expired"`
 }
 
 type protectedPortInfo struct {
@@ -151,6 +161,20 @@ func (s *Server) addressSnapshot(ctx context.Context) addressResponse {
 		},
 	}
 	out.CertificateHosts = s.certificateHostsFor(s.cfg.TLSCertFile)
+	if out.TLSEnabled {
+		if s.certificateExpiryError || s.certificateExpiresAt == nil {
+			out.TLSCertificateExpiryError = true
+		} else {
+			now := time.Now()
+			expiresAt := *s.certificateExpiresAt
+			remaining := expiresAt.Sub(now)
+			out.TLSCertificateExpiry = &tlsCertificateExpiry{
+				ExpiresAt:     expiresAt,
+				DaysRemaining: int(math.Ceil(remaining.Hours() / 24)),
+				Expired:       !now.Before(expiresAt),
+			}
+		}
+	}
 	if !out.CanApply {
 		out.CannotApplyWhy = i18n.T(ctx, "This panel was not started by systemd, so it cannot restart "+
 			"itself. A change made here is stored and takes effect the next time the panel starts.")
@@ -387,7 +411,11 @@ func (s *Server) handleGetCertificateHosts(w http.ResponseWriter, r *http.Reques
 	}
 	certFile, _, err := validateTLSFiles(r.Context(), req.TLSCertFile, req.TLSKeyFile)
 	if err != nil {
-		writeError(w, http.StatusUnprocessableEntity, CodeValidationFailed, err.Error(), "tls_cert_file", nil)
+		field := "tls_cert_file"
+		if strings.Contains(err.Error(), "private key") {
+			field = "tls_key_file"
+		}
+		writeError(w, http.StatusUnprocessableEntity, CodeValidationFailed, err.Error(), field, nil)
 		return
 	}
 	hosts, err := address.CertificateHosts(certFile)
@@ -422,6 +450,16 @@ func validateTLSFiles(ctx context.Context, certFile, keyFile string) (string, st
 		}
 	}
 	certFile, keyFile = filepath.Clean(certFile), filepath.Clean(keyFile)
+	certInfo, err := os.Stat(certFile)
+	if err != nil {
+		return "", "", i18n.Errorf(ctx, "The TLS certificate file could not be inspected: %v", err)
+	}
+	if !certInfo.Mode().IsRegular() {
+		return "", "", i18n.Errorf(ctx, "The TLS certificate must be a regular file.")
+	}
+	if err := address.ValidatePrivateKeyFile(keyFile); err != nil {
+		return "", "", i18n.Errorf(ctx, "The TLS private key file does not meet the ownership and permission requirements: %v", err)
+	}
 	if _, err := tls.LoadX509KeyPair(certFile, keyFile); err != nil {
 		return "", "", i18n.Errorf(ctx, "The TLS certificate and private key could not be loaded: %v", err)
 	}

@@ -114,20 +114,19 @@ func TestVerifyRejectsMalformedHashes(t *testing.T) {
 }
 
 func TestValidatePassword(t *testing.T) {
-	// One is the enforced floor; twelve is advice the interface gives and
-	// nothing rejects. A rule that refuses a password somebody has already
-	// chosen mostly teaches them to append two digits to it.
-	if MinPasswordLength != 1 {
-		t.Fatalf("MinPasswordLength = %d, want the enforced floor of 1", MinPasswordLength)
+	if MinPasswordLength != 4 {
+		t.Fatalf("MinPasswordLength = %d, want the enforced floor of 4", MinPasswordLength)
 	}
 	if RecommendedPasswordLength != 12 {
 		t.Fatalf("RecommendedPasswordLength = %d, want 12", RecommendedPasswordLength)
 	}
-	// Anything at or above the floor is explicitly allowed.
 	if err := ValidatePassword("aB3xY7zQ"); err != nil {
-		t.Errorf("an 8-character password was refused: %v; 12 is a recommendation, not a rule", err)
+		t.Errorf("an ordinary 8-character password was refused: %v", err)
 	}
-	tooShort := "" // 0 characters, under the floor
+	if err := ValidatePassword("a2b4"); err != nil {
+		t.Errorf("a four-character password was refused: %v", err)
+	}
+	tooShort := "abc"
 	if err := ValidatePassword(tooShort); !errors.Is(err, ErrPasswordTooShort) {
 		t.Errorf("ValidatePassword(%q) = %v, want ErrPasswordTooShort", tooShort, err)
 	}
@@ -152,12 +151,6 @@ func TestValidatePassword(t *testing.T) {
 	if err := ValidatePassword("administrator"); !errors.Is(err, ErrPasswordWeak) {
 		t.Error("a password on the weak list was accepted")
 	}
-	// Username reuse is not part of the password policy; it is left to the
-	// configured credential-strength rules above.
-	if err := ValidatePassword("operator"); err != nil {
-		t.Errorf("a password matching a non-weak username was refused: %v", err)
-	}
-
 	good := []string{
 		testPassword,
 		"Tr0ubador&3-Horse",
@@ -321,13 +314,14 @@ func TestSetupEnforcesThePasswordPolicy(t *testing.T) {
 	if _, err := service.Setup(ctx, "operator", ""); !errors.Is(err, ErrPasswordTooShort) {
 		t.Errorf("Setup with an empty password = %v, want ErrPasswordTooShort", err)
 	}
-	// A short username is allowed now: its length protects nothing. What is
-	// still refused is a shape that would not survive a URL or a log line.
+	if _, err := service.Setup(ctx, "abc", testPassword); !errors.Is(err, ErrInvalidUsername) {
+		t.Errorf("Setup with a three-character username = %v, want ErrInvalidUsername", err)
+	}
 	if _, err := service.Setup(ctx, "bad name", testPassword); !errors.Is(err, ErrInvalidUsername) {
 		t.Errorf("Setup with a username containing a space = %v, want ErrInvalidUsername", err)
 	}
-	if has, _ := service.HasUser(ctx); has {
-		t.Error("a rejected Setup still created a user")
+	if _, err := service.Setup(ctx, "abcd", "a2b4"); err != nil {
+		t.Errorf("Setup with four-character username and password = %v, want success", err)
 	}
 }
 
@@ -581,7 +575,7 @@ func TestChangeUsername(t *testing.T) {
 	if updated.Username != "admin.two" {
 		t.Errorf("Username = %q, want admin.two", updated.Username)
 	}
-	if _, err := service.ChangeUsername(ctx, user.UserID, "!!"); !errors.Is(err, ErrInvalidUsername) {
+	if _, err := service.ChangeUsername(ctx, user.UserID, "abc"); !errors.Is(err, ErrInvalidUsername) {
 		t.Errorf("ChangeUsername with an invalid name = %v, want ErrInvalidUsername", err)
 	}
 }

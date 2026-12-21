@@ -121,6 +121,8 @@ func init() {
 		"%d is not a known NAT mode.":                                                                                               "%d حالت NAT شناخته‌شده‌ای نیست.",
 		"%d is not a known load balancing mode.":                                                                                    "%d حالت توزیع بار شناخته‌شده‌ای نیست.",
 		"%d is not a known address family.":                                                                                         "%d خانوادهٔ نشانی شناخته‌شده‌ای نیست.",
+		"%d is not a known destination monitoring mode.":                                                                            "%d حالت پایش مقصد شناخته‌شده‌ای نیست.",
+		"A probe port must be between %d and %d.":                                                                                   "پورت پروب باید بین %d و %d باشد.",
 		"%q is not an IP address. Leave it empty to use this server's primary address, or use 0.0.0.0 to mean every local address.": "\"%s\" نشانی IP نیست. برای استفاده از نشانی اصلی این سرور خالی‌اش بگذارید، یا برای همهٔ نشانی‌های محلی 0.0.0.0 را به کار ببرید.",
 		"A relay cannot bind a multicast address.":                                                                                  "رله نمی‌تواند روی نشانی multicast گوش دهد.",
 		"A forwarding rule needs a destination address.":                                                                            "قانون فوروارد به یک نشانی مقصد نیاز دارد.",

@@ -177,6 +177,7 @@ func ValidateRouteStaticContext(ctx context.Context, in RouteInput) *Errors {
 	validateRouteAddresses(ctx, in, errs)
 	validateRoutePorts(ctx, in, errs)
 	validateRouteNumbers(ctx, in, errs)
+	validateRouteMonitoring(ctx, in, errs)
 	validateAllowedSources(ctx, in, errs)
 
 	return errs
@@ -431,6 +432,53 @@ func validateRouteNumbers(ctx context.Context, in RouteInput, errs *Errors) {
 		if message := InterfaceNameMessage(ctx, in.BindInterface); message != "" {
 			errs.Add("bind_interface", CodeInvalidName, message, nil)
 		}
+	}
+}
+
+// validateRouteMonitoring holds rule and destination overrides to the same
+// bounds as the panel-wide settings they replace. These values affect probe
+// frequency, timeouts, and failover decisions, so invalid values must not be
+// silently clamped by the monitor.
+func validateRouteMonitoring(ctx context.Context, in RouteInput, errs *Errors) {
+	if in.MonitorModeID != nil &&
+		*in.MonitorModeID != model.RouteMonitorModeReport &&
+		*in.MonitorModeID != model.RouteMonitorModeFailover {
+		errs.Add("monitor_mode_id", CodeInvalidRouteMonitor,
+			i18n.T(ctx, "%d is not a known destination monitoring mode.", *in.MonitorModeID), nil)
+	}
+
+	validateSettingOverrides(ctx, routeMonitorOverrides("", in.MonitorIntervalSeconds,
+		in.MonitorTimeoutSeconds, in.MonitorFailureThreshold, in.MonitorRecoveryThreshold),
+		CodeInvalidRouteMonitor, errs)
+
+	for i, destination := range in.Destinations {
+		prefix := fmt.Sprintf("destinations.%d.", i)
+		if destination.MonitorPort != nil &&
+			(*destination.MonitorPort < MinPort || *destination.MonitorPort > MaxPort) {
+			errs.Add(prefix+"monitor_port", CodeInvalidPort,
+				i18n.T(ctx, "A probe port must be between %d and %d.", MinPort, MaxPort), nil)
+		}
+		validateSettingOverrides(ctx, routeMonitorOverrides(prefix,
+			destination.MonitorIntervalSeconds, destination.MonitorTimeoutSeconds,
+			destination.MonitorFailureThreshold, destination.MonitorRecoveryThreshold),
+			CodeInvalidRouteMonitor, errs)
+	}
+}
+
+func routeMonitorOverrides(prefix string, interval, timeout *float64,
+	failures, recoveries *int64) []MonitorOverride {
+	asFloat := func(value *int64) *float64 {
+		if value == nil {
+			return nil
+		}
+		converted := float64(*value)
+		return &converted
+	}
+	return []MonitorOverride{
+		{prefix + "monitor_interval_seconds", "routes.monitor_interval_seconds", interval, false},
+		{prefix + "monitor_timeout_seconds", "routes.monitor_timeout_seconds", timeout, false},
+		{prefix + "monitor_failure_threshold", "routes.monitor_failure_threshold", asFloat(failures), true},
+		{prefix + "monitor_recovery_threshold", "routes.monitor_recovery_threshold", asFloat(recoveries), true},
 	}
 }
 

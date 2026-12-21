@@ -58,6 +58,25 @@ func TestParseVersionRejectsWhatItCannotOrder(t *testing.T) {
 	}
 }
 
+func TestInstallerURLForCommitUsesAnImmutableCommit(t *testing.T) {
+	const prefix = "https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/"
+	const suffix = "/scripts/install.sh"
+	commit := "11503eee12e95bac9283e28776b478d9fefadda6"
+	installerURL := InstallerURLForCommit(commit)
+	if !strings.HasPrefix(installerURL, prefix) || !strings.HasSuffix(installerURL, suffix) {
+		t.Fatalf("InstallerURLForCommit = %q, want a pinned Shellgate installer URL", installerURL)
+	}
+	if installerURL != prefix+commit+suffix {
+		t.Fatalf("InstallerURLForCommit = %q, want revision %s", installerURL, commit)
+	}
+	for _, invalid := range []string{"", "alfa", strings.Repeat("a", 39), strings.Repeat("g", 40)} {
+		if got := InstallerURLForCommit(invalid); got != DefaultInstallerURL {
+			t.Errorf("InstallerURLForCommit(%q) = %q, want development fallback %q",
+				invalid, got, DefaultInstallerURL)
+		}
+	}
+}
+
 // The suffix reaches the installer as an argument and may shape a download
 // path, so it is a version grammar rather than free text.
 func TestVersionSuffixIsRestrictedToVersionCharacters(t *testing.T) {
