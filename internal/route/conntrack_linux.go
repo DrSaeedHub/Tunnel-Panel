@@ -9,7 +9,7 @@ import (
 	"github.com/vishvananda/netlink"
 	"golang.org/x/sys/unix"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/i18n"
 )
 
 // NetlinkConntrack reads connection tracking through the netfilter netlink

@@ -8,8 +8,8 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/link"
-	"github.com/sageparadax/Tunnel-Panel/internal/tunnel"
+	"github.com/drs/gre-panel/internal/link"
+	"github.com/drs/gre-panel/internal/tunnel"
 )
 
 type failingListLinks struct {

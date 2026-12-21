@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/exec"
+	"github.com/drs/gre-panel/internal/exec"
 )
 
 // hostTestEnv gates the tests that really install rules.

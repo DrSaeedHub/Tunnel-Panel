@@ -10,7 +10,7 @@
 # deploying here, and the artefact an operator would download is the same
 # object that reaches the hosts — by construction rather than by discipline.
 #
-#   scripts/deploy.sh --version v0.1.1 [--host srva --host srvb]
+#   scripts/deploy.sh --version v0.2.16 [--host srva --host srvb]
 #                     [--publish-only] [--skip-frontend] [--skip-tests]
 set -euo pipefail
 

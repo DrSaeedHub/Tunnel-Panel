@@ -9,8 +9,8 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/model"
 )
 
 // A TCP check across the tunnel.

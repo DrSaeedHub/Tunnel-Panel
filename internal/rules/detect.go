@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/exec"
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/exec"
+	"github.com/drs/gre-panel/internal/i18n"
 )
 
 // Every implementation is checked against the interface at compile time, so a

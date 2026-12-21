@@ -11,8 +11,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/exec"
-	"github.com/sageparadax/Tunnel-Panel/internal/link"
+	"github.com/drs/gre-panel/internal/exec"
+	"github.com/drs/gre-panel/internal/link"
 )
 
 // -update rewrites the golden files. Run `go test ./internal/persist -update`

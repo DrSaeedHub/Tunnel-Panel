@@ -8,8 +8,8 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/exec"
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/exec"
+	"github.com/drs/gre-panel/internal/i18n"
 )
 
 // IPCommand is the LinkManager implemented by running `ip` with `-j` and

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/drs/gre-panel/internal/model"
 )
 
 // The lockout window is the one security.* setting nothing asserted the value

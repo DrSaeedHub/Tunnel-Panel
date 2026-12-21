@@ -18,12 +18,12 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
-	"github.com/sageparadax/Tunnel-Panel/internal/link"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
-	"github.com/sageparadax/Tunnel-Panel/internal/persist"
-	"github.com/sageparadax/Tunnel-Panel/internal/tunnel"
-	"github.com/sageparadax/Tunnel-Panel/internal/validate"
+	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/link"
+	"github.com/drs/gre-panel/internal/model"
+	"github.com/drs/gre-panel/internal/persist"
+	"github.com/drs/gre-panel/internal/tunnel"
+	"github.com/drs/gre-panel/internal/validate"
 )
 
 // Status names, matching the ReconcileStatus lookup table (§6).

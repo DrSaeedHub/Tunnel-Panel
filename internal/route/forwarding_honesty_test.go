@@ -6,9 +6,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
-	"github.com/sageparadax/Tunnel-Panel/internal/rules"
-	"github.com/sageparadax/Tunnel-Panel/internal/validate"
+	"github.com/drs/gre-panel/internal/model"
+	"github.com/drs/gre-panel/internal/rules"
+	"github.com/drs/gre-panel/internal/validate"
 )
 
 func hasWarning(warnings []validate.Warning, code string) (validate.Warning, bool) {

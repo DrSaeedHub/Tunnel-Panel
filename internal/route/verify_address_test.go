@@ -3,7 +3,7 @@ package route
 import (
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/rules"
+	"github.com/drs/gre-panel/internal/rules"
 )
 
 // TestSatisfiedMatchesAnAddressTheKernelSpellsDifferently covers A2A-012:

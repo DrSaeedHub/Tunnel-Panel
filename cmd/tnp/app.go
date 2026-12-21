@@ -22,11 +22,11 @@ import (
 	"os"
 	"strings"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/address"
-	"github.com/sageparadax/Tunnel-Panel/internal/audit"
-	"github.com/sageparadax/Tunnel-Panel/internal/config"
-	"github.com/sageparadax/Tunnel-Panel/internal/db"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/drs/gre-panel/internal/address"
+	"github.com/drs/gre-panel/internal/audit"
+	"github.com/drs/gre-panel/internal/config"
+	"github.com/drs/gre-panel/internal/db"
+	"github.com/drs/gre-panel/internal/model"
 )
 
 // Stamped at link time by scripts/build-release.sh, exactly as the panel is.

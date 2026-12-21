@@ -6,7 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/drs/gre-panel/internal/model"
 )
 
 // The condition this panel is used in more often than not: a path where

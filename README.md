@@ -21,6 +21,15 @@ Every change is previewed before it runs and verified against the kernel after i
 
 <div align="center"><em>Every screenshot here is a live panel, loaded with demonstration data.</em></div>
 
+## Fork and updates
+
+This repository remains a GitHub fork of [Shellgate/Tunnel-Panel](https://github.com/Shellgate/Tunnel-Panel);
+its upstream history can be brought in with GitHub's **Sync fork** or locally with
+`git remote add upstream https://github.com/Shellgate/Tunnel-Panel.git`, `git fetch upstream`,
+and `git merge upstream/main`. Releases and in-panel updates intentionally use
+`sageparadax/Tunnel-Panel`, so changes merged into this fork are what its installers and update
+checks deliver.
+
 ## Install
 
 ```bash
@@ -463,7 +472,7 @@ Requires Go 1.27 and Node 24.
 
 ```bash
 # Everything: frontend, then a static binary per architecture, then SHA256SUMS
-scripts/build-release.sh --version v0.1.0
+scripts/build-release.sh --version v0.2.16
 
 # The frontend on its own — needed once in a fresh checkout, since web/dist is
 # generated rather than committed and the Go build embeds it

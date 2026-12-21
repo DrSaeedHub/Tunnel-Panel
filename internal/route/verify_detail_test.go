@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/rules"
+	"github.com/drs/gre-panel/internal/rules"
 )
 
 // The interface renders a failing verification check by its Detail, and falls

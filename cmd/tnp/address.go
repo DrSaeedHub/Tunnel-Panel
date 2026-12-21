@@ -5,11 +5,11 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/address"
-	"github.com/sageparadax/Tunnel-Panel/internal/config"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
-	"github.com/sageparadax/Tunnel-Panel/internal/rules"
-	"github.com/sageparadax/Tunnel-Panel/internal/safety"
+	"github.com/drs/gre-panel/internal/address"
+	"github.com/drs/gre-panel/internal/config"
+	"github.com/drs/gre-panel/internal/model"
+	"github.com/drs/gre-panel/internal/rules"
+	"github.com/drs/gre-panel/internal/safety"
 )
 
 // How long to wait for the panel to answer at its new address, and how often to

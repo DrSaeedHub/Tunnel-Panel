@@ -8,9 +8,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/address"
-	"github.com/sageparadax/Tunnel-Panel/internal/link"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/drs/gre-panel/internal/address"
+	"github.com/drs/gre-panel/internal/link"
+	"github.com/drs/gre-panel/internal/model"
 )
 
 // TestHealthWorseStatus covers the ranking the overall status is built from and

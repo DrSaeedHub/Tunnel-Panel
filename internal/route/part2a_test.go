@@ -5,8 +5,8 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/rules"
-	"github.com/sageparadax/Tunnel-Panel/internal/sourcelist"
+	"github.com/drs/gre-panel/internal/rules"
+	"github.com/drs/gre-panel/internal/sourcelist"
 )
 
 // TestPreviewRendersTheSharedSourceLists: what the operator reads before

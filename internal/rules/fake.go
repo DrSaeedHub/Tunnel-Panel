@@ -4,8 +4,8 @@ import (
 	"context"
 	"sync"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/audit"
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/audit"
+	"github.com/drs/gre-panel/internal/i18n"
 )
 
 // Fake is an in-memory Backend. It renders exactly what the real backends

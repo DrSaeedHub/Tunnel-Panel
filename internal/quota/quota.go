@@ -27,9 +27,9 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/db"
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/drs/gre-panel/internal/db"
+	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/model"
 )
 
 // Subject names one limited thing. Exactly one of the three shapes is filled:

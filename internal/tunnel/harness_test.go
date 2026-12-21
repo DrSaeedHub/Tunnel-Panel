@@ -12,14 +12,14 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/alloc"
-	"github.com/sageparadax/Tunnel-Panel/internal/db"
-	"github.com/sageparadax/Tunnel-Panel/internal/exec"
-	"github.com/sageparadax/Tunnel-Panel/internal/link"
-	"github.com/sageparadax/Tunnel-Panel/internal/persist"
-	"github.com/sageparadax/Tunnel-Panel/internal/safety"
-	"github.com/sageparadax/Tunnel-Panel/internal/settings"
-	"github.com/sageparadax/Tunnel-Panel/internal/validate"
+	"github.com/drs/gre-panel/internal/alloc"
+	"github.com/drs/gre-panel/internal/db"
+	"github.com/drs/gre-panel/internal/exec"
+	"github.com/drs/gre-panel/internal/link"
+	"github.com/drs/gre-panel/internal/persist"
+	"github.com/drs/gre-panel/internal/safety"
+	"github.com/drs/gre-panel/internal/settings"
+	"github.com/drs/gre-panel/internal/validate"
 )
 
 // The binaries the tests pretend to have. Nothing is ever executed: the fake

@@ -7,8 +7,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/db"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/drs/gre-panel/internal/db"
+	"github.com/drs/gre-panel/internal/model"
 )
 
 // Store persists monitoring history and state changes.

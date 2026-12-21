@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/link"
+	"github.com/drs/gre-panel/internal/link"
 )
 
 // An IPv6 tunnel has no TTL field: the outer header carries a hop limit, and it

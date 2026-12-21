@@ -7,9 +7,9 @@ import (
 	"sort"
 	"sync"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/db"
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/drs/gre-panel/internal/db"
+	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/model"
 )
 
 // ValidationError carries one message per rejected key. The API turns it into a

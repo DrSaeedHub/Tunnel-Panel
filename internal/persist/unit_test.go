@@ -8,9 +8,9 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/config"
-	"github.com/sageparadax/Tunnel-Panel/internal/persist"
-	"github.com/sageparadax/Tunnel-Panel/internal/rules"
+	"github.com/drs/gre-panel/internal/config"
+	"github.com/drs/gre-panel/internal/persist"
+	"github.com/drs/gre-panel/internal/rules"
 )
 
 // The installed unit runs the panel under ProtectSystem=full, which makes /usr,

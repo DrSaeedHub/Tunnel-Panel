@@ -4,7 +4,7 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/drs/gre-panel/internal/model"
 )
 
 // TestInputKeepsTheSourceListsOfTheRule covers CR-019: a copy built from Input

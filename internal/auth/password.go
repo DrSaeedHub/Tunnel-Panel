@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/crypto/argon2"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/i18n"
 )
 
 // MinPasswordLength is the hard floor for a new or changed password.

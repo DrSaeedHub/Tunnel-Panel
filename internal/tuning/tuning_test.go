@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/safety"
+	"github.com/drs/gre-panel/internal/safety"
 )
 
 // newHost builds a fixture filesystem with the kernel parameters a real host

@@ -5,7 +5,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/monitor"
+	"github.com/drs/gre-panel/internal/monitor"
 )
 
 // The tests in this file are the second half of the settings guard. The coarse

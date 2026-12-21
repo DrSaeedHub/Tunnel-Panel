@@ -16,13 +16,13 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/db"
-	"github.com/sageparadax/Tunnel-Panel/internal/exec"
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
-	"github.com/sageparadax/Tunnel-Panel/internal/link"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
-	"github.com/sageparadax/Tunnel-Panel/internal/monitor"
-	"github.com/sageparadax/Tunnel-Panel/internal/tunnel"
+	"github.com/drs/gre-panel/internal/db"
+	"github.com/drs/gre-panel/internal/exec"
+	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/link"
+	"github.com/drs/gre-panel/internal/model"
+	"github.com/drs/gre-panel/internal/monitor"
+	"github.com/drs/gre-panel/internal/tunnel"
 )
 
 // ErrNotFound is returned when no such diagnostic run exists.

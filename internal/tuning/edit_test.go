@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/persist"
+	"github.com/drs/gre-panel/internal/persist"
 )
 
 // managed gives a fixture host a real file to write its parameters to, which is

@@ -11,14 +11,14 @@ import (
 	"sync/atomic"
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/db"
-	"github.com/sageparadax/Tunnel-Panel/internal/exec"
-	"github.com/sageparadax/Tunnel-Panel/internal/link"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
-	"github.com/sageparadax/Tunnel-Panel/internal/persist"
-	"github.com/sageparadax/Tunnel-Panel/internal/rules"
-	"github.com/sageparadax/Tunnel-Panel/internal/safety"
-	"github.com/sageparadax/Tunnel-Panel/internal/validate"
+	"github.com/drs/gre-panel/internal/db"
+	"github.com/drs/gre-panel/internal/exec"
+	"github.com/drs/gre-panel/internal/link"
+	"github.com/drs/gre-panel/internal/model"
+	"github.com/drs/gre-panel/internal/persist"
+	"github.com/drs/gre-panel/internal/rules"
+	"github.com/drs/gre-panel/internal/safety"
+	"github.com/drs/gre-panel/internal/validate"
 )
 
 // fakeKernel stands in for netfilter: it accepts the payloads the real backend

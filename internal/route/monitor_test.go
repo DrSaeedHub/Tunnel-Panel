@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
-	"github.com/sageparadax/Tunnel-Panel/internal/validate"
+	"github.com/drs/gre-panel/internal/model"
+	"github.com/drs/gre-panel/internal/validate"
 )
 
 // scriptedProber answers per address, so a test can have one backend stop

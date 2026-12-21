@@ -11,10 +11,10 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
-	"github.com/sageparadax/Tunnel-Panel/internal/persist"
-	"github.com/sageparadax/Tunnel-Panel/internal/safety"
-	"github.com/sageparadax/Tunnel-Panel/internal/validate"
+	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/persist"
+	"github.com/drs/gre-panel/internal/safety"
+	"github.com/drs/gre-panel/internal/validate"
 )
 
 // The kernel parameters a relay cannot work without, and the two files the

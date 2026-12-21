@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/db"
+	"github.com/drs/gre-panel/internal/db"
 )
 
 // TestInstallKeepsTheReplacedDatabaseAsPrevious is the success path the rollback

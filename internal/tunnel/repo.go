@@ -6,11 +6,11 @@ import (
 	"errors"
 	"strings"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/alloc"
-	"github.com/sageparadax/Tunnel-Panel/internal/db"
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
-	"github.com/sageparadax/Tunnel-Panel/internal/validate"
+	"github.com/drs/gre-panel/internal/alloc"
+	"github.com/drs/gre-panel/internal/db"
+	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/model"
+	"github.com/drs/gre-panel/internal/validate"
 )
 
 // ErrNotFound is returned when no live tunnel or pool has that identifier.

@@ -13,11 +13,11 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/address"
-	"github.com/sageparadax/Tunnel-Panel/internal/audit"
-	"github.com/sageparadax/Tunnel-Panel/internal/config"
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/drs/gre-panel/internal/address"
+	"github.com/drs/gre-panel/internal/audit"
+	"github.com/drs/gre-panel/internal/config"
+	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/model"
 )
 
 // AddressSources records where each half of the running address came from, so

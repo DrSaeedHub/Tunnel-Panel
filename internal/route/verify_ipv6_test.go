@@ -4,9 +4,9 @@ import (
 	"context"
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
-	"github.com/sageparadax/Tunnel-Panel/internal/rules"
-	"github.com/sageparadax/Tunnel-Panel/internal/validate"
+	"github.com/drs/gre-panel/internal/model"
+	"github.com/drs/gre-panel/internal/rules"
+	"github.com/drs/gre-panel/internal/validate"
 )
 
 // noIPv6Backend reports what the wrapped fake can do, except that it cannot

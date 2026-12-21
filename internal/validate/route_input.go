@@ -4,8 +4,8 @@ import (
 	"context"
 	"strings"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
-	"github.com/sageparadax/Tunnel-Panel/internal/rules"
+	"github.com/drs/gre-panel/internal/model"
+	"github.com/drs/gre-panel/internal/rules"
 )
 
 // Port bounds. Zero is not a port an application can be reached on, and a

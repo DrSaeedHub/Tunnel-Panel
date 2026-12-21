@@ -6,10 +6,10 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
-	"github.com/sageparadax/Tunnel-Panel/internal/tuning"
-	"github.com/sageparadax/Tunnel-Panel/internal/validate"
+	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/model"
+	"github.com/drs/gre-panel/internal/tuning"
+	"github.com/drs/gre-panel/internal/validate"
 )
 
 // The kernel parameters a relay's throughput and stability depend on.

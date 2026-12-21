@@ -15,7 +15,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/i18n"
 )
 
 // Reader reads the kernel's files. Root is "/" in production and a fixture

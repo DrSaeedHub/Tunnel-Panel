@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/settings"
+	"github.com/drs/gre-panel/internal/settings"
 )
 
 // TestEverySettingIsReadBySomething is the guard for a whole class of defect:

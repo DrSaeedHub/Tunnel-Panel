@@ -22,7 +22,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/i18n"
 )
 
 // MaxEntries bounds one list. It is high enough for a country's ranges and low

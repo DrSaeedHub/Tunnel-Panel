@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/exec"
+	"github.com/drs/gre-panel/internal/exec"
 )
 
 // The rule this whole feature rests on: a build that did not come from a

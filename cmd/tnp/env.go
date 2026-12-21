@@ -11,7 +11,7 @@ import (
 	"strconv"
 	"strings"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/config"
+	"github.com/drs/gre-panel/internal/config"
 )
 
 // envFile is the panel's systemd environment file, held as the lines it is made of.

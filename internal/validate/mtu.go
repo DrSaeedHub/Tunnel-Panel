@@ -3,8 +3,8 @@ package validate
 import (
 	"context"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
-	"github.com/sageparadax/Tunnel-Panel/internal/link"
+	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/link"
 )
 
 // Encapsulation sizes in bytes (§7.6).

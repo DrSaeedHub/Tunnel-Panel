@@ -4,8 +4,8 @@ import (
 	"context"
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/link"
-	"github.com/sageparadax/Tunnel-Panel/internal/validate"
+	"github.com/drs/gre-panel/internal/link"
+	"github.com/drs/gre-panel/internal/validate"
 )
 
 // A name the panel renders for the operator has to be a name the operator can

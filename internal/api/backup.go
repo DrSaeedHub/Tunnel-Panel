@@ -5,11 +5,11 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/alloc"
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
-	"github.com/sageparadax/Tunnel-Panel/internal/tunnel"
-	"github.com/sageparadax/Tunnel-Panel/internal/validate"
+	"github.com/drs/gre-panel/internal/alloc"
+	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/model"
+	"github.com/drs/gre-panel/internal/tunnel"
+	"github.com/drs/gre-panel/internal/validate"
 )
 
 // BackupVersion is the format version of an exported document. An import

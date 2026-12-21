@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/update"
+	"github.com/drs/gre-panel/internal/update"
 )
 
 // DefaultReleaseBase mirrors the installer's own default. The value the

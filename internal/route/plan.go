@@ -4,10 +4,10 @@ import (
 	"context"
 	"strings"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
-	"github.com/sageparadax/Tunnel-Panel/internal/persist"
-	"github.com/sageparadax/Tunnel-Panel/internal/rules"
-	"github.com/sageparadax/Tunnel-Panel/internal/validate"
+	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/persist"
+	"github.com/drs/gre-panel/internal/rules"
+	"github.com/drs/gre-panel/internal/validate"
 )
 
 // Step kinds. They are stable strings because a plan is serialised into the

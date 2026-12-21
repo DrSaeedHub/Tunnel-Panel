@@ -7,7 +7,7 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/audit"
+	"github.com/drs/gre-panel/internal/audit"
 )
 
 // Fake is an in-memory LinkManager. It changes nothing on the host, which makes

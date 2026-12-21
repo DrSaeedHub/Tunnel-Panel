@@ -21,7 +21,7 @@ import (
 	"strings"
 	"unicode"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/link"
+	"github.com/drs/gre-panel/internal/link"
 )
 
 // OwnershipMarker identifies a file this panel wrote. Its presence is what

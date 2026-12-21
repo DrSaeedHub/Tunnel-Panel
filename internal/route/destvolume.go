@@ -4,7 +4,7 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/drs/gre-panel/internal/model"
 )
 
 // Cumulative per-destination traffic.

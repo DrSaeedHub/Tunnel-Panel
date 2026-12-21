@@ -10,10 +10,10 @@ import (
 
 	"github.com/go-chi/chi/v5"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
-	"github.com/sageparadax/Tunnel-Panel/internal/route"
-	"github.com/sageparadax/Tunnel-Panel/internal/sourcelist"
+	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/model"
+	"github.com/drs/gre-panel/internal/route"
+	"github.com/drs/gre-panel/internal/sourcelist"
 )
 
 // The named address lists a forwarding rule allows traffic from.

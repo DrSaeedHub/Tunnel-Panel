@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/address"
+	"github.com/drs/gre-panel/internal/address"
 )
 
 // statusReport is everything `tnp status --json` answers with.

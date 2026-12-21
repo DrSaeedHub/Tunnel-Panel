@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/config"
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/config"
+	"github.com/drs/gre-panel/internal/i18n"
 )
 
 // DefaultReleaseBase mirrors the installer's own default, and cmd/tnp's copy of

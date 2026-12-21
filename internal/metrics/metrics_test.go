@@ -8,8 +8,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/db"
-	"github.com/sageparadax/Tunnel-Panel/internal/link"
+	"github.com/drs/gre-panel/internal/db"
+	"github.com/drs/gre-panel/internal/link"
 )
 
 // fixtureReader reads the recorded /proc files under testdata, so the parsers

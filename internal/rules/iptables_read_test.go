@@ -6,7 +6,7 @@ import (
 	"strings"
 	"testing"
 
-	panelexec "github.com/sageparadax/Tunnel-Panel/internal/exec"
+	panelexec "github.com/drs/gre-panel/internal/exec"
 )
 
 func readBackBackend(runner *panelexec.FakeRunner) *Iptables {

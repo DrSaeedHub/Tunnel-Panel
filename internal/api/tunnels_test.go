@@ -8,10 +8,10 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/link"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
-	"github.com/sageparadax/Tunnel-Panel/internal/pairing"
-	"github.com/sageparadax/Tunnel-Panel/internal/rules"
+	"github.com/drs/gre-panel/internal/link"
+	"github.com/drs/gre-panel/internal/model"
+	"github.com/drs/gre-panel/internal/pairing"
+	"github.com/drs/gre-panel/internal/rules"
 )
 
 // session sets the panel up and signs in, returning a client that carries the

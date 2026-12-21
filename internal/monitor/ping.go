@@ -8,7 +8,7 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/i18n"
 )
 
 // PingRequest is one on-demand measurement (§13.1).

@@ -11,7 +11,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/backup"
+	"github.com/drs/gre-panel/internal/backup"
 )
 
 // backupLink issues the download link and prints it.

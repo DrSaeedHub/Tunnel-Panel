@@ -4,7 +4,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/rules"
+	"github.com/drs/gre-panel/internal/rules"
 )
 
 func TestConntrackObserveIndexesOverlappingExactAndRangeRules(t *testing.T) {

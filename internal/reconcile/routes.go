@@ -5,10 +5,10 @@ import (
 	"sort"
 	"strings"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
-	"github.com/sageparadax/Tunnel-Panel/internal/route"
-	"github.com/sageparadax/Tunnel-Panel/internal/rules"
+	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/model"
+	"github.com/drs/gre-panel/internal/route"
+	"github.com/drs/gre-panel/internal/rules"
 )
 
 // backendSupportsIPv6 reports whether the backend can carry IPv6 at all. A

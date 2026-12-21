@@ -5,8 +5,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
-	"github.com/sageparadax/Tunnel-Panel/internal/tunnel"
+	"github.com/drs/gre-panel/internal/model"
+	"github.com/drs/gre-panel/internal/tunnel"
 )
 
 // These tests cover the monitor.* settings. The coarse check in internal/api

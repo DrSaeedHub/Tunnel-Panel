@@ -20,11 +20,11 @@ import (
 	"testing"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/address"
-	"github.com/sageparadax/Tunnel-Panel/internal/config"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
-	"github.com/sageparadax/Tunnel-Panel/internal/rules"
-	"github.com/sageparadax/Tunnel-Panel/internal/safety"
+	"github.com/drs/gre-panel/internal/address"
+	"github.com/drs/gre-panel/internal/config"
+	"github.com/drs/gre-panel/internal/model"
+	"github.com/drs/gre-panel/internal/rules"
+	"github.com/drs/gre-panel/internal/safety"
 )
 
 // fakeSockets stands in for the kernel's socket table so the SSH-port refusal

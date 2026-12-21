@@ -3,7 +3,7 @@ package main
 import (
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/update"
+	"github.com/drs/gre-panel/internal/update"
 )
 
 func TestInstallerMigrationPinsTheBuildCommit(t *testing.T) {

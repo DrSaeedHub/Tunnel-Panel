@@ -8,8 +8,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/db"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/drs/gre-panel/internal/db"
+	"github.com/drs/gre-panel/internal/model"
 )
 
 // Errors returned when a refresh token cannot be exchanged (CR-024).

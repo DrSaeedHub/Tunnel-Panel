@@ -5,8 +5,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
-	"github.com/sageparadax/Tunnel-Panel/internal/validate"
+	"github.com/drs/gre-panel/internal/model"
+	"github.com/drs/gre-panel/internal/validate"
 )
 
 // These tests cover the tunnel.* settings that ApplyDefaults and RenderName

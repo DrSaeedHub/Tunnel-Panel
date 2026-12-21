@@ -8,16 +8,16 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/audit"
-	"github.com/sageparadax/Tunnel-Panel/internal/exec"
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
-	"github.com/sageparadax/Tunnel-Panel/internal/lock"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
-	"github.com/sageparadax/Tunnel-Panel/internal/persist"
-	"github.com/sageparadax/Tunnel-Panel/internal/rules"
-	"github.com/sageparadax/Tunnel-Panel/internal/safety"
-	"github.com/sageparadax/Tunnel-Panel/internal/sourcelist"
-	"github.com/sageparadax/Tunnel-Panel/internal/validate"
+	"github.com/drs/gre-panel/internal/audit"
+	"github.com/drs/gre-panel/internal/exec"
+	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/lock"
+	"github.com/drs/gre-panel/internal/model"
+	"github.com/drs/gre-panel/internal/persist"
+	"github.com/drs/gre-panel/internal/rules"
+	"github.com/drs/gre-panel/internal/safety"
+	"github.com/drs/gre-panel/internal/sourcelist"
+	"github.com/drs/gre-panel/internal/validate"
 )
 
 // Settings is the slice of the settings store this package reads.

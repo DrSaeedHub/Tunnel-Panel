@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/db"
-	"github.com/sageparadax/Tunnel-Panel/internal/model"
+	"github.com/drs/gre-panel/internal/db"
+	"github.com/drs/gre-panel/internal/model"
 )
 
 func TestIsSecretField(t *testing.T) {

@@ -5,13 +5,13 @@ import (
 	"net/http"
 	"strings"
 
-	"github.com/sageparadax/Tunnel-Panel/internal/i18n"
-	"github.com/sageparadax/Tunnel-Panel/internal/reconcile"
-	"github.com/sageparadax/Tunnel-Panel/internal/route"
-	"github.com/sageparadax/Tunnel-Panel/internal/rules"
-	"github.com/sageparadax/Tunnel-Panel/internal/safety"
-	"github.com/sageparadax/Tunnel-Panel/internal/tunnel"
-	"github.com/sageparadax/Tunnel-Panel/internal/validate"
+	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/reconcile"
+	"github.com/drs/gre-panel/internal/route"
+	"github.com/drs/gre-panel/internal/rules"
+	"github.com/drs/gre-panel/internal/safety"
+	"github.com/drs/gre-panel/internal/tunnel"
+	"github.com/drs/gre-panel/internal/validate"
 )
 
 // Error codes the tunnel endpoints add to the ones in errors.go. They are part

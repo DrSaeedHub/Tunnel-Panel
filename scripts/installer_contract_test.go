@@ -1,8 +1,8 @@
 package scripts
 
 import (
-	"github.com/sageparadax/Tunnel-Panel/internal/persist"
-	"github.com/sageparadax/Tunnel-Panel/internal/update"
+	"github.com/drs/gre-panel/internal/persist"
+	"github.com/drs/gre-panel/internal/update"
 	"os"
 	"os/exec"
 	"path/filepath"
