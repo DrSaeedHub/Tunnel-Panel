@@ -27,6 +27,8 @@ import {
 export interface SettingsPageDef {
   /** Stable key; appears in the URL as ?section=<key>. */
   key: string
+  /** High-level group in the settings navigation tree. */
+  group: 'network' | 'monitoring' | 'panel' | 'security' | 'other'
   Icon: LucideIcon
   /** i18next key for the page name. */
   labelKey: string
@@ -52,19 +54,19 @@ export interface SettingsPageDef {
  * account) at the end where they are looked for rather than stumbled on.
  */
 const PAGES: SettingsPageDef[] = [
-  { key: 'appearance', Icon: Palette, labelKey: 'settings.category.display', categories: ['display'], extras: ['density'] },
-  { key: 'tunnel', Icon: Network, labelKey: 'settings.category.tunnel', categories: ['tunnel'], extras: [] },
-  { key: 'routes', Icon: Waypoints, labelKey: 'settings.category.routes', categories: ['routes'], extras: ['sourceLists'] },
-  { key: 'monitoring', Icon: Activity, labelKey: 'settings.category.monitor', categories: ['monitor', 'keepalive'], extras: [] },
-  { key: 'addressing', Icon: Layers, labelKey: 'settings.category.addressing', categories: ['addressing'], extras: ['pools'] },
-  { key: 'diagnostics', Icon: Stethoscope, labelKey: 'settings.category.diagnostics', categories: ['diagnostics'], extras: [] },
-  { key: 'metrics', Icon: BarChart3, labelKey: 'settings.category.metrics', categories: ['metrics'], extras: [] },
-  { key: 'security', Icon: Shield, labelKey: 'settings.category.security', categories: ['security'], extras: [] },
-  { key: 'system', Icon: Wrench, labelKey: 'settings.category.system', categories: ['system'], extras: ['tuning'] },
-  { key: 'address', Icon: Globe, labelKey: 'settings.address.title', categories: [], extras: ['address'] },
-  { key: 'database', Icon: Database, labelKey: 'settings.database.title', categories: [], extras: ['database'] },
-  { key: 'account', Icon: KeyRound, labelKey: 'settings.account.title', categories: [], extras: ['account', 'backup'] },
-  { key: 'notifications', Icon: Bell, labelKey: 'settings.category.notifications', categories: ['notifications'], extras: [] },
+  { key: 'tunnel', group: 'network', Icon: Network, labelKey: 'settings.category.tunnel', categories: ['tunnel'], extras: [] },
+  { key: 'routes', group: 'network', Icon: Waypoints, labelKey: 'settings.category.routes', categories: ['routes'], extras: ['sourceLists'] },
+  { key: 'addressing', group: 'network', Icon: Layers, labelKey: 'settings.category.addressing', categories: ['addressing'], extras: ['pools'] },
+  { key: 'monitoring', group: 'monitoring', Icon: Activity, labelKey: 'settings.category.monitor', categories: ['monitor', 'keepalive'], extras: [] },
+  { key: 'diagnostics', group: 'monitoring', Icon: Stethoscope, labelKey: 'settings.category.diagnostics', categories: ['diagnostics'], extras: [] },
+  { key: 'metrics', group: 'monitoring', Icon: BarChart3, labelKey: 'settings.category.metrics', categories: ['metrics'], extras: [] },
+  { key: 'notifications', group: 'monitoring', Icon: Bell, labelKey: 'settings.category.notifications', categories: ['notifications'], extras: [] },
+  { key: 'appearance', group: 'panel', Icon: Palette, labelKey: 'settings.category.display', categories: ['display'], extras: ['density'] },
+  { key: 'system', group: 'panel', Icon: Wrench, labelKey: 'settings.category.system', categories: ['system'], extras: ['tuning'] },
+  { key: 'address', group: 'panel', Icon: Globe, labelKey: 'settings.address.title', categories: [], extras: ['address'] },
+  { key: 'database', group: 'panel', Icon: Database, labelKey: 'settings.database.title', categories: [], extras: ['database'] },
+  { key: 'security', group: 'security', Icon: Shield, labelKey: 'settings.category.security', categories: ['security'], extras: [] },
+  { key: 'account', group: 'security', Icon: KeyRound, labelKey: 'settings.account.title', categories: [], extras: ['account', 'backup'] },
 ]
 
 /**
@@ -78,6 +80,7 @@ export function settingsPages(schemaCategories: string[]): SettingsPageDef[] {
     .filter((category) => !claimed.has(category))
     .map((category) => ({
       key: `category-${category}`,
+      group: 'other' as const,
       Icon: SlidersHorizontal,
       labelKey: `settings.category.${category}`,
       categories: [category],

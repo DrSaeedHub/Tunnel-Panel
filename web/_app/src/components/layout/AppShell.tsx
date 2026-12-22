@@ -457,29 +457,39 @@ function SettingsTree() {
   const current = onSettings
     ? (new URLSearchParams(location.search).get('section') ?? pages[0]?.key)
     : null
+  const groups = [...new Set(pages.map((page) => page.group))]
 
   return (
-    <TreeRail>
-      {pages.map(({ key, Icon, labelKey }) => {
-        const active = current === key
-        return (
-          <RouterLink
-            key={key}
-            to={`/settings?section=${key}`}
-            className={cn(
-              'relative flex h-7 min-w-0 items-center gap-2 rounded-e-full ps-4 pe-2 transition-colors',
-              'before:absolute before:top-1/2 before:h-px before:w-2.5 before:bg-border/80 before:[inset-inline-start:0]',
-              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-              active ? 'font-semibold text-accent' : 'text-muted-foreground hover:bg-surface hover:text-foreground',
-            )}
-            aria-current={active ? 'page' : undefined}
-          >
-            <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate text-xs">{t(labelKey)}</span>
-          </RouterLink>
-        )
-      })}
-    </TreeRail>
+    <div className="space-y-2">
+      {groups.map((group) => (
+        <section key={group} aria-label={t(`settings.group.${group}`)}>
+          <h3 className="px-2 pb-0.5 text-2xs font-semibold tracking-wide text-muted-foreground">
+            {t(`settings.group.${group}`)}
+          </h3>
+          <TreeRail>
+            {pages.filter((page) => page.group === group).map(({ key, Icon, labelKey }) => {
+              const active = current === key
+              return (
+                <RouterLink
+                  key={key}
+                  to={`/settings?section=${key}`}
+                  className={cn(
+                    'relative flex h-7 min-w-0 items-center gap-2 rounded-e-full ps-4 pe-2 transition-colors',
+                    'before:absolute before:top-1/2 before:h-px before:w-2.5 before:bg-border/80 before:[inset-inline-start:0]',
+                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    active ? 'font-semibold text-accent' : 'text-muted-foreground hover:bg-surface hover:text-foreground',
+                  )}
+                  aria-current={active ? 'page' : undefined}
+                >
+                  <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+                  <span className="truncate text-xs">{t(labelKey)}</span>
+                </RouterLink>
+              )
+            })}
+          </TreeRail>
+        </section>
+      ))}
+    </div>
   )
 }
 

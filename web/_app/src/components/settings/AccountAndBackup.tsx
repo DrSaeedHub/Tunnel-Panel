@@ -1,16 +1,15 @@
 import { useRef, useState } from 'react'
 import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
-import { useMutation, useQuery } from '@tanstack/react-query'
+import { useMutation } from '@tanstack/react-query'
 import { Download, Upload } from 'lucide-react'
 
 import { ApiError, api } from '@/lib/api'
 import { apiUrl } from '@/lib/bootstrap'
-import type { AuditResponse, BackupImportAction, User } from '@/lib/types'
+import type { BackupImportAction, User } from '@/lib/types'
 import { useAuth } from '@/providers/AuthProvider'
 import { useToast } from '@/providers/ToastProvider'
-import { usePreferences } from '@/providers/PreferencesProvider'
-import { formatCount, formatDateTime } from '@/lib/format'
+import { LoginActivityCard } from '@/components/auth/LoginActivityCard'
 import { Button } from '../ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card'
 import { Field, Input } from '../ui/form'
@@ -138,82 +137,6 @@ export function AccountSection() {
       </Card>
       <LoginActivityCard />
     </>
-  )
-}
-
-function LoginActivityCard() {
-  const { t } = useTranslation()
-  const { calendar, digits, language } = usePreferences()
-
-  const successQuery = useQuery({
-    queryKey: ['audit', 'login-success'],
-    queryFn: () =>
-      api.get<AuditResponse>('/audit', {
-        query: { action: 'Login', target_type: 'AppUser', limit: 10 },
-      }),
-    staleTime: 30_000,
-  })
-  const failedQuery = useQuery({
-    queryKey: ['audit', 'login-failed'],
-    queryFn: () =>
-      api.get<AuditResponse>('/audit', {
-        query: { action: 'LoginFailed', target_type: 'AppUser', limit: 10 },
-      }),
-    staleTime: 30_000,
-  })
-
-  const entries = [
-    ...(successQuery.data?.entries ?? []),
-    ...(failedQuery.data?.entries ?? []),
-  ].sort((left, right) => right.created_date.localeCompare(left.created_date)).slice(0, 10)
-
-  const failedCount = failedQuery.data?.total ?? 0
-  const successCount = successQuery.data?.total ?? 0
-  const number = (value: number) => formatCount(value, digits, language)
-
-  return (
-    <Card>
-      <CardHeader>
-        <div>
-          <CardTitle>{t('settings.account.loginActivity')}</CardTitle>
-          <p className="mt-0.5 text-xs text-muted-foreground">
-            {t('settings.account.loginActivityHint')}
-          </p>
-        </div>
-      </CardHeader>
-      <CardContent className="space-y-3">
-        <div className="flex flex-wrap gap-2">
-          <Badge tone="ok">{t('settings.account.loginSuccessCount', { count: number(successCount) })}</Badge>
-          <Badge tone={failedCount > 0 ? 'danger' : 'neutral'}>
-            {t('settings.account.loginFailedCount', { count: number(failedCount) })}
-          </Badge>
-        </div>
-        {successQuery.isLoading || failedQuery.isLoading ? (
-          <p className="text-xs text-muted-foreground">{t('states.loading')}</p>
-        ) : successQuery.error || failedQuery.error ? (
-          <p className="text-xs text-danger">{t('settings.account.loginHistoryUnavailable')}</p>
-        ) : entries.length === 0 ? (
-          <p className="text-xs text-muted-foreground">{t('settings.account.noLoginActivity')}</p>
-        ) : (
-          <ul className="divide-y divide-border">
-            {entries.map((entry) => (
-              <li key={entry.audit_log_id} className="flex flex-wrap items-baseline justify-between gap-2 py-2.5 text-xs">
-                <span className="flex items-center gap-2">
-                  <Badge tone={entry.is_success ? 'ok' : 'danger'}>
-                    {entry.is_success ? t('audit.success') : t('audit.failure')}
-                  </Badge>
-                  <span>{entry.is_success ? t('audit.actions.Login') : t('audit.actions.LoginFailed')}</span>
-                  {entry.username ? <span className="text-muted-foreground">{entry.username}</span> : null}
-                </span>
-                <span className="text-2xs text-muted-foreground">
-                  {entry.client_ip} · {formatDateTime(entry.created_date, { locale: language, calendar, digits })}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </CardContent>
-    </Card>
   )
 }
 

@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import { Link as RouterLink, useSearchParams } from 'react-router-dom'
+import { useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, RotateCcw, Save, Search, X } from 'lucide-react'
@@ -11,7 +11,7 @@ import { useToast } from '@/providers/ToastProvider'
 import { usePreferences } from '@/providers/PreferencesProvider'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input } from '@/components/ui/form'
+import { Input, Select } from '@/components/ui/form'
 import { EmptyState, ErrorState, Skeleton, describeError } from '@/components/ui/feedback'
 import { SettingField } from '@/components/settings/SettingField'
 import { TelegramTestButton } from '@/components/settings/TelegramTestButton'
@@ -36,7 +36,7 @@ export default function SettingsPage() {
   const { t } = useTranslation()
   const { toast } = useToast()
   const queryClient = useQueryClient()
-  const [params] = useSearchParams()
+  const [params, setParams] = useSearchParams()
 
   const section = params.get('section') ?? ''
   const [search, setSearch] = useState('')
@@ -111,6 +111,8 @@ export default function SettingsPage() {
   )
   const pages = useMemo(() => settingsPages(categories), [categories])
   const currentPage = pages.find((page) => page.key === section) ?? pages[0]
+  const pageGroups = [...new Set(pages.map((page) => page.group))]
+  const currentGroupPages = pages.filter((page) => page.group === currentPage.group)
   const searching = search.trim().length > 0
   const dirtyCount = Object.keys(draft).length
 
@@ -275,28 +277,39 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      {/* The phone's section switcher; on desktop the sidebar tree does this. */}
-      <nav className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-thin lg:hidden" aria-label={t('settings.title')}>
-        {pages.map(({ key, Icon, labelKey }) => {
-          const active = !searching && currentPage.key === key
-          return (
-            <RouterLink
-              key={key}
-              to={`/settings?section=${key}`}
-              aria-current={active ? 'page' : undefined}
-              className={cn(
-                'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                active
-                  ? 'bg-ink text-ink-foreground shadow-sm'
-                  : 'bg-surface text-muted-foreground shadow-sm hover:text-foreground',
-              )}
-            >
-              <Icon className="size-3.5" aria-hidden="true" />
-              {t(labelKey)}
-            </RouterLink>
-          )
-        })}
-      </nav>
+      {/* A two-step selector replaces the long, easy-to-miss horizontal list on phones. */}
+      {!searching ? (
+        <nav className="grid gap-2 sm:grid-cols-2 lg:hidden" aria-label={t('settings.title')}>
+          <Select
+            value={currentPage.group}
+            onValueChange={(group) => {
+              const first = pages.find((page) => page.group === group)
+              if (!first) return
+              const next = new URLSearchParams(params)
+              next.set('section', first.key)
+              setParams(next)
+            }}
+            aria-label={t('settings.groupLabel')}
+            options={pageGroups.map((group) => ({
+              value: group,
+              label: t(`settings.group.${group}`),
+            }))}
+          />
+          <Select
+            value={currentPage.key}
+            onValueChange={(key) => {
+              const next = new URLSearchParams(params)
+              next.set('section', key)
+              setParams(next)
+            }}
+            aria-label={t('settings.sectionLabel')}
+            options={currentGroupPages.map(({ key, labelKey }) => ({
+              value: key,
+              label: t(labelKey),
+            }))}
+          />
+        </nav>
+      ) : null}
 
       {searching ? (
         !grouped.size ? (

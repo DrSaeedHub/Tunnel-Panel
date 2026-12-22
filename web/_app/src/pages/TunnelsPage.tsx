@@ -7,6 +7,7 @@ import {
   Download,
   Loader2,
   MoreHorizontal,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -586,6 +587,26 @@ function TunnelRow({
         <td className="px-2 py-[var(--row-padding-block)] text-end">
           <div className="flex items-center justify-end gap-1">
             {busy ? <Loader2 className="size-4 animate-spin text-muted-foreground" aria-hidden="true" /> : null}
+            <Button
+              variant="ghost"
+              size="iconSm"
+              disabled={busy}
+              onClick={onEdit}
+              title={t('actions.edit')}
+              aria-label={`${t('actions.edit')} ${tunnelLabel(tunnel)}`}
+            >
+              <Pencil className="size-4" aria-hidden="true" />
+            </Button>
+            <Button
+              variant="dangerOutline"
+              size="iconSm"
+              disabled={busy}
+              onClick={onDelete}
+              title={t('actions.delete')}
+              aria-label={`${t('actions.delete')} ${tunnelLabel(tunnel)}`}
+            >
+              <Trash2 className="size-4" aria-hidden="true" />
+            </Button>
             <Button variant="ghost" size="iconSm" onClick={onToggleExpand} aria-expanded={expanded}
               aria-label={expanded ? t('tunnels.rowCollapse') : t('tunnels.rowExpand')}>
               <ChevronDown
@@ -597,8 +618,6 @@ function TunnelRow({
               tunnel={tunnel}
               busy={busy}
               onAction={onAction}
-              onEdit={onEdit}
-              onDelete={onDelete}
               onPairingCode={onPairingCode}
             />
           </div>
@@ -728,12 +747,30 @@ function TunnelCard({
         </div>
         <div className="flex items-center gap-1">
           {busy ? <Loader2 className="size-4 animate-spin text-muted-foreground" aria-hidden="true" /> : null}
+          <Button
+            variant="ghost"
+            size="iconSm"
+            disabled={busy}
+            onClick={onEdit}
+            title={t('actions.edit')}
+            aria-label={`${t('actions.edit')} ${tunnelLabel(tunnel)}`}
+          >
+            <Pencil className="size-4" aria-hidden="true" />
+          </Button>
+          <Button
+            variant="dangerOutline"
+            size="iconSm"
+            disabled={busy}
+            onClick={onDelete}
+            title={t('actions.delete')}
+            aria-label={`${t('actions.delete')} ${tunnelLabel(tunnel)}`}
+          >
+            <Trash2 className="size-4" aria-hidden="true" />
+          </Button>
           <RowMenu
             tunnel={tunnel}
             busy={busy}
             onAction={onAction}
-            onEdit={onEdit}
-            onDelete={onDelete}
             onPairingCode={onPairingCode}
           />
         </div>
@@ -787,15 +824,11 @@ function RowMenu({
   tunnel,
   busy,
   onAction,
-  onEdit,
-  onDelete,
   onPairingCode,
 }: {
   tunnel: Tunnel
   busy: boolean
   onAction: (action: 'up' | 'down' | 'restart' | 'reapply') => void
-  onEdit: () => void
-  onDelete: () => void
   onPairingCode: () => void
 }) {
   const { t } = useTranslation()
@@ -811,7 +844,6 @@ function RowMenu({
         <DropdownMenuItem asChild>
           <Link to={`/tunnels/${tunnel.tunnel_id}`}>{t('actions.viewDetails')}</Link>
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onEdit}>{t('actions.edit')}</DropdownMenuItem>
         <DropdownMenuSeparator />
         {tunnel.is_enabled ? (
           <DropdownMenuItem onSelect={() => onAction('down')}>{t('actions.disable')}</DropdownMenuItem>
@@ -827,10 +859,6 @@ function RowMenu({
         <DropdownMenuItem onSelect={onPairingCode}>{t('actions.copyPairingCode')}</DropdownMenuItem>
         <DropdownMenuSeparator />
         {/* Destructive, and visibly not the same kind of thing as disable. */}
-        <DropdownMenuItem tone="danger" onSelect={onDelete}>
-          <Trash2 className="size-4" aria-hidden="true" />
-          {t('actions.delete')}
-        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )

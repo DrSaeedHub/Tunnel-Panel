@@ -468,6 +468,15 @@ export default {
     },
     title: 'Настройки',
     search: 'Поиск настроек',
+    groupLabel: 'Группа настроек',
+    sectionLabel: 'Раздел настроек',
+    group: {
+      network: 'Сеть и форвардинг',
+      monitoring: 'Мониторинг и уведомления',
+      panel: 'Панель и система',
+      security: 'Безопасность и учётная запись',
+      other: 'Другие настройки',
+    },
     noMatch: 'Настройки не соответствуют «{{query}}».',
     notifications: {
       testTitle: 'Отправить тестовое сообщение',
@@ -606,10 +615,11 @@ export default {
       usernameChanged: 'Ваше имя пользователя изменено.',
       loginActivity: 'Активность входа',
       loginActivityHint: 'Недавние успешные и неудачные входы через эту панель.',
-      loginSuccessCount: '{{count}} успешных',
-      loginFailedCount: '{{count}} неудачных',
+      loginSuccessCount: '{{formattedCount}} успешных',
+      loginFailedCount: '{{formattedCount}} неудачных',
       noLoginActivity: 'Активность входа пока не записана.',
       loginHistoryUnavailable: 'Не удалось загрузить историю входа.',
+      loginActivityDetails: 'Открыть полную историю учётной записи',
     },
     backup: {
       title: 'Резервная копия',
@@ -1192,6 +1202,13 @@ export default {
   routes: {
     title: 'Пересылка портов',
     subtitle: 'Трафик, приходящий сюда и ретранслируемый в другое место',
+    workspace: {
+      title: 'Рабочая область форвардинга',
+      hint: 'Проверяйте состояние, находите правило и редактируйте или удаляйте его прямо в строке.',
+      healthy: 'Работает',
+      attention: 'Требует внимания',
+      enabled: 'Включено',
+    },
     search: 'Поиск по имени, адресу или порту',
     columns: {
       status: 'Состояние',

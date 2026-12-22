@@ -941,6 +941,15 @@ export default {
     },
     title: 'Settings',
     search: 'Search settings',
+    groupLabel: 'Settings group',
+    sectionLabel: 'Settings section',
+    group: {
+      network: 'Network & forwarding',
+      monitoring: 'Monitoring & alerts',
+      panel: 'Panel & system',
+      security: 'Security & account',
+      other: 'Other settings',
+    },
     noMatch: 'No settings match "{{query}}".',
     notifications: {
       testTitle: 'Send a test message',
@@ -1084,10 +1093,11 @@ export default {
       usernameChanged: 'Your username was changed.',
       loginActivity: 'Login activity',
       loginActivityHint: 'Recent successful and failed sign-ins from this panel.',
-      loginSuccessCount: '{{count}} successful',
-      loginFailedCount: '{{count}} failed',
+      loginSuccessCount: '{{formattedCount}} successful',
+      loginFailedCount: '{{formattedCount}} failed',
       noLoginActivity: 'No sign-in activity has been recorded yet.',
       loginHistoryUnavailable: 'Login history could not be loaded.',
+      loginActivityDetails: 'Open full account history',
     },
     backup: {
       title: 'Backup',
@@ -1305,6 +1315,13 @@ export default {
   routes: {
     title: 'Port forwarding',
     subtitle: 'Traffic arriving here, relayed somewhere else',
+    workspace: {
+      title: 'Forwarding workspace',
+      hint: 'Review live health, find a rule, and edit or remove it directly from its row.',
+      healthy: 'Healthy rules',
+      attention: 'Needs attention',
+      enabled: 'Enabled rules',
+    },
     search: 'Search name, address or port',
     columns: {
       status: 'Status',

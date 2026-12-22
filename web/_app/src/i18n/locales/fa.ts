@@ -928,6 +928,15 @@ export default {
     },
     title: 'تنظیمات',
     search: 'جست‌وجوی تنظیمات',
+    groupLabel: 'گروه تنظیمات',
+    sectionLabel: 'بخش تنظیمات',
+    group: {
+      network: 'شبکه و فورواردینگ',
+      monitoring: 'پایش و اعلان‌ها',
+      panel: 'پنل و سامانه',
+      security: 'امنیت و حساب',
+      other: 'تنظیمات دیگر',
+    },
     noMatch: 'تنظیمی با «{{query}}» پیدا نشد.',
     notifications: {
       testTitle: 'فرستادن پیام آزمایشی',
@@ -1066,10 +1075,11 @@ export default {
       usernameChanged: 'نام کاربری شما تغییر کرد.',
       loginActivity: 'فعالیت ورود',
       loginActivityHint: 'آخرین ورودهای موفق و ناموفق از طریق این پنل.',
-      loginSuccessCount: '{{count}} ورود موفق',
-      loginFailedCount: '{{count}} تلاش ناموفق',
+      loginSuccessCount: '{{formattedCount}} ورود موفق',
+      loginFailedCount: '{{formattedCount}} تلاش ناموفق',
       noLoginActivity: 'هنوز فعالیتی برای ورود ثبت نشده است.',
       loginHistoryUnavailable: 'تاریخچهٔ ورود قابل خواندن نبود.',
+      loginActivityDetails: 'رفتن به تاریخچهٔ کامل حساب',
     },
     backup: {
       title: 'پشتیبان',
@@ -1285,6 +1295,13 @@ export default {
   routes: {
     title: 'فورواردینگ پورت',
     subtitle: 'ترافیکی که به این سرور می‌رسد و به جای دیگری منتقل می‌شود',
+    workspace: {
+      title: 'مرکز مدیریت فورواردینگ',
+      hint: 'سلامت زنده را ببینید، قانون را پیدا کنید و مستقیم از ردیف آن ویرایش یا حذفش کنید.',
+      healthy: 'قانون سالم',
+      attention: 'نیازمند رسیدگی',
+      enabled: 'قانون فعال',
+    },
     search: 'جست‌وجوی نام، نشانی یا پورت',
     columns: {
       status: 'وضعیت',
