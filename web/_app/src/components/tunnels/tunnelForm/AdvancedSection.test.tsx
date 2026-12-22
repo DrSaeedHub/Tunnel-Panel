@@ -33,6 +33,7 @@ function Harness() {
         keyOwners={new Map()}
         persistenceOptions={[]}
         mtuAdvice={undefined}
+        onKeyGenerationError={() => undefined}
       />
     </div>
   )

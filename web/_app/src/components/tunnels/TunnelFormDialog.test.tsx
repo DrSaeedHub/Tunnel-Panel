@@ -262,6 +262,18 @@ describe('the GRE key a new tunnel starts with', () => {
     expect(drawn.size).toBeGreaterThan(45)
   })
 
+  it('creates fresh defaults only for tunnel types that carry GRE keys', () => {
+    const first = defaultsFrom({ 'tunnel.default_type': TunnelType.GRE })
+    const second = defaultsFrom({ 'tunnel.default_type': TunnelType.GRE })
+    expect(first.ikey).toBeGreaterThan(0)
+    expect(first.ikey).toBe(first.okey)
+    expect(second.ikey).not.toBe(first.ikey)
+
+    const ipip = defaultsFrom({ 'tunnel.default_type': TunnelType.IPIP })
+    expect(ipip.ikey).toBeNull()
+    expect(ipip.okey).toBeNull()
+  })
+
   it('never returns zero, which the kernel reads as no key at all', () => {
     for (let i = 0; i < 200; i++) expect(randomGreKey()).not.toBe(0)
   })
@@ -270,19 +282,17 @@ describe('the GRE key a new tunnel starts with', () => {
     // Every value but one is taken, so the only legal answer is that one.
     const used = new Set<number>()
     const free = 4242
-    const original = crypto.getRandomValues.bind(crypto)
     let call = 0
     // The first few draws land on taken keys; the generator has to keep going
     // rather than return one of them or give up.
     vi.spyOn(crypto, 'getRandomValues').mockImplementation(((array: Uint32Array) => {
-      array[0] = call++ < 3 ? 7 : free
+      array[0] = call++ < 3 ? 6 : free - 1
       return array
     }) as never)
     used.add(7)
 
     expect(randomGreKey(used)).toBe(free)
     vi.mocked(crypto.getRandomValues).mockRestore()
-    void original
   })
 
   it('draws an ERSPAN key inside its ten-bit range', () => {
@@ -291,6 +301,21 @@ describe('the GRE key a new tunnel starts with', () => {
       expect(key).toBeGreaterThanOrEqual(1)
       expect(key).toBeLessThanOrEqual(MAX_ERSPAN_KEY)
     }
+  })
+
+  it('does not reuse a key when every value in a range is taken', () => {
+    const used = new Set(Array.from({ length: MAX_ERSPAN_KEY }, (_, index) => index + 1))
+    expect(() => randomGreKey(used, MAX_ERSPAN_KEY)).toThrow(/no unused GRE keys/i)
+  })
+
+  it('does not leave a GRE tunnel keyless when switching from a non-GRE type', () => {
+    const next = resetTypeSpecificFields(
+      form({ tunnel_type_id: TunnelType.IPIP, ikey: null, okey: null }),
+      TunnelType.IP6GRE,
+    )
+
+    expect(next.ikey).toBeGreaterThan(0)
+    expect(next.okey).toBe(next.ikey)
   })
 })
 

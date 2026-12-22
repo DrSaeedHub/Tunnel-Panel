@@ -3,6 +3,9 @@ package i18n
 // Russian: tunnels, monitoring, link and persistence layers, the prober.
 func init() {
 	registerRussian(map[string]string{
+		"generating a random GRE key: %w": "не удалось создать случайный ключ GRE: %w",
+		"no unused GRE keys remain in the supported range": "в поддерживаемом диапазоне не осталось свободных ключей GRE",
+		"could not find an unused random GRE key": "не удалось найти свободный случайный ключ GRE",
 		// internal/tunnel/verify.go
 		"%s: expected %s, found %s": "%s: ожидалось %s, найдено %s",
 		"the interface %s does not exist": "интерфейс %s не существует",

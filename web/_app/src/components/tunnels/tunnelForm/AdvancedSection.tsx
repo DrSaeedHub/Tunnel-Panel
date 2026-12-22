@@ -33,6 +33,7 @@ export function AdvancedSection({
   keyOwners,
   persistenceOptions,
   mtuAdvice,
+  onKeyGenerationError,
 }: {
   form: FormState
   set: FormSet
@@ -44,6 +45,7 @@ export function AdvancedSection({
   keyOwners: Map<number, Tunnel>
   persistenceOptions: Capabilities['persistence']
   mtuAdvice: PreviewResponse['mtu'] | undefined
+  onKeyGenerationError: (error: unknown | null) => void
 }) {
   const { t } = useTranslation()
   const keyOwner = (value: number | null | undefined) =>
@@ -51,7 +53,7 @@ export function AdvancedSection({
   // ERSPAN keeps its session id in ten bits; the other GRE variants use the
   // full 32-bit key.
   const keyMax = maxGreKeyFor(form.tunnel_type_id)
-  const keyPlaceholder = isErspanType(form.tunnel_type_id) ? '0-1023' : '2749365187'
+  const keyPlaceholder = isErspanType(form.tunnel_type_id) ? '1-1023' : '1-4294967295'
 
   return (
     <DisclosurePanel
@@ -101,7 +103,14 @@ export function AdvancedSection({
                         aria-label={t('tunnelForm.randomKey')}
                         title={t('tunnelForm.randomKey')}
                         onClick={() => {
-                          const value = randomGreKey(usedKeys, keyMax)
+                          let value: number
+                          try {
+                            value = randomGreKey(usedKeys, keyMax)
+                          } catch (error) {
+                            onKeyGenerationError(error)
+                            return
+                          }
+                          onKeyGenerationError(null)
                           setForm((current) =>
                             current ? { ...current, ikey: value, okey: value } : current,
                           )

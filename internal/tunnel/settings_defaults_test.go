@@ -2,7 +2,9 @@ package tunnel
 
 import (
 	"context"
+	"fmt"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/drs/gre-panel/internal/model"
@@ -93,31 +95,144 @@ func TestTheDefaultTosFollowsTheSetting(t *testing.T) {
 	}
 }
 
-// The default key is applied to both directions, and only when creating: on an
-// update, no key is a deliberate instruction and putting the default back would
-// silently undo an operator who cleared it.
-func TestTheDefaultKeyFollowsTheSetting(t *testing.T) {
+// New GRE keys are generated per tunnel, never from a shared default.
+func TestNewTunnelGetsAFreshRandomKey(t *testing.T) {
 	h := newHarness(t)
 
-	for _, want := range []int64{4242, 31337} {
-		h.setSetting(t, "tunnel.default_key", want)
-
-		in := h.defaulted(t)
+	first := h.defaulted(t)
+	second := h.defaulted(t)
+	for _, in := range []validate.TunnelInput{first, second} {
 		if in.IKey == nil || in.OKey == nil {
-			t.Fatalf("a request naming no key got no key at all: ikey=%v okey=%v", in.IKey, in.OKey)
+			t.Fatalf("a new GRE tunnel got no key: ikey=%v okey=%v", in.IKey, in.OKey)
 		}
-		if *in.IKey != want || *in.OKey != want {
-			t.Fatalf("keys = (%d, %d), want the configured %d in both directions",
-				*in.IKey, *in.OKey, want)
+		if *in.IKey == 0 || *in.IKey > validate.MaxGreKey || *in.IKey != *in.OKey {
+			t.Fatalf("generated keys = (%v, %v), want one nonzero 32-bit key in both directions",
+				*in.IKey, *in.OKey)
+		}
+	}
+	if *first.IKey == *second.IKey {
+		t.Fatal("two new GRE tunnels received the same key")
+	}
+}
+
+func TestNewTunnelKeyAvoidsSavedTunnelKeys(t *testing.T) {
+	h := newHarness(t)
+	created := h.mustCreate(t, request())
+	next := h.defaulted(t)
+	if next.IKey == nil || next.OKey == nil {
+		t.Fatalf("the next new tunnel got no GRE key: ikey=%v okey=%v", next.IKey, next.OKey)
+	}
+	if *next.IKey == *created.Tunnel.IKey || *next.OKey == *created.Tunnel.OKey {
+		t.Fatalf("new tunnel reused an assigned key: existing (%v, %v), next (%v, %v)",
+			created.Tunnel.IKey, created.Tunnel.OKey, next.IKey, next.OKey)
+	}
+}
+
+func TestConcurrentTunnelCreatesGetDifferentKeys(t *testing.T) {
+	h := newHarness(t)
+	const count = 12
+	type outcome struct {
+		result Result
+		err    error
+	}
+	results := make(chan outcome, count)
+	var wg sync.WaitGroup
+	for i := range count {
+		wg.Add(1)
+		go func(i int) {
+			defer wg.Done()
+			req := request()
+			req.InterfaceName = fmt.Sprintf("gre-a-%d", i+1)
+			req.RemoteEndpoint = fmt.Sprintf("198.51.100.%d", 30+i)
+			req.Addresses = []validate.AddressInput{{
+				Address: fmt.Sprintf("172.17.%d.1", 20+i), PrefixLength: 30,
+				PeerAddress: fmt.Sprintf("172.17.%d.2", 20+i), IsPrimary: true,
+			}}
+			result, err := h.service.Create(context.Background(), req)
+			results <- outcome{result: result, err: err}
+		}(i)
+	}
+	wg.Wait()
+	close(results)
+
+	keys := make(map[int64]bool, count)
+	for out := range results {
+		if out.err != nil {
+			t.Errorf("concurrent tunnel creation failed: %v", out.err)
+			continue
+		}
+		if out.result.Tunnel.IKey == nil || out.result.Tunnel.OKey == nil {
+			t.Errorf("a concurrent tunnel has no keys: (%v, %v)",
+				out.result.Tunnel.IKey, out.result.Tunnel.OKey)
+			continue
+		}
+		key := *out.result.Tunnel.IKey
+		if key != *out.result.Tunnel.OKey {
+			t.Errorf("a concurrent tunnel has asymmetric generated keys: (%d, %d)",
+				key, *out.result.Tunnel.OKey)
+		}
+		if keys[key] {
+			t.Errorf("two concurrent tunnels received key %d", key)
+		}
+		keys[key] = true
+	}
+}
+
+func TestEveryKeyedTunnelTypeGetsAValidRandomKey(t *testing.T) {
+	h := newHarness(t)
+	for _, tc := range []struct {
+		kind   int64
+		maxKey int64
+		ipv6   bool
+	}{
+		{model.TunnelTypeGRE, validate.MaxGreKey, false},
+		{model.TunnelTypeGRETAP, validate.MaxGreKey, false},
+		{model.TunnelTypeIP6GRE, validate.MaxGreKey, true},
+		{model.TunnelTypeIP6GRETAP, validate.MaxGreKey, true},
+		{model.TunnelTypeERSPAN, validate.MaxErspanKey, false},
+	} {
+		in := request().TunnelInput
+		in.TunnelTypeID = tc.kind
+		if tc.ipv6 {
+			in.LocalEndpoint = "2001:db8::1"
+			in.RemoteEndpoint = "2001:db8::2"
+		}
+		if err := h.service.ApplyDefaults(context.Background(), &in); err != nil {
+			t.Fatalf("applying defaults to keyed type %d failed: %v", tc.kind, err)
+		}
+		if in.IKey == nil || in.OKey == nil || *in.IKey < 1 || *in.IKey > tc.maxKey {
+			t.Errorf("type %d keys = (%v, %v), want one key in 1..%d", tc.kind, in.IKey, in.OKey, tc.maxKey)
+			continue
+		}
+		if *in.IKey != *in.OKey {
+			t.Errorf("type %d keys differ: ikey=%d okey=%d", tc.kind, *in.IKey, *in.OKey)
 		}
 	}
 
-	// Null is a real value for this setting: it means create tunnels with no
-	// key. A reader that treated null as "use the shipped default" would put
-	// 2749365187 on every tunnel — the very key the panel warns about sharing.
-	h.setSetting(t, "tunnel.default_key", nil)
-	if in := h.defaulted(t); in.IKey != nil || in.OKey != nil {
-		t.Fatalf("with the default key cleared the tunnel still got keys (%v, %v)", in.IKey, in.OKey)
+	h.setSetting(t, "tunnel.default_type", model.TunnelTypeERSPAN)
+	in := h.defaulted(t)
+	if in.IKey == nil || in.OKey == nil || *in.IKey < 1 || *in.IKey > validate.MaxErspanKey {
+		t.Fatalf("the configured ERSPAN default got keys (%v, %v), want one key in 1..%d",
+			in.IKey, in.OKey, validate.MaxErspanKey)
+	}
+}
+
+func TestTunnelKindsWithoutGreKeysDoNotGetOne(t *testing.T) {
+	h := newHarness(t)
+	for _, kind := range []int64{model.TunnelTypeIPIP, model.TunnelTypeSIT, model.TunnelTypeBareUDP} {
+		in := request().TunnelInput
+		in.TunnelTypeID = kind
+		if kind == model.TunnelTypeBareUDP {
+			port := int64(4789)
+			in.BareUDPPort = &port
+			in.BareUDPEtherType = "0x0800"
+		}
+		if err := h.service.ApplyDefaults(context.Background(), &in); err != nil {
+			t.Fatalf("applying defaults to type %d failed: %v", kind, err)
+		}
+		if in.IKey != nil || in.OKey != nil {
+			t.Errorf("type %d received GRE keys (%v, %v)", kind, in.IKey, in.OKey)
+		}
 	}
 }
 

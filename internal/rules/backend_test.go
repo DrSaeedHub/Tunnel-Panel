@@ -584,6 +584,22 @@ func nftVersion(t *testing.T, argv []string) string {
 	return match[1]
 }
 
+func nftConntrackAvailable(checker nftChecker) (bool, string, error) {
+	probe := `table inet gre_panel_conntrack_probe {
+	chain forward {
+		type filter hook forward priority filter;
+		ct original ip daddr 192.0.2.1 accept
+	}
+}`
+	command := exec.Command(checker.argv[0], append(checker.argv[1:], "-c", "-f", "-")...)
+	command.Stdin = strings.NewReader(probe)
+	out, err := command.CombinedOutput()
+	if err == nil {
+		return true, "", nil
+	}
+	return false, string(out), err
+}
+
 // olderOrEqual compares two dotted versions numerically, because "1.0.10" is
 // newer than "1.0.9" and string order says otherwise.
 func olderOrEqual(a, b string) bool {
@@ -622,6 +638,23 @@ func TestGoldenPayloadsParseOnEveryNft(t *testing.T) {
 			"against (see the constant's documentation)", nftCheckersEnv)
 	}
 
+	var kernelCheckers []nftChecker
+	for _, checker := range checkers {
+		available, output, err := nftConntrackAvailable(checker)
+		if available {
+			kernelCheckers = append(kernelCheckers, checker)
+			continue
+		}
+		if strings.Contains(output, "No such file or directory") && strings.Contains(output, "ct original") {
+			t.Logf("%s cannot validate conntrack expressions because the kernel conntrack support "+
+				"is unavailable; skipping this checker", checker.label)
+			continue
+		}
+		t.Errorf("%s could not validate the conntrack capability probe: %v\n%s",
+			checker.label, err, output)
+	}
+	checkers = kernelCheckers
+
 	for _, checker := range checkers {
 		t.Run(checker.version, func(t *testing.T) {
 			for _, tc := range cases() {
@@ -642,17 +675,27 @@ func TestGoldenPayloadsParseOnEveryNft(t *testing.T) {
 	// file rather than a pipe, and its syntax has been stable across the
 	// releases in question.
 	if os.Geteuid() == 0 {
+		unavailableIptables := map[string]bool{}
 		for _, tc := range cases() {
 			for _, ipt := range []struct{ bin, file string }{
 				{"iptables-restore", tc.name + ".rules"},
 				{"ip6tables-restore", tc.name + ".6rules"},
 			} {
+				if unavailableIptables[ipt.bin] {
+					continue
+				}
 				if _, err := exec.LookPath(ipt.bin); err != nil {
 					continue
 				}
 				out, err := exec.Command(ipt.bin, "--test", "--noflush",
 					filepath.Join("testdata", "iptables", ipt.file)).CombinedOutput()
 				if err != nil {
+					if strings.Contains(string(out), "missing kernel module?") {
+						unavailableIptables[ipt.bin] = true
+						t.Logf("%s cannot validate golden rules because the required kernel modules "+
+							"are unavailable; skipping this checker", ipt.bin)
+						continue
+					}
 					t.Errorf("%s rejected %s: %v\n%s", ipt.bin, tc.name, err, out)
 				}
 			}
@@ -661,6 +704,10 @@ func TestGoldenPayloadsParseOnEveryNft(t *testing.T) {
 
 	// The loud part. Everything above can pass while the panel is broken on
 	// every host the team actually installs it on.
+	if len(checkers) == 0 {
+		t.Log("skipping nft golden validation because no configured checker can validate conntrack expressions")
+		return
+	}
 	oldest := checkers[0].version
 	for _, checker := range checkers[1:] {
 		if olderOrEqual(checker.version, oldest) {

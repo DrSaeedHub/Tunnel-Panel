@@ -25,7 +25,7 @@ func TestCreateAppliesVerifiesAndPersists(t *testing.T) {
 	result := h.mustCreate(t, request())
 
 	// The defaults of §5.3 filled everything in: the name from the template, the
-	// subnet from the first enabled pool, the key, the MTU and the TTL.
+	// subnet from the first enabled pool, a generated key, the MTU and the TTL.
 	rec := result.Tunnel
 	if rec.InterfaceName != "gre-a-1" {
 		t.Fatalf("interface name = %q, want gre-a-1 from the naming template", rec.InterfaceName)
@@ -33,8 +33,8 @@ func TestCreateAppliesVerifiesAndPersists(t *testing.T) {
 	if rec.Mtu != 1472 || rec.Ttl != 255 {
 		t.Fatalf("defaults were not applied: mtu %d, ttl %d", rec.Mtu, rec.Ttl)
 	}
-	if rec.IKey == nil || *rec.IKey != 2749365187 {
-		t.Fatalf("the default key was not applied: %v", rec.IKey)
+	if rec.IKey == nil || *rec.IKey == 0 || *rec.IKey != *rec.OKey {
+		t.Fatalf("a random GRE key was not applied to both directions: ikey=%v okey=%v", rec.IKey, rec.OKey)
 	}
 	if len(rec.Addresses) != 1 || rec.Addresses[0].Address != "172.17.1.1" {
 		t.Fatalf("the address was not allocated: %+v", rec.Addresses)

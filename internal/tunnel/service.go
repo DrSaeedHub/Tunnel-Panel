@@ -12,8 +12,10 @@ package tunnel
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"net/netip"
 	"strings"
 	"sync"
@@ -343,19 +345,22 @@ func (s *Service) ApplyDefaults(ctx context.Context, in *validate.TunnelInput) e
 	if strings.TrimSpace(in.Tos) == "" {
 		in.Tos = s.settings.String("tunnel.default_tos")
 	}
-	// The default key is applied only when creating, and only to the GRE
-	// family: IPIP, SIT and BareUDP have no GRE key, and the default is a full
-	// 32-bit value that exceeds ERSPAN's ten-bit key range. Putting one on
-	// them would make the panel verify a field the kernel cannot carry. On an
-	// update, no key is a deliberate instruction — an operator clearing the keys
-	// means it — and putting the default back would silently undo it.
-	if in.TunnelID == 0 && in.IKey == nil && in.OKey == nil && link.IsGREFamilyKind(in.Kind()) {
-		if key := s.settings.IntPtr("tunnel.default_key"); key != nil {
-			value := *key
-			in.IKey = &value
-			second := *key
-			in.OKey = &second
+	// A new GRE-family tunnel gets its own random key when neither direction
+	// was supplied. Other tunnel kinds do not carry GRE keys, and on update an
+	// absent key is a deliberate instruction to leave it unset.
+	if in.TunnelID == 0 && in.IKey == nil && in.OKey == nil &&
+		(link.IsGREFamilyKind(in.Kind()) || model.IsERSPANTunnelType(in.TunnelTypeID)) {
+		maxKey := uint64(validate.MaxGreKey)
+		if model.IsERSPANTunnelType(in.TunnelTypeID) {
+			maxKey = uint64(validate.MaxErspanKey)
 		}
+		key, err := s.randomUnusedGreKey(ctx, maxKey)
+		if err != nil {
+			return err
+		}
+		in.IKey = &key
+		outboundKey := key
+		in.OKey = &outboundKey
 	}
 
 	if in.AddressPoolID == nil && len(in.Addresses) == 0 {
@@ -430,6 +435,62 @@ func (s *Service) ApplyDefaults(ctx context.Context, in *validate.TunnelInput) e
 		in.InterfaceName = freeName(name, taken)
 	}
 	return nil
+}
+
+// randomUnusedGreKey returns a cryptographically random nonzero key that is
+// not already assigned to another saved tunnel.
+func (s *Service) randomUnusedGreKey(ctx context.Context, max uint64) (int64, error) {
+	used, err := s.usedGreKeys(ctx, max)
+	if err != nil {
+		return 0, err
+	}
+	if uint64(len(used)) >= max {
+		return 0, i18n.Errorf(ctx, "no unused GRE keys remain in the supported range")
+	}
+
+	// ERSPAN has a small, bounded key space. Drawing from the available values
+	// directly avoids a long rejection loop when that range is nearly full.
+	if max <= 65536 {
+		available := make([]uint32, 0, int(max)-len(used))
+		for key := uint32(1); uint64(key) <= max; key++ {
+			if _, exists := used[key]; !exists {
+				available = append(available, key)
+			}
+		}
+		random, err := cryptorand.Int(cryptorand.Reader, big.NewInt(int64(len(available))))
+		if err != nil {
+			return 0, i18n.Errorf(ctx, "generating a random GRE key: %w", err)
+		}
+		return int64(available[random.Int64()]), nil
+	}
+
+	for attempt := 0; attempt < 128; attempt++ {
+		random, err := cryptorand.Int(cryptorand.Reader, new(big.Int).SetUint64(max))
+		if err != nil {
+			return 0, i18n.Errorf(ctx, "generating a random GRE key: %w", err)
+		}
+		key := uint32(random.Uint64() + 1)
+		if _, exists := used[key]; !exists {
+			return int64(key), nil
+		}
+	}
+	return 0, i18n.Errorf(ctx, "could not find an unused random GRE key")
+}
+
+func (s *Service) usedGreKeys(ctx context.Context, max uint64) (map[uint32]struct{}, error) {
+	tunnels, err := s.repo.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	used := make(map[uint32]struct{}, len(tunnels)*2)
+	for _, rec := range tunnels {
+		for _, key := range []*int64{rec.IKey, rec.OKey} {
+			if key != nil && *key > 0 && uint64(*key) <= max {
+				used[uint32(*key)] = struct{}{}
+			}
+		}
+	}
+	return used, nil
 }
 
 // nameSearchLimit bounds the searches below. It is far above any real tunnel
@@ -700,6 +761,34 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 		return Result{}, err
 	}
 	defer release()
+
+	// Defaults are prepared before taking the mutation lock so invalid input
+	// does not queue behind an apply. Recheck generated keys under the lock to
+	// close the small race where concurrent creates chose the same value.
+	if req.IKey == nil && req.OKey == nil &&
+		(link.IsGREFamilyKind(in.Kind()) || model.IsERSPANTunnelType(in.TunnelTypeID)) {
+		maxKey := uint64(validate.MaxGreKey)
+		if model.IsERSPANTunnelType(in.TunnelTypeID) {
+			maxKey = uint64(validate.MaxErspanKey)
+		}
+		used, err := s.usedGreKeys(ctx, maxKey)
+		if err != nil {
+			return Result{}, err
+		}
+		if _, taken := used[uint32(*in.IKey)]; taken {
+			key, err := s.randomUnusedGreKey(ctx, maxKey)
+			if err != nil {
+				return Result{}, err
+			}
+			in.IKey = &key
+			outboundKey := key
+			in.OKey = &outboundKey
+			validation, err = s.validator.Validate(ctx, in)
+			if err != nil {
+				return Result{}, err
+			}
+		}
+	}
 
 	trace := audit.NewTrace()
 	ctx = audit.WithTrace(ctx, trace)

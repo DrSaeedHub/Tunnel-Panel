@@ -168,15 +168,6 @@ var definitions = []Definition{
 		Constraints: Constraints{LookupTable: "TunnelType"},
 	},
 	{
-		Key: "tunnel.default_key", Type: KindInt, Category: CategoryTunnel,
-		Label: i18n.N("Default GRE key"),
-		Description: i18n.N("Default GRE key. Both ends of a tunnel must use the same key. " +
-			"Null creates tunnels with no key. Change this from the shipped default: " +
-			"the script this panel replaces used one key for every one of its users."),
-		Default:     int64(2749365187),
-		Constraints: Constraints{Min: f64(0), Max: f64(4294967295), Nullable: true},
-	},
-	{
 		Key: "tunnel.default_mtu", Type: KindInt, Category: CategoryTunnel, Unit: unitBytes,
 		Label: i18n.N("Default tunnel MTU"),
 		Description: i18n.N("Default tunnel MTU. 1472 is correct for IPv4 GRE with a key over a " +

@@ -57,8 +57,6 @@ func init() {
 		// internal/settings/definition.go: each setting's label and description
 		"Default tunnel type": "نوع پیش‌فرض تونل",
 		"Tunnel technology preselected when creating a tunnel.": "فناوری تونلی که هنگام ساختن تونل از پیش انتخاب شده است.",
-		"Default GRE key": "کلید پیش‌فرض GRE",
-		"Default GRE key. Both ends of a tunnel must use the same key. Null creates tunnels with no key. Change this from the shipped default: the script this panel replaces used one key for every one of its users.": "کلید پیش‌فرض GRE. هر دو سرِ یک تونل باید یک کلید را به کار ببرند. مقدار خالی تونل‌ها را بدون کلید می‌سازد. این را از مقدار پیش‌فرضی که همراه پنل آمده تغییر دهید: اسکریپتی که این پنل جایگزینش شده برای همهٔ کاربرانش یک کلید به کار می‌برد.",
 		"Default tunnel MTU": "MTU پیش‌فرض تونل",
 		"Default tunnel MTU. 1472 is correct for IPv4 GRE with a key over a 1500-byte underlay (20 outer IP + 4 GRE + 4 key = 28 bytes of overhead).": "MTU پیش‌فرض تونل. عدد 1472 برای GRE روی IPv4 با کلید، بر شبکهٔ زیرینی با MTU برابر 1500 بایت درست است (20 بایت IP بیرونی + 4 بایت GRE + 4 بایت کلید = 28 بایت سربار).",
 		"Default outer TTL": "TTL پیش‌فرض بیرونی",
