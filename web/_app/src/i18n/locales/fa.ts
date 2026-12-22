@@ -251,6 +251,26 @@ export default {
     inactive: 'این حساب فعال نیست.',
   },
 
+  smartAdvisor: {
+    title: 'مشاور زندهٔ هوشمند',
+    liveAnalysis: 'در حال تحلیل وضعیت زنده',
+    liveStable: 'زنده و پایدار',
+    waitingBody: 'وضعیت زنده در حال جمع‌آوری است. اگر یک تونل یا قانون فورواردینگ نیاز به توجه داشت، پیشنهادها اینجا نمایش داده می‌شوند.',
+    healthyTitle: 'هیچ مشکل فوری برای تونل یا فورواردینگ دیده نشد',
+    healthyBody: '{{count}} تونل زنده و سالم هستند. پنل همچنان وضعیت اعمال‌شده و فورواردینگ را بررسی می‌کند.',
+    downTitle: '{{count}} تونل قطع است',
+    downBody: 'پیش از تغییر تنظیمات، endpointها و وضعیت اتصال را بررسی کنید.',
+    degradedTitle: '{{count}} تونل افت کیفیت دارد',
+    degradedBody: 'اتلاف بسته، تأخیر و رویدادهای تازهٔ تونل را بررسی کنید.',
+    driftTitle: '{{count}} تونل با پیکربندی ذخیره‌شده اختلاف دارد',
+    driftBody: 'رابط در حال اجرا با پیکربندی ذخیره‌شده تفاوت دارد.',
+    forwardingTitle: 'فورواردینگ هسته خاموش است',
+    forwardingBody: 'قانون‌های فورواردینگ تنظیم شده‌اند، اما forwarding در میزبان فعال نیست.',
+    routeDriftTitle: '{{count}} قانون فورواردینگ نیاز به رسیدگی دارد',
+    routeDriftBody: 'قانون‌های ذخیره‌شده با قانون‌های نصب‌شده یا قابل مشاهده متفاوت‌اند.',
+    open: 'باز کردن',
+  },
+
   update: {
     rollback: {
       title: 'بازگشت به یک نسخه',
@@ -464,6 +484,7 @@ export default {
   tunnels: {
     title: 'تونل‌ها',
     subtitle: 'تونل‌های پیکربندی‌شده روی این سرور',
+    liveFleet: 'فلیت زنده',
     search: 'جست‌وجوی نام، نقطه پایانی یا نشانی',
     columns: {
       status: 'وضعیت',
@@ -1043,6 +1064,12 @@ export default {
       changePassword: 'تغییر گذرواژه',
       changed: 'گذرواژه شما تغییر کرد.',
       usernameChanged: 'نام کاربری شما تغییر کرد.',
+      loginActivity: 'فعالیت ورود',
+      loginActivityHint: 'آخرین ورودهای موفق و ناموفق از طریق این پنل.',
+      loginSuccessCount: '{{count}} ورود موفق',
+      loginFailedCount: '{{count}} تلاش ناموفق',
+      noLoginActivity: 'هنوز فعالیتی برای ورود ثبت نشده است.',
+      loginHistoryUnavailable: 'تاریخچهٔ ورود قابل خواندن نبود.',
     },
     backup: {
       title: 'پشتیبان',

@@ -11,13 +11,14 @@ import { usePreferences } from '@/providers/PreferencesProvider'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/form'
 import { describeError } from '@/components/ui/feedback'
-import { LanguageMenu } from '@/components/layout/LanguageMenu'
+import { languages } from '@/i18n'
+import { cn } from '@/lib/utils'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 
 export default function LoginPage() {
   const { t } = useTranslation()
   const { status, login, sessionExpired, clearExpiry } = useAuth()
-  const { language } = usePreferences()
+  const { language, setLanguage } = usePreferences()
   const navigate = useNavigate()
   const location = useLocation()
 
@@ -56,8 +57,30 @@ export default function LoginPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-background">
-      <div className="flex justify-end p-4">
-        <LanguageMenu />
+      <div className="flex items-center justify-end gap-2 p-4">
+        {languages.map((entry) => (
+          <button
+            key={entry.code}
+            type="button"
+            lang={entry.code}
+            dir={entry.dir}
+            onClick={() => setLanguage(entry.code)}
+            aria-label={`${entry.nativeName}`}
+            aria-pressed={language === entry.code}
+            className={cn(
+              'inline-flex min-h-9 items-center gap-1.5 rounded-full border px-2.5 text-xs font-medium transition-colors',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              language === entry.code
+                ? 'border-ink/20 bg-ink text-ink-foreground shadow-sm'
+                : 'border-border bg-surface text-muted-foreground hover:text-foreground',
+            )}
+          >
+            <span aria-hidden="true" className="text-base leading-none">
+              {entry.code === 'fa' ? '🇮🇷' : entry.code === 'en' ? '🇬🇧' : '🇷🇺'}
+            </span>
+            <span>{entry.nativeName}</span>
+          </button>
+        ))}
       </div>
 
       <div className="flex flex-1 items-start justify-center px-4 pb-16 pt-4 sm:items-center sm:pt-0">

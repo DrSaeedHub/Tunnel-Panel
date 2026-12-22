@@ -36,20 +36,24 @@ type updateMeRequest struct {
 // userResponse is the public view of an operator account. The password hash is
 // not part of it, by construction rather than by omission.
 type userResponse struct {
-	UserID        int64   `json:"user_id"`
-	Username      string  `json:"username"`
-	IsActive      bool    `json:"is_active"`
-	LastLoginDate *string `json:"last_login_date"`
-	CreatedDate   string  `json:"created_date"`
+	UserID           int64   `json:"user_id"`
+	Username         string  `json:"username"`
+	IsActive         bool    `json:"is_active"`
+	LastLoginDate    *string `json:"last_login_date"`
+	FailedLoginCount int     `json:"failed_login_count"`
+	LockedUntilDate  *string `json:"locked_until_date"`
+	CreatedDate      string  `json:"created_date"`
 }
 
 func toUserResponse(u *model.AppUser) userResponse {
 	return userResponse{
-		UserID:        u.UserID,
-		Username:      u.Username,
-		IsActive:      u.IsActive,
-		LastLoginDate: u.LastLoginDate,
-		CreatedDate:   u.CreatedDate,
+		UserID:           u.UserID,
+		Username:         u.Username,
+		IsActive:         u.IsActive,
+		LastLoginDate:    u.LastLoginDate,
+		FailedLoginCount: u.FailedLoginCount,
+		LockedUntilDate:  u.LockedUntilDate,
+		CreatedDate:      u.CreatedDate,
 	}
 }
 

@@ -364,6 +364,8 @@ func (s *Service) recordSuccess(ctx context.Context, user *model.AppUser) error 
 		return i18n.Errorf(ctx, "recording successful login: %w", err)
 	}
 	user.LastLoginDate = &now
+	user.FailedLoginCount = 0
+	user.LockedUntilDate = nil
 	return nil
 }
 

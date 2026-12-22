@@ -52,6 +52,8 @@ export interface User {
   username: string
   is_active: boolean
   last_login_date: string | null
+  failed_login_count: number
+  locked_until_date: string | null
   created_date: string
 }
 
