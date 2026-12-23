@@ -96,8 +96,6 @@ func init() {
 		"Consecutive good probes before a destination that was down is called up again, and put back in the rotation where the rule fails over. Raising it is what stops a flapping backend rebuilding the ruleset every minute.": "Подряд идущих удачных проб, прежде чем бывшее down назначение снова называется up и возвращается в ротацию, где правило переключается. Повышение этого не даёт мигающему бэкенду перестраивать набор правил каждую минуту.",
 		"Count the bytes on each connection": "Считать байты на каждом соединении",
 		"Cross-origin request origins allowed to call the API, for example \"https://panel.example.org\". Empty means same-origin only, which is the right setting unless the frontend is served from somewhere else.": "Кросс-доменные источники, которым разрешено вызывать API, например \"https://panel.example.org\". Пусто означает только тот же источник — правильная настройка, если фронтенд не обслуживается откуда-то ещё.",
-		"Default GRE key": "Ключ GRE по умолчанию",
-		"Default GRE key. Both ends of a tunnel must use the same key. Null creates tunnels with no key. Change this from the shipped default: the script this panel replaces used one key for every one of its users.": "Ключ GRE по умолчанию. Оба конца туннеля должны использовать один ключ. Null создаёт туннели без ключа. Измените с поставляемого по умолчанию: скрипт, который заменяет эта панель, использовал один ключ для каждого своего пользователя.",
 		"Default address pool": "Пул адресов по умолчанию",
 		"Default forwarding protocol": "Протокол пересылки по умолчанию",
 		"Default interval between packets for the on-demand ping.": "Интервал между пакетами по умолчанию для пинга по требованию.",

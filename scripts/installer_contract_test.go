@@ -32,6 +32,30 @@ func readScript(t *testing.T, name string) string {
 	return strings.ReplaceAll(string(body), "\r\n", "\n")
 }
 
+func TestDocumentedScriptsAreExecutable(t *testing.T) {
+	for _, path := range []string{
+		"scripts/build-release.sh",
+		"scripts/check-deployed.sh",
+		"scripts/check-static.sh",
+		"scripts/deploy.sh",
+		"scripts/install-hooks.sh",
+		"scripts/install.sh",
+		"scripts/offline/build_bundle.sh",
+		"scripts/offline/install_offline.sh",
+		"scripts/offline/validate_bundle.sh",
+		"scripts/test-go.sh",
+	} {
+		info, err := os.Stat(filepath.Join("..", path))
+		if err != nil {
+			t.Errorf("stat %s: %v", path, err)
+			continue
+		}
+		if info.Mode().Perm()&0o111 == 0 {
+			t.Errorf("%s is not executable, so its documented direct invocation fails", path)
+		}
+	}
+}
+
 // TestTheDocumentedExitCodesAreTheOnesTheInstallerCanProduce holds the two
 // halves of §3.4's requirement to prove every documented exit code.
 //
@@ -722,15 +746,19 @@ func TestInstallerEnvironmentQuotingPreservesArbitraryPathCharacters(t *testing.
 	}
 }
 
-func TestDeploymentScriptsUseTheShellgateFork(t *testing.T) {
+func TestDeploymentScriptsUseThisFork(t *testing.T) {
 	checkDeployed := readScript(t, "check-deployed.sh")
-	if !strings.Contains(checkDeployed, "https://github.com/Shellgate/Tunnel-Panel/releases/download") {
-		t.Error("the deployed-version check does not read releases from Shellgate/Tunnel-Panel")
+	if !strings.Contains(checkDeployed, "https://github.com/sageparadax/Tunnel-Panel/releases/download") {
+		t.Error("the deployed-version check does not read releases from sageparadax/Tunnel-Panel")
+	}
+
+	installer := readScript(t, "install.sh")
+	if !strings.Contains(installer, "https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/alfa/scripts/install.sh") {
+		t.Error("the installer's bootstrap URL does not point at sageparadax/Tunnel-Panel")
 	}
 
 	deploy := readScript(t, "deploy.sh")
-	if !strings.Contains(deploy, `INSTALLER_COMMIT="$(git rev-parse HEAD)"`) ||
-		!strings.Contains(deploy, `/Tunnel-Panel/$INSTALLER_COMMIT/scripts/install.sh`) {
-		t.Error("the deploy script does not fetch the installer from its exact source commit")
+	if !strings.Contains(deploy, "raw.githubusercontent.com/sageparadax/Tunnel-Panel/alfa/scripts/install.sh") {
+		t.Error("the deploy script does not fetch the installer from the live alfa branch")
 	}
 }

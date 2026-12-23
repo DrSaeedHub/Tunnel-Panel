@@ -197,4 +197,11 @@ describe('the tunnel list rows', () => {
     await screen.findAllByText('gre-b-2')
     expect(rowOrder()).toEqual(['/tunnels/2'])
   })
+
+  it('puts edit and delete actions directly on each tunnel row', async () => {
+    setup(byTunnel([]))
+
+    expect(await screen.findAllByRole('button', { name: 'Edit gre-a-1', hidden: true })).not.toHaveLength(0)
+    expect(screen.getAllByRole('button', { name: 'Delete gre-a-1', hidden: true })).not.toHaveLength(0)
+  })
 })

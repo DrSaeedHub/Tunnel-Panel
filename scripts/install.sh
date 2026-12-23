@@ -53,8 +53,8 @@ readonly RECOMMENDED_PASSWORD_LENGTH=12
 # safe way for --purge-tunnels to decide what is its to remove. Kept identical
 # to persist.OwnershipMarker, which a test asserts.
 readonly PANEL_FILE_MARKER="# gre-panel:managed=1"
-readonly DEFAULT_RELEASE_BASE="https://github.com/Shellgate/Tunnel-Panel/releases/download"
-readonly DEFAULT_INSTALLER_URL="https://raw.githubusercontent.com/Shellgate/Tunnel-Panel/alfa/scripts/install.sh"
+readonly DEFAULT_RELEASE_BASE="https://github.com/sageparadax/Tunnel-Panel/releases/download"
+readonly DEFAULT_INSTALLER_URL="https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/alfa/scripts/install.sh"
 
 # ---------------------------------------------------------------- arguments
 
@@ -950,7 +950,7 @@ step "Installing the systemd unit"
 cat > "$UNIT_PATH" <<UNIT
 [Unit]
 Description=GRE tunnel panel
-Documentation=https://github.com/Shellgate/Tunnel-Panel
+Documentation=https://github.com/sageparadax/Tunnel-Panel
 # The panel binds a port and reads the routing table at startup, so it waits
 # for the network to be configured rather than racing it.
 After=network-online.target

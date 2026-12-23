@@ -250,6 +250,26 @@ export default {
     inactive: 'This account is not active.',
   },
 
+  smartAdvisor: {
+    title: 'Live smart advisor',
+    liveAnalysis: 'Analyzing live state',
+    liveStable: 'Live and stable',
+    waitingBody: 'The live state is being collected. Recommendations will appear here if a tunnel or forwarding rule needs attention.',
+    healthyTitle: 'No urgent tunnel or forwarding issue detected',
+    healthyBody: '{{count}} tunnels are live and healthy. The panel will continue checking drift and forwarding state.',
+    downTitle: '{{count}} tunnels are down',
+    downBody: 'Review the live endpoints and reconnect state before changing configuration.',
+    degradedTitle: '{{count}} tunnels are degraded',
+    degradedBody: 'Check packet loss, latency and recent tunnel events.',
+    driftTitle: '{{count}} tunnels have configuration drift',
+    driftBody: 'The running interface differs from the saved configuration.',
+    forwardingTitle: 'Kernel forwarding is off',
+    forwardingBody: 'Forwarding rules are configured but packet forwarding is not enabled on the host.',
+    routeDriftTitle: '{{count}} forwarding rules need attention',
+    routeDriftBody: 'The saved forwarding rules differ from what is installed or observable.',
+    open: 'Open',
+  },
+
   update: {
     rollback: {
       title: 'Roll back to a version',
@@ -464,6 +484,7 @@ export default {
   tunnels: {
     title: 'Tunnels',
     subtitle: 'Tunnels configured on this server',
+    liveFleet: 'Live fleet',
     search: 'Search name, endpoint or address',
     columns: {
       status: 'Status',
@@ -920,6 +941,15 @@ export default {
     },
     title: 'Settings',
     search: 'Search settings',
+    groupLabel: 'Settings group',
+    sectionLabel: 'Settings section',
+    group: {
+      network: 'Network & forwarding',
+      monitoring: 'Monitoring & alerts',
+      panel: 'Panel & system',
+      security: 'Security & account',
+      other: 'Other settings',
+    },
     noMatch: 'No settings match "{{query}}".',
     notifications: {
       testTitle: 'Send a test message',
@@ -1061,6 +1091,13 @@ export default {
       changePassword: 'Change password',
       changed: 'Your password was changed.',
       usernameChanged: 'Your username was changed.',
+      loginActivity: 'Login activity',
+      loginActivityHint: 'Recent successful and failed sign-ins from this panel.',
+      loginSuccessCount: '{{formattedCount}} successful',
+      loginFailedCount: '{{formattedCount}} failed',
+      noLoginActivity: 'No sign-in activity has been recorded yet.',
+      loginHistoryUnavailable: 'Login history could not be loaded.',
+      loginActivityDetails: 'Open full account history',
     },
     backup: {
       title: 'Backup',
@@ -1278,6 +1315,13 @@ export default {
   routes: {
     title: 'Port forwarding',
     subtitle: 'Traffic arriving here, relayed somewhere else',
+    workspace: {
+      title: 'Forwarding workspace',
+      hint: 'Review live health, find a rule, and edit or remove it directly from its row.',
+      healthy: 'Healthy rules',
+      attention: 'Needs attention',
+      enabled: 'Enabled rules',
+    },
     search: 'Search name, address or port',
     columns: {
       status: 'Status',

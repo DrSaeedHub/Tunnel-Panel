@@ -37,7 +37,6 @@ func newTestStore(t *testing.T) (context.Context, *db.DB, *Store) {
 // a key that is missing and a key that was invented both fail.
 var specifiedKeys = []string{
 	"tunnel.default_type",
-	"tunnel.default_key",
 	"tunnel.default_mtu",
 	"tunnel.default_ttl",
 	"tunnel.default_tos",
@@ -380,7 +379,6 @@ func TestDefaultsMatchTheSpecification(t *testing.T) {
 
 	expectInt := map[string]int64{
 		"tunnel.default_type":                  model.TunnelTypeGRE,
-		"tunnel.default_key":                   2749365187,
 		"tunnel.default_mtu":                   1472,
 		"tunnel.default_ttl":                   255,
 		"tunnel.default_persistence":           model.PersistenceTypeSystemd,
@@ -497,7 +495,6 @@ func TestUpdateSurvivesAReload(t *testing.T) {
 		"tunnel.naming_template":   "tun{number}",
 		"tunnel.side_labels":       map[string]any{"a": "one", "b": "two"},
 		"security.allowed_origins": []any{"https://panel.example.org"},
-		"tunnel.default_key":       nil,
 	}
 	changed, err := store.Update(ctx, updates, nil)
 	if err != nil {
@@ -528,11 +525,6 @@ func TestUpdateSurvivesAReload(t *testing.T) {
 	}
 	if got := reloaded.StringSlice("security.allowed_origins"); !reflect.DeepEqual(got, []string{"https://panel.example.org"}) {
 		t.Errorf("security.allowed_origins = %v after reload, want the configured origin", got)
-	}
-	// A nullable setting explicitly set to null must come back as null, not as
-	// its non-null default.
-	if got := reloaded.IntPtr("tunnel.default_key"); got != nil {
-		t.Errorf("tunnel.default_key = %v after reload, want null", *got)
 	}
 }
 

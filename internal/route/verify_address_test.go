@@ -13,7 +13,7 @@ import (
 func TestSatisfiedMatchesAnAddressTheKernelSpellsDifferently(t *testing.T) {
 	live := rules.Live{Rules: []rules.LiveRule{{
 		RouteRuleID: 1,
-		Role:       rules.RoleForward,
+		Role:        rules.RoleForward,
 		// nftables renders the canonical compressed spelling.
 		Text: "ip6 daddr 2001:db8::1 tcp dport 443 counter accept",
 	}}}
@@ -36,7 +36,7 @@ func TestSatisfiedMatchesAnAddressTheKernelSpellsDifferently(t *testing.T) {
 func TestSatisfiedMatchesAnUncompressedKernelRendering(t *testing.T) {
 	live := rules.Live{Rules: []rules.LiveRule{{
 		RouteRuleID: 1,
-		Role:       rules.RoleForward,
+		Role:        rules.RoleForward,
 		// ip6tables renders without :: compression.
 		Text: "2001:db8:0:0:0:0:0:2 tcp dport 443 accept",
 	}}}
@@ -58,8 +58,8 @@ func TestSatisfiedMatchesAnUncompressedKernelRendering(t *testing.T) {
 func TestSatisfiedStillNeedsEveryToken(t *testing.T) {
 	live := rules.Live{Rules: []rules.LiveRule{{
 		RouteRuleID: 1,
-		Role:       rules.RoleForward,
-		Text:       "ip6 daddr 2001:db8::1 tcp dport 443 drop",
+		Role:        rules.RoleForward,
+		Text:        "ip6 daddr 2001:db8::1 tcp dport 443 drop",
 	}}}
 
 	want := expectation{

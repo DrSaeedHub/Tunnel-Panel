@@ -9,6 +9,7 @@ import { apiUrl } from '@/lib/bootstrap'
 import type { BackupImportAction, User } from '@/lib/types'
 import { useAuth } from '@/providers/AuthProvider'
 import { useToast } from '@/providers/ToastProvider'
+import { LoginActivityCard } from '@/components/auth/LoginActivityCard'
 import { Button } from '../ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card'
 import { Field, Input } from '../ui/form'
@@ -57,11 +58,12 @@ export function AccountSection() {
   })
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t('settings.account.title')}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
+    <>
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('settings.account.title')}</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t('settings.account.username')} error={errors['username']}>
             {(props) => (
@@ -131,8 +133,10 @@ export function AccountSection() {
         >
           {t('actions.saveChanges')}
         </Button>
-      </CardContent>
-    </Card>
+        </CardContent>
+      </Card>
+      <LoginActivityCard />
+    </>
   )
 }
 

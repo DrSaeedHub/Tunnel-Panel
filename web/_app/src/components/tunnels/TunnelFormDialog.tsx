@@ -159,8 +159,12 @@ export function TunnelFormDialog({
       setForm({ ...blankOverrides(), ...initial })
       setManualAddressing(initial.address_pool_id === null && (initial.addresses ?? []).length > 0)
     } else if (settingsQuery.isSuccess) {
-      setForm(defaultsFrom(settings, usedKeys))
-      setManualAddressing(false)
+      try {
+        setForm(defaultsFrom(settings, usedKeys))
+        setManualAddressing(false)
+      } catch (error) {
+        setSubmitError(describeError(error, t).message)
+      }
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, tunnel, initial, settingsQuery.isSuccess])
@@ -293,7 +297,11 @@ export function TunnelFormDialog({
             <DialogTitle>{tunnel ? t('tunnelForm.editTitle', { name: tunnelLabel(tunnel) }) : t('tunnelForm.createTitle')}</DialogTitle>
           </DialogHeader>
           <DialogBody>
-            <p className="text-sm text-muted-foreground">{t('states.loading')}</p>
+            {submitError ? (
+              <p role="alert" className="text-sm text-danger">{submitError}</p>
+            ) : (
+              <p className="text-sm text-muted-foreground">{t('states.loading')}</p>
+            )}
           </DialogBody>
         </DialogContent>
       </Dialog>
@@ -402,13 +410,14 @@ export function TunnelFormDialog({
                   <Select
                     id={props.id}
                     value={String(form.tunnel_type_id)}
-                    onValueChange={(value) =>
-                      setForm((current) =>
-                        current
-                          ? resetTypeSpecificFields(current, Number(value), usedKeys)
-                          : current,
-                      )
-                    }
+                    onValueChange={(value) => {
+                      try {
+                        setForm(resetTypeSpecificFields(form, Number(value), usedKeys))
+                        setSubmitError(null)
+                      } catch (error) {
+                        setSubmitError(describeError(error, t).message)
+                      }
+                    }}
                     // Driven by the backend lookup: more tunnel types are
                     // coming, and none of them should need a frontend change.
                     options={
@@ -450,6 +459,9 @@ export function TunnelFormDialog({
             keyOwners={keyOwners}
             persistenceOptions={persistenceOptions}
             mtuAdvice={mtuAdvice}
+            onKeyGenerationError={(error) =>
+              setSubmitError(error === null ? null : describeError(error, t).message)
+            }
           />
 
           {/*

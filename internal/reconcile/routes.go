@@ -256,7 +256,7 @@ func (s *Service) classifyRoutes(ctx context.Context, records []route.Record, li
 
 		default:
 			ipv6 := backendSupportsIPv6(s.ruleBackend)
-		if diffs := missingRuleDiffs(ctx, rec, live, ipv6); len(diffs) > 0 {
+			if diffs := missingRuleDiffs(ctx, rec, live, ipv6); len(diffs) > 0 {
 				item.ReconcileStatusID = model.ReconcileStatusDrifted
 				item.Status = StatusDrifted
 				item.Diffs = diffs

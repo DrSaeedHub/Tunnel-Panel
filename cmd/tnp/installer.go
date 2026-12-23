@@ -17,10 +17,9 @@ import (
 // DefaultReleaseBase mirrors the installer's own default. The value the
 // installation was actually created with is recorded in cli.env and wins over
 // this; a test pins the two literals together.
-const DefaultReleaseBase = "https://github.com/Shellgate/Tunnel-Panel/releases/download"
+const DefaultReleaseBase = "https://github.com/sageparadax/Tunnel-Panel/releases/download"
 
-// DefaultInstallerURL is the bootstrap URL for an un-stamped development
-// build. Release builds pin the installer to their embedded source commit.
+// DefaultInstallerURL tracks the fork's live default branch in every build.
 const DefaultInstallerURL = update.DefaultInstallerURL
 
 // installerConfig is what the installer left behind about itself, so that
@@ -42,12 +41,26 @@ func isLocalReleaseBase(base string) bool {
 	return strings.HasPrefix(base, "file://") || strings.HasPrefix(base, "/")
 }
 
-func defaultInstallerURL() string {
-	return update.InstallerURLForCommit(commit)
+func isPinnedForkInstallerURL(raw string) bool {
+	const prefix = "https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/"
+	const suffix = "/scripts/install.sh"
+	if !strings.HasPrefix(raw, prefix) || !strings.HasSuffix(raw, suffix) {
+		return false
+	}
+	revision := strings.TrimSuffix(strings.TrimPrefix(raw, prefix), suffix)
+	if len(revision) != 40 {
+		return false
+	}
+	for _, char := range revision {
+		if !strings.ContainsRune("0123456789abcdef", char) {
+			return false
+		}
+	}
+	return true
 }
 
 func readInstallerConfig() installerConfig {
-	out := installerConfig{ReleaseBase: DefaultReleaseBase, InstallerURL: defaultInstallerURL()}
+	out := installerConfig{ReleaseBase: DefaultReleaseBase, InstallerURL: DefaultInstallerURL}
 	file, err := loadEnvFile(cliEnvFile)
 	if err != nil {
 		return out
@@ -66,9 +79,11 @@ func readInstallerConfig() installerConfig {
 
 func migrateInstallerConfig(out installerConfig) installerConfig {
 	releaseBase := update.NormalizeReleaseBase(out.ReleaseBase)
-	if releaseBase != out.ReleaseBase || out.InstallerURL == update.DefaultInstallerURL {
+	if releaseBase != out.ReleaseBase ||
+		out.InstallerURL == update.DefaultInstallerURL ||
+		isPinnedForkInstallerURL(out.InstallerURL) {
 		out.ReleaseBase = releaseBase
-		out.InstallerURL = defaultInstallerURL()
+		out.InstallerURL = DefaultInstallerURL
 	}
 	return out
 }
@@ -202,7 +217,7 @@ func (a *app) update(ctx context.Context, wantVersion string) error {
 		// actually serve something newer.
 		a.sayf("This installation came from an offline bundle at %s, which cannot serve a newer version; checking %s instead.",
 			releaseBase, DefaultReleaseBase)
-		releaseBase, installerURL = DefaultReleaseBase, defaultInstallerURL()
+		releaseBase, installerURL = DefaultReleaseBase, DefaultInstallerURL
 	}
 
 	script, cleanup, err := a.installerScriptFrom(ctx, true, installerURL)

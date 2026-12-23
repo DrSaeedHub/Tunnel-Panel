@@ -7,6 +7,7 @@ import {
   Download,
   Loader2,
   MoreHorizontal,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -28,7 +29,7 @@ import {
   type TunnelResponse,
   type QuotaStatus,
 } from '@/lib/types'
-import { formatMs, formatPercent, hasDisplayName, tunnelLabel } from '@/lib/format'
+import { formatCount, formatMs, formatPercent, hasDisplayName, tunnelLabel } from '@/lib/format'
 import { usePreferences } from '@/providers/PreferencesProvider'
 import { useTunnelActions } from '@/hooks/useTunnelActions'
 import type { useMonitorSummary } from '@/hooks/useMonitorSummary'
@@ -57,6 +58,7 @@ type SortKey = 'name' | 'status' | 'type' | 'side'
 
 export default function TunnelsPage() {
   const { t } = useTranslation()
+  const { digits, language } = usePreferences()
   const monitor = useOutletContext<MonitorContext>()
   const actions = useTunnelActions()
 
@@ -169,6 +171,34 @@ export default function TunnelsPage() {
 
   return (
     <div className="space-y-4">
+      <div className="flex flex-wrap items-center gap-2 rounded-xl border border-border/60 bg-surface px-3 py-2 text-xs">
+        <span className="me-1 inline-flex items-center gap-1.5 font-medium">
+          <span className="size-2 rounded-full bg-ok shadow-[0_0_0_3px_hsl(var(--ok)/0.12)]" aria-hidden="true" />
+          {t('tunnels.liveFleet')}
+        </span>
+        {[
+          { status: 'Up', count: monitor.counts?.up ?? 0, tone: 'ok' },
+          { status: 'Degraded', count: monitor.counts?.degraded ?? 0, tone: 'warn' },
+          { status: 'Down', count: monitor.counts?.down ?? 0, tone: 'danger' },
+        ].map(({ status, count, tone }) => (
+          <Link
+            key={status}
+            to={`/tunnels?status=${status}`}
+            className={cn(
+              'inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 transition-colors',
+              tone === 'ok' && 'bg-ok-muted text-ok',
+              tone === 'warn' && 'bg-warn-muted text-warn',
+              tone === 'danger' && 'bg-danger-muted text-danger',
+            )}
+          >
+            {t(`monitor.state.${status}`)}
+            <span className="font-semibold tabular">
+              {formatCount(count, digits, language)}
+            </span>
+          </Link>
+        ))}
+      </div>
+
       <div className="flex flex-wrap items-center gap-2">
         <div className="relative min-w-0 flex-1 sm:max-w-xs">
           <Search
@@ -557,6 +587,26 @@ function TunnelRow({
         <td className="px-2 py-[var(--row-padding-block)] text-end">
           <div className="flex items-center justify-end gap-1">
             {busy ? <Loader2 className="size-4 animate-spin text-muted-foreground" aria-hidden="true" /> : null}
+            <Button
+              variant="ghost"
+              size="iconSm"
+              disabled={busy}
+              onClick={onEdit}
+              title={t('actions.edit')}
+              aria-label={`${t('actions.edit')} ${tunnelLabel(tunnel)}`}
+            >
+              <Pencil className="size-4" aria-hidden="true" />
+            </Button>
+            <Button
+              variant="dangerOutline"
+              size="iconSm"
+              disabled={busy}
+              onClick={onDelete}
+              title={t('actions.delete')}
+              aria-label={`${t('actions.delete')} ${tunnelLabel(tunnel)}`}
+            >
+              <Trash2 className="size-4" aria-hidden="true" />
+            </Button>
             <Button variant="ghost" size="iconSm" onClick={onToggleExpand} aria-expanded={expanded}
               aria-label={expanded ? t('tunnels.rowCollapse') : t('tunnels.rowExpand')}>
               <ChevronDown
@@ -568,8 +618,6 @@ function TunnelRow({
               tunnel={tunnel}
               busy={busy}
               onAction={onAction}
-              onEdit={onEdit}
-              onDelete={onDelete}
               onPairingCode={onPairingCode}
             />
           </div>
@@ -699,12 +747,30 @@ function TunnelCard({
         </div>
         <div className="flex items-center gap-1">
           {busy ? <Loader2 className="size-4 animate-spin text-muted-foreground" aria-hidden="true" /> : null}
+          <Button
+            variant="ghost"
+            size="iconSm"
+            disabled={busy}
+            onClick={onEdit}
+            title={t('actions.edit')}
+            aria-label={`${t('actions.edit')} ${tunnelLabel(tunnel)}`}
+          >
+            <Pencil className="size-4" aria-hidden="true" />
+          </Button>
+          <Button
+            variant="dangerOutline"
+            size="iconSm"
+            disabled={busy}
+            onClick={onDelete}
+            title={t('actions.delete')}
+            aria-label={`${t('actions.delete')} ${tunnelLabel(tunnel)}`}
+          >
+            <Trash2 className="size-4" aria-hidden="true" />
+          </Button>
           <RowMenu
             tunnel={tunnel}
             busy={busy}
             onAction={onAction}
-            onEdit={onEdit}
-            onDelete={onDelete}
             onPairingCode={onPairingCode}
           />
         </div>
@@ -758,15 +824,11 @@ function RowMenu({
   tunnel,
   busy,
   onAction,
-  onEdit,
-  onDelete,
   onPairingCode,
 }: {
   tunnel: Tunnel
   busy: boolean
   onAction: (action: 'up' | 'down' | 'restart' | 'reapply') => void
-  onEdit: () => void
-  onDelete: () => void
   onPairingCode: () => void
 }) {
   const { t } = useTranslation()
@@ -782,7 +844,6 @@ function RowMenu({
         <DropdownMenuItem asChild>
           <Link to={`/tunnels/${tunnel.tunnel_id}`}>{t('actions.viewDetails')}</Link>
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onEdit}>{t('actions.edit')}</DropdownMenuItem>
         <DropdownMenuSeparator />
         {tunnel.is_enabled ? (
           <DropdownMenuItem onSelect={() => onAction('down')}>{t('actions.disable')}</DropdownMenuItem>
@@ -798,10 +859,6 @@ function RowMenu({
         <DropdownMenuItem onSelect={onPairingCode}>{t('actions.copyPairingCode')}</DropdownMenuItem>
         <DropdownMenuSeparator />
         {/* Destructive, and visibly not the same kind of thing as disable. */}
-        <DropdownMenuItem tone="danger" onSelect={onDelete}>
-          <Trash2 className="size-4" aria-hidden="true" />
-          {t('actions.delete')}
-        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )

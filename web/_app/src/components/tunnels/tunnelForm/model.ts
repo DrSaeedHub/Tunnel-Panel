@@ -151,6 +151,10 @@ export function resetTypeSpecificFields(
       next.ikey = key
       next.okey = key
     }
+  } else if (carriesGreKey(typeID) && (next.ikey === null || next.okey === null)) {
+    const key = randomGreKey(used)
+    next.ikey = key
+    next.okey = key
   }
   return next
 }
@@ -362,15 +366,44 @@ export function toPatch(form: FormState, manual: boolean): Record<string, unknow
   return patch
 }
 
-export function randomGreKey(used: Set<number> = new Set(), max?: number): number {
+function secureRandomBelow(maxExclusive: number): number {
   const buffer = new Uint32Array(1)
-  // ERSPAN's session id is ten bits; other GRE variants take the full 32-bit
-  // space. Zero is never drawn: it reads as "no key".
-  const limit = max !== undefined && max < MAX_GRE_KEY ? max : null
-  for (let attempt = 0; attempt < 32; attempt++) {
+  const range = 0x100000000
+  const limit = Math.floor(range / maxExclusive) * maxExclusive
+  for (let attempt = 0; attempt < 128; attempt++) {
     crypto.getRandomValues(buffer)
-    const value = limit === null ? (buffer[0] === 0 ? 1 : buffer[0]) : (buffer[0] % limit) + 1
-    if (!used.has(value)) return value
+    if (buffer[0] < limit) return buffer[0] % maxExclusive
   }
-  return limit === null ? buffer[0] || 1 : 1
+  throw new Error('Unable to generate a secure random GRE key')
+}
+
+export function randomGreKey(used: Set<number> = new Set(), max = MAX_GRE_KEY): number {
+  if (!Number.isSafeInteger(max) || max < 1 || max > MAX_GRE_KEY) {
+    throw new RangeError(`GRE key limit must be between 1 and ${MAX_GRE_KEY}`)
+  }
+
+  let usedCount = 0
+  for (const key of used) {
+    if (Number.isInteger(key) && key >= 1 && key <= max) usedCount++
+  }
+  if (usedCount >= max) throw new Error('No unused GRE keys remain in the supported range')
+
+  // Zero means "no key" in the kernel. Rejection sampling keeps the remaining
+  // values uniformly distributed, including ERSPAN's smaller key range.
+  for (let attempt = 0; attempt < 128; attempt++) {
+    const key = secureRandomBelow(max) + 1
+    if (!used.has(key)) return key
+  }
+
+  // ERSPAN has only 1023 usable values. If most are already taken, choose
+  // uniformly from the remaining values instead of returning a collision.
+  if (max <= 65536) {
+    const available: number[] = []
+    for (let key = 1; key <= max; key++) {
+      if (!used.has(key)) available.push(key)
+    }
+    if (available.length === 0) throw new Error('No unused GRE keys remain in the supported range')
+    return available[secureRandomBelow(available.length)]
+  }
+  throw new Error('Unable to find an unused GRE key after secure random draws')
 }

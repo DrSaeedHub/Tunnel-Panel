@@ -129,24 +129,24 @@ type Item struct {
 
 // Observed is the live state of an interface, reduced to what the report shows.
 type Observed struct {
-	Kind           string   `json:"kind"`
-	Mtu            int      `json:"mtu"`
-	OperState      string   `json:"oper_state"`
-	IsUp           bool     `json:"is_up"`
-	IsLowerUp      bool     `json:"is_lower_up"`
-	LocalEndpoint  string   `json:"local_endpoint,omitempty"`
-	RemoteEndpoint string   `json:"remote_endpoint,omitempty"`
-	Ttl            int      `json:"ttl,omitempty"`
-	IKey           *int64   `json:"ikey,omitempty"`
-	OKey           *int64   `json:"okey,omitempty"`
-	ErspanVersion    *int64 `json:"erspan_version,omitempty"`
-	ErspanIndex      *int64 `json:"erspan_index,omitempty"`
-	ErspanDirection  string `json:"erspan_direction,omitempty"`
-	ErspanHardwareID *int64 `json:"erspan_hardware_id,omitempty"`
-	BareUDPPort      *int64 `json:"bareudp_port,omitempty"`
-	BareUDPSrcPort   *int64 `json:"bareudp_src_port,omitempty"`
-	BareUDPEtherType string `json:"bareudp_ethertype,omitempty"`
-	Addresses      []string `json:"addresses,omitempty"`
+	Kind             string   `json:"kind"`
+	Mtu              int      `json:"mtu"`
+	OperState        string   `json:"oper_state"`
+	IsUp             bool     `json:"is_up"`
+	IsLowerUp        bool     `json:"is_lower_up"`
+	LocalEndpoint    string   `json:"local_endpoint,omitempty"`
+	RemoteEndpoint   string   `json:"remote_endpoint,omitempty"`
+	Ttl              int      `json:"ttl,omitempty"`
+	IKey             *int64   `json:"ikey,omitempty"`
+	OKey             *int64   `json:"okey,omitempty"`
+	ErspanVersion    *int64   `json:"erspan_version,omitempty"`
+	ErspanIndex      *int64   `json:"erspan_index,omitempty"`
+	ErspanDirection  string   `json:"erspan_direction,omitempty"`
+	ErspanHardwareID *int64   `json:"erspan_hardware_id,omitempty"`
+	BareUDPPort      *int64   `json:"bareudp_port,omitempty"`
+	BareUDPSrcPort   *int64   `json:"bareudp_src_port,omitempty"`
+	BareUDPEtherType string   `json:"bareudp_ethertype,omitempty"`
+	Addresses        []string `json:"addresses,omitempty"`
 }
 
 // Report is the whole comparison.

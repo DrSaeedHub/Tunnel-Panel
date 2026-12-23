@@ -22,6 +22,7 @@ import { CertificateExpiryCard } from '@/components/dashboard/CertificateExpiryC
 import { CpuCard, DiskCard, MemoryCard, SwapCard } from '@/components/dashboard/ResourceCards'
 import { TrafficCard } from '@/components/dashboard/TrafficCard'
 import { RoutesStrip } from '@/components/dashboard/RoutesStrip'
+import { SmartAdvisorCard } from '@/components/dashboard/SmartAdvisorCard'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 
 type MonitorContext = ReturnType<typeof useMonitorSummary>
@@ -75,6 +76,7 @@ export default function DashboardPage() {
       {/* Absent unless something actually disagrees, so it means something
           when it appears. The machine itself always leads. */}
       <CertificateExpiryCard />
+      <SmartAdvisorCard monitor={monitor} />
       <AttentionCard />
 
       {metrics.isLoading || !metrics.latest ? (

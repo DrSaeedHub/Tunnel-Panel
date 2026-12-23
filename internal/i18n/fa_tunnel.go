@@ -17,6 +17,9 @@ func init() {
 		"%s: protocol error":      "%s: خطای پروتکل",
 		"%s: interface not found": "%s: رابط پیدا نشد",
 		"%s: %w":                  "%s: خطا: %w",
+		"generating a random GRE key: %w": "ساخت کلید تصادفی GRE ناموفق بود: %w",
+		"no unused GRE keys remain in the supported range": "هیچ کلید GRE استفاده‌نشده‌ای در بازهٔ پشتیبانی‌شده باقی نمانده است",
+		"could not find an unused random GRE key": "کلید تصادفی GRE استفاده‌نشده‌ای پیدا نشد",
 		"%w: the netlink library does not carry tunnel keys for %s":           "%w: کتابخانهٔ netlink کلیدهای تونل %s را نگه نمی‌دارد",
 		"%w: the netlink library cannot decode the attributes of a %s tunnel": "%w: کتابخانهٔ netlink نمی‌تواند ویژگی‌های تونل %s را رمزگشایی کند",
 		// internal/tunnel/verify.go

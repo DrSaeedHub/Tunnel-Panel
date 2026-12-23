@@ -290,6 +290,15 @@ func parseCreate(argv []string) (link.TunnelSpec, error) {
 		case "tos":
 			i++
 			spec.Tos = argv[i]
+		case "key":
+			i++
+			n, err := strconv.ParseUint(argv[i], 10, 32)
+			if err != nil {
+				return spec, err
+			}
+			value := uint32(n)
+			spec.IKey = &value
+			spec.OKey = &value
 		case "ikey", "okey":
 			key := argv[i]
 			i++

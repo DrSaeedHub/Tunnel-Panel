@@ -10,6 +10,7 @@ import {
   GripVertical,
   Loader2,
   MoreHorizontal,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -62,6 +63,7 @@ import { RouteFormDialog } from '@/components/routes/RouteFormDialog'
 import { DeleteRouteDialog } from '@/components/routes/DeleteRouteDialog'
 import { BulkRouteDialog, type BulkAction } from '@/components/routes/BulkRouteDialog'
 import { ForwardingBanner } from '@/components/routes/ForwardingBanner'
+import { LoginActivityCard } from '@/components/auth/LoginActivityCard'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 
 /** `order` is the emission order, which is the only one drag applies to. */
@@ -98,6 +100,7 @@ export default function RoutesPage() {
     queryKey: ['routes', 'list'],
     queryFn: () => api.get<RouteListResponse>('/routes'),
     staleTime: 10_000,
+    refetchInterval: 30_000,
   })
 
   // Live relay figures ride the metrics stream, which is where §5.4 puts them
@@ -127,6 +130,7 @@ export default function RoutesPage() {
     queryKey: ['forwarding'],
     queryFn: () => api.get<ForwardingResponse>('/system/forwarding'),
     staleTime: 30_000,
+    refetchInterval: 30_000,
   })
 
   const setParam = (key: string, value: string) => {
@@ -189,6 +193,10 @@ export default function RoutesPage() {
   }, [entries, search, protocolFilter, statusFilter, natFilter, tunnelFilter, sortKey, trafficById])
 
   const filtersActive = Boolean(search || protocolFilter || statusFilter || natFilter || tunnelFilter)
+  const enabledCount = entries.filter((entry) => entry.route.is_enabled).length
+  const attentionCount = entries.filter(
+    (entry) => ['impaired', 'failed', 'inconsistent'].includes(entry.health.state),
+  ).length
   const selectedRoutes = useMemo(
     () => entries.filter((entry) => selected.has(entry.route.route_rule_id)).map((entry) => entry.route),
     [entries, selected],
@@ -229,106 +237,148 @@ export default function RoutesPage() {
     <div className="space-y-4">
       <ForwardingBanner
         forwarding={forwardingQuery.data}
-        enabledRules={entries.filter((entry) => entry.route.is_enabled).length}
+        enabledRules={enabledCount}
         onChanged={() => void forwardingQuery.refetch()}
       />
 
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-0 flex-1 sm:max-w-xs">
-          <Search
-            className="pointer-events-none absolute top-1/2 size-4 -translate-y-1/2 text-muted-foreground [inset-inline-start:0.625rem]"
-            aria-hidden="true"
-          />
-          <Input
-            data-shortcut="search"
-            value={search}
-            onChange={(event) => setParam('q', event.target.value)}
-            placeholder={t('routes.search')}
-            aria-label={t('routes.search')}
-            className="rounded-full [padding-inline-start:2.25rem]"
-          />
-        </div>
+      <StaleWrapper stale={metrics.stream.stale}>
+        <Card>
+          <CardContent className="grid gap-3 sm:grid-cols-3">
+            <Link
+              to="/routes?status=healthy"
+              className="rounded-xl bg-surface-sunken/70 p-3 transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="block text-xs text-muted-foreground">{t('routes.workspace.healthy')}</span>
+              <span className="readout mt-1 block text-2xl">
+                {formatCount(entries.filter((entry) => entry.health.state === 'healthy').length, digits, language)}
+              </span>
+            </Link>
+            <Link
+              to="/routes?sort=status"
+              className="rounded-xl bg-surface-sunken/70 p-3 transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="block text-xs text-muted-foreground">{t('routes.workspace.attention')}</span>
+              <span className="readout mt-1 block text-2xl">
+                {formatCount(attentionCount, digits, language)}
+              </span>
+            </Link>
+            <div className="rounded-xl bg-surface-sunken/70 p-3">
+              <span className="block text-xs text-muted-foreground">{t('routes.workspace.enabled')}</span>
+              <span className="readout mt-1 block text-2xl">
+                {formatCount(enabledCount, digits, language)}
+              </span>
+            </div>
+          </CardContent>
+        </Card>
+      </StaleWrapper>
 
-        <Select
-          value={protocolFilter}
-          onValueChange={(value) => setParam('protocol', value === 'all' ? '' : value)}
-          aria-label={t('routes.filter.protocol')}
-          className="w-auto min-w-28"
-          options={[
-            { value: 'all', label: t('routes.filter.all') },
-            ...Object.values(RouteProtocol).map((id) => ({
-              value: String(id),
-              label: t(`routes.protocol.${id}`),
-            })),
-          ]}
-        />
+      <LoginActivityCard compact />
 
-        <Select
-          value={statusFilter}
-          onValueChange={(value) => setParam('status', value === 'all' ? '' : value)}
-          aria-label={t('routes.filter.status')}
-          className="w-auto min-w-32"
-          options={[
-            { value: 'all', label: t('routes.filter.all') },
-            ...(['healthy', 'impaired', 'failed', 'inconsistent', 'pending', 'disabled'] as const).map(
-              (state) => ({ value: state, label: t(`routes.state.${state}`) }),
-            ),
-          ]}
-        />
+      <Card>
+        <CardContent className="space-y-3">
+          <div>
+            <h2 className="text-sm font-semibold">{t('routes.workspace.title')}</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">{t('routes.workspace.hint')}</p>
+          </div>
 
-        <Select
-          value={natFilter}
-          onValueChange={(value) => setParam('nat', value === 'all' ? '' : value)}
-          aria-label={t('routes.filter.natMode')}
-          className="hidden w-auto min-w-32 sm:flex"
-          options={[
-            { value: 'all', label: t('routes.filter.all') },
-            ...Object.values(NatMode).map((id) => ({
-              value: String(id),
-              label: t(`routes.natMode.${id}`),
-            })),
-          ]}
-        />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-0 flex-1 sm:max-w-xs">
+              <Search
+                className="pointer-events-none absolute top-1/2 size-4 -translate-y-1/2 text-muted-foreground [inset-inline-start:0.625rem]"
+                aria-hidden="true"
+              />
+              <Input
+                data-shortcut="search"
+                value={search}
+                onChange={(event) => setParam('q', event.target.value)}
+                placeholder={t('routes.search')}
+                aria-label={t('routes.search')}
+                className="rounded-full [padding-inline-start:2.25rem]"
+              />
+            </div>
 
-        {tunnelsById.size ? (
-          <Select
-            value={tunnelFilter}
-            onValueChange={(value) => setParam('tunnel', value === 'all' ? '' : value)}
-            aria-label={t('routes.filter.tunnel')}
-            className="hidden w-auto min-w-32 lg:flex"
-            options={[
-              { value: 'all', label: t('routes.filter.all') },
-              { value: 'none', label: t('routes.filter.noTunnel') },
-              ...[...tunnelsById].map(([id, tunnel]) => ({
-                value: String(id),
-                label: tunnelLabel(tunnel),
-              })),
-            ]}
-          />
-        ) : null}
+            <Select
+              value={protocolFilter}
+              onValueChange={(value) => setParam('protocol', value === 'all' ? '' : value)}
+              aria-label={t('routes.filter.protocol')}
+              className="w-auto min-w-28"
+              options={[
+                { value: 'all', label: t('routes.filter.all') },
+                ...Object.values(RouteProtocol).map((id) => ({
+                  value: String(id),
+                  label: t(`routes.protocol.${id}`),
+                })),
+              ]}
+            />
 
-        {filtersActive ? (
-          <Button variant="ghost" size="sm" onClick={() => setParams(new URLSearchParams(), { replace: true })}>
-            {t('actions.clearFilters')}
-          </Button>
-        ) : null}
+            <Select
+              value={statusFilter}
+              onValueChange={(value) => setParam('status', value === 'all' ? '' : value)}
+              aria-label={t('routes.filter.status')}
+              className="w-auto min-w-32"
+              options={[
+                { value: 'all', label: t('routes.filter.all') },
+                ...(['healthy', 'impaired', 'failed', 'inconsistent', 'pending', 'disabled'] as const).map(
+                  (state) => ({ value: state, label: t(`routes.state.${state}`) }),
+                ),
+              ]}
+            />
 
-        <div className="ms-auto flex items-center gap-2">
-          <Button
-            variant="secondary"
-            loading={actions.bulkPending}
-            onClick={() => void actions.applyAll()}
-            title={t('routes.applyAll')}
-          >
-            <RefreshCw className="size-4" aria-hidden="true" />
-            <span className="hidden sm:inline">{t('actions.applyAll')}</span>
-          </Button>
-          <Button variant="primary" onClick={openCreate} data-shortcut="create">
-            <Plus className="size-4" aria-hidden="true" />
-            {t('actions.createRoute')}
-          </Button>
-        </div>
-      </div>
+            <Select
+              value={natFilter}
+              onValueChange={(value) => setParam('nat', value === 'all' ? '' : value)}
+              aria-label={t('routes.filter.natMode')}
+              className="w-auto min-w-32"
+              options={[
+                { value: 'all', label: t('routes.filter.all') },
+                ...Object.values(NatMode).map((id) => ({
+                  value: String(id),
+                  label: t(`routes.natMode.${id}`),
+                })),
+              ]}
+            />
+
+            {tunnelsById.size ? (
+              <Select
+                value={tunnelFilter}
+                onValueChange={(value) => setParam('tunnel', value === 'all' ? '' : value)}
+                aria-label={t('routes.filter.tunnel')}
+                className="w-auto min-w-32"
+                options={[
+                  { value: 'all', label: t('routes.filter.all') },
+                  { value: 'none', label: t('routes.filter.noTunnel') },
+                  ...[...tunnelsById].map(([id, tunnel]) => ({
+                    value: String(id),
+                    label: tunnelLabel(tunnel),
+                  })),
+                ]}
+              />
+            ) : null}
+
+            {filtersActive ? (
+              <Button variant="ghost" size="sm" onClick={() => setParams(new URLSearchParams(), { replace: true })}>
+                {t('actions.clearFilters')}
+              </Button>
+            ) : null}
+
+            <div className="ms-auto flex items-center gap-2">
+              <Button
+                variant="secondary"
+                loading={actions.bulkPending}
+                onClick={() => void actions.applyAll()}
+                title={t('routes.applyAll')}
+              >
+                <RefreshCw className="size-4" aria-hidden="true" />
+                <span className="hidden sm:inline">{t('actions.applyAll')}</span>
+              </Button>
+              <Button variant="primary" onClick={openCreate} data-shortcut="create">
+                <Plus className="size-4" aria-hidden="true" />
+                {t('actions.createRoute')}
+              </Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
 
       {selectedRoutes.length ? (
         <BulkBar
@@ -768,6 +818,26 @@ function RouteRow({
             <Button
               variant="ghost"
               size="iconSm"
+              disabled={busy}
+              onClick={onEdit}
+              title={t('actions.edit')}
+              aria-label={`${t('actions.edit')} ${rule.route_rule_title}`}
+            >
+              <Pencil className="size-4" aria-hidden="true" />
+            </Button>
+            <Button
+              variant="dangerOutline"
+              size="iconSm"
+              disabled={busy}
+              onClick={onDelete}
+              title={t('actions.delete')}
+              aria-label={`${t('actions.delete')} ${rule.route_rule_title}`}
+            >
+              <Trash2 className="size-4" aria-hidden="true" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="iconSm"
               onClick={onToggleExpand}
               aria-expanded={expanded}
               aria-label={expanded ? t('routes.rowCollapse') : t('routes.rowExpand')}
@@ -785,9 +855,7 @@ function RouteRow({
               last={index === count - 1}
               onMove={onMove}
               onAction={onAction}
-              onEdit={onEdit}
               onDuplicate={onDuplicate}
-              onDelete={onDelete}
             />
           </div>
         </td>
@@ -897,6 +965,26 @@ function RouteCard({
           <Button
             variant="ghost"
             size="iconSm"
+            disabled={busy}
+            onClick={onEdit}
+            title={t('actions.edit')}
+            aria-label={`${t('actions.edit')} ${rule.route_rule_title}`}
+          >
+            <Pencil className="size-4" aria-hidden="true" />
+          </Button>
+          <Button
+            variant="dangerOutline"
+            size="iconSm"
+            disabled={busy}
+            onClick={onDelete}
+            title={t('actions.delete')}
+            aria-label={`${t('actions.delete')} ${rule.route_rule_title}`}
+          >
+            <Trash2 className="size-4" aria-hidden="true" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="iconSm"
             onClick={onToggleExpand}
             aria-expanded={expanded}
             aria-label={expanded ? t('routes.rowCollapse') : t('routes.rowExpand')}
@@ -914,9 +1002,7 @@ function RouteCard({
             last={index === count - 1}
             onMove={onMove}
             onAction={onAction}
-            onEdit={onEdit}
             onDuplicate={onDuplicate}
-            onDelete={onDelete}
           />
         </div>
       </div>
@@ -1099,9 +1185,7 @@ function RowMenu({
   last,
   onMove,
   onAction,
-  onEdit,
   onDuplicate,
-  onDelete,
 }: {
   rule: RouteRule
   busy: boolean
@@ -1110,9 +1194,7 @@ function RowMenu({
   last: boolean
   onMove: (delta: number) => void
   onAction: (action: 'enable' | 'disable' | 'reapply') => void
-  onEdit: () => void
   onDuplicate: () => void
-  onDelete: () => void
 }) {
   const { t } = useTranslation()
 
@@ -1127,7 +1209,6 @@ function RowMenu({
         <DropdownMenuItem asChild>
           <Link to={`/routes/${rule.route_rule_id}`}>{t('actions.viewDetails')}</Link>
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onEdit}>{t('actions.edit')}</DropdownMenuItem>
         <DropdownMenuItem onSelect={onDuplicate}>{t('actions.duplicate')}</DropdownMenuItem>
         <DropdownMenuSeparator />
         {rule.is_enabled ? (
@@ -1152,11 +1233,6 @@ function RowMenu({
             </DropdownMenuItem>
           </>
         ) : null}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem tone="danger" onSelect={onDelete}>
-          <Trash2 className="size-4" aria-hidden="true" />
-          {t('actions.delete')}
-        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )

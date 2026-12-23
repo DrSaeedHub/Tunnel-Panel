@@ -79,6 +79,14 @@ func TestCreateListGetAndDeleteATunnel(t *testing.T) {
 
 	created := createTunnel(t, c, api, nil)
 	id := tunnelID(t, created)
+	createdTunnel, ok := created["tunnel"].(map[string]any)
+	if !ok {
+		t.Fatalf("the create response carries no tunnel: %+v", created)
+	}
+	createdKey, ok := createdTunnel["ikey"].(float64)
+	if !ok || createdKey == 0 {
+		t.Fatalf("the new GRE tunnel carries no generated key: %+v", createdTunnel["ikey"])
+	}
 
 	// The response carries the plan and the verification report, not just "ok".
 	if _, ok := created["plan"]; !ok {
@@ -1020,6 +1028,14 @@ func TestPartialUpdateChangesOnlyWhatItMentions(t *testing.T) {
 	c, api := session(t, h)
 	created := createTunnel(t, c, api, nil)
 	id := tunnelID(t, created)
+	createdTunnel, ok := created["tunnel"].(map[string]any)
+	if !ok {
+		t.Fatalf("the create response carries no tunnel: %+v", created)
+	}
+	createdKey, ok := createdTunnel["ikey"].(float64)
+	if !ok || createdKey == 0 {
+		t.Fatalf("the new GRE tunnel carries no generated key: %+v", createdTunnel["ikey"])
+	}
 
 	resp, body := c.request(http.MethodPatch, api+"/tunnels/"+id, map[string]any{"mtu": 1400})
 	if resp.StatusCode != http.StatusOK {
@@ -1058,7 +1074,7 @@ func TestPartialUpdateChangesOnlyWhatItMentions(t *testing.T) {
 	if out.Tunnel.Mtu != 1400 {
 		t.Fatalf("mtu = %d, want 1400", out.Tunnel.Mtu)
 	}
-	if out.Tunnel.Ttl != 255 || out.Tunnel.IKey == nil || *out.Tunnel.IKey != 2749365187 {
+	if out.Tunnel.Ttl != 255 || out.Tunnel.IKey == nil || *out.Tunnel.IKey != int64(createdKey) {
 		t.Fatalf("an unmentioned field changed: ttl %d, ikey %v", out.Tunnel.Ttl, out.Tunnel.IKey)
 	}
 	if out.Tunnel.TunnelNumber == nil || *out.Tunnel.TunnelNumber != 1 {

@@ -381,8 +381,8 @@ func (c *Checker) prefetchSubjects(ctx context.Context, rows []row) (map[int64]s
 		case model.QuotaScopeDestination:
 			dests[Subject{
 				RouteRuleID: stored.subject.RouteRuleID,
-				Address:    stored.subject.Address,
-				Port:       stored.subject.Port,
+				Address:     stored.subject.Address,
+				Port:        stored.subject.Port,
 			}] = true
 		}
 	}
@@ -505,8 +505,8 @@ func (c *Checker) prefetchSubjects(ctx context.Context, rows []row) (map[int64]s
 		case model.QuotaScopeDestination:
 			key := Subject{
 				RouteRuleID: stored.subject.RouteRuleID,
-				Address:    stored.subject.Address,
-				Port:       stored.subject.Port,
+				Address:     stored.subject.Address,
+				Port:        stored.subject.Port,
 			}
 			if state, ok := destStates[key]; ok {
 				info.alive, info.enabled, info.destID = true, state.enabled, state.id
