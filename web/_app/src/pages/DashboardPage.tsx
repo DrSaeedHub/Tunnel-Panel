@@ -23,6 +23,7 @@ import { CpuCard, DiskCard, MemoryCard, SwapCard } from '@/components/dashboard/
 import { TrafficCard } from '@/components/dashboard/TrafficCard'
 import { RoutesStrip } from '@/components/dashboard/RoutesStrip'
 import { SmartAdvisorCard } from '@/components/dashboard/SmartAdvisorCard'
+import { LoginActivityCard } from '@/components/auth/LoginActivityCard'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 
 type MonitorContext = ReturnType<typeof useMonitorSummary>
@@ -77,6 +78,7 @@ export default function DashboardPage() {
           when it appears. The machine itself always leads. */}
       <CertificateExpiryCard />
       <SmartAdvisorCard monitor={monitor} />
+      <LoginActivityCard compact />
       <AttentionCard />
 
       {metrics.isLoading || !metrics.latest ? (
