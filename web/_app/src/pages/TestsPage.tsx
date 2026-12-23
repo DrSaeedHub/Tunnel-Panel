@@ -32,10 +32,29 @@ interface TestRow {
   tcp?: TcpCheckResult
   mtu?: MtuProbeResponse['result']
   analysis?: AnalyzeResult
+  diagnosticErrors?: { check: string; message: string }[]
   error?: string
 }
 
 type CompletedTestRow = TestRow & { summary: PingSummary }
+
+async function optionalCheck<T>(
+  check: string,
+  run: () => Promise<T>,
+  signal: AbortSignal,
+): Promise<{ value?: T; error?: { check: string; message: string }; cancelled?: boolean }> {
+  try {
+    return { value: await run() }
+  } catch (error) {
+    if (signal.aborted) return { cancelled: true }
+    return {
+      error: {
+        check,
+        message: error instanceof Error ? error.message : String(error),
+      },
+    }
+  }
+}
 
 const SAMPLE_OPTIONS = [
   { value: '5', label: '5' },
@@ -172,34 +191,68 @@ export default function TestsPage() {
           let tcp: TcpCheckResult | undefined
           let mtu: MtuProbeResponse['result'] | undefined
           let analysis: AnalyzeResult | undefined
-          if (testMode === 'full') {
-            tcp = await api.post<TcpCheckResult>(
-              `/tunnels/${id}/diagnostics/tcp`,
-              { target: peerTarget(entry), timeout_seconds: 2 },
-              { signal: controller.signal },
+          const diagnosticErrors: { check: string; message: string }[] = []
+          const saveCompletedRow = () =>
+            setRows((current) =>
+              current.map((row) =>
+                row.entry.tunnel.tunnel_id === id
+                  ? { entry, state: 'complete', summary, tcp, mtu, analysis, diagnosticErrors }
+                  : row,
+              ),
             )
-            mtu = (
-              await api.post<MtuProbeResponse>(
-                `/tunnels/${id}/diagnostics/mtu-probe`,
-                { probe_tunnel: false, timeout_seconds: 1 },
-                { signal: controller.signal },
-              )
-            ).result
-            analysis = (
-              await api.post<{ result: AnalyzeResult }>(
-                `/tunnels/${id}/diagnostics/analyze`,
-                { sample_seconds: 0.5 },
-                { signal: controller.signal },
-              )
-            ).result
+          if (testMode === 'full') {
+            const tcpCheck = await optionalCheck(
+              'TCP',
+              () =>
+                api.post<TcpCheckResult>(
+                  `/tunnels/${id}/diagnostics/tcp`,
+                  { target: peerTarget(entry), timeout_seconds: 2 },
+                  { signal: controller.signal },
+                ),
+              controller.signal,
+            )
+            tcp = tcpCheck.value
+            if (tcpCheck.error) diagnosticErrors.push(tcpCheck.error)
+            if (tcpCheck.cancelled || controller.signal.aborted) {
+              saveCompletedRow()
+              break
+            }
+
+            const mtuCheck = await optionalCheck(
+              'MTU',
+              () =>
+                api.post<MtuProbeResponse>(
+                  `/tunnels/${id}/diagnostics/mtu-probe`,
+                  { probe_tunnel: false, timeout_seconds: 1 },
+                  { signal: controller.signal },
+                ),
+              controller.signal,
+            )
+            mtu = mtuCheck.value?.result
+            if (mtuCheck.error) diagnosticErrors.push(mtuCheck.error)
+            if (mtuCheck.cancelled || controller.signal.aborted) {
+              saveCompletedRow()
+              break
+            }
+
+            const analysisCheck = await optionalCheck(
+              'Analysis',
+              () =>
+                api.post<{ result: AnalyzeResult }>(
+                  `/tunnels/${id}/diagnostics/analyze`,
+                  { sample_seconds: 0.5 },
+                  { signal: controller.signal },
+                ),
+              controller.signal,
+            )
+            analysis = analysisCheck.value?.result
+            if (analysisCheck.error) diagnosticErrors.push(analysisCheck.error)
+            if (analysisCheck.cancelled || controller.signal.aborted) {
+              saveCompletedRow()
+              break
+            }
           }
-          setRows((current) =>
-            current.map((row) =>
-              row.entry.tunnel.tunnel_id === id
-                ? { entry, state: 'complete', summary, tcp, mtu, analysis }
-                : row,
-            ),
-          )
+          saveCompletedRow()
         } catch (error) {
           if (controller.signal.aborted) break
           setRows((current) =>
@@ -266,6 +319,9 @@ export default function TestsPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <p className="text-sm text-muted-foreground">{t('tests.temporaryNote')}</p>
+          <p className="text-xs text-muted-foreground">
+            {testMode === 'full' ? t('tests.fullModeNote') : t('tests.quickModeNote')}
+          </p>
           <section aria-label={t('tests.selectTitle')} className="space-y-2">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
@@ -486,6 +542,13 @@ export default function TestsPage() {
                                   : t('tests.fullTcpFailed')}
                             </p>
                           </div>
+                        ) : null}
+                        {row.diagnosticErrors?.length ? (
+                          <ul className="space-y-1 text-xs text-danger sm:col-span-full">
+                            {row.diagnosticErrors.map(({ check, message }) => (
+                              <li key={check}>{t('tests.fullCheckFailed', { check: t(`tests.checkName.${check}`), message })}</li>
+                            ))}
+                          </ul>
                         ) : null}
                         {row.mtu ? (
                           <div className="rounded-lg border border-border/60 p-2">

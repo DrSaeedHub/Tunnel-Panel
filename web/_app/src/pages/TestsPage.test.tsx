@@ -85,6 +85,40 @@ afterEach(() => {
 })
 
 describe('TestsPage', () => {
+  it('keeps the successful ping result when an optional full diagnostic fails', async () => {
+    vi.mocked(api.post).mockImplementation(async (path: string) => {
+      if (path.includes('/ping-once')) {
+        return { sent: 10, received: 10, loss_percent: 0, rtt_avg_ms: 4, jitter_ms: 1 } as never
+      }
+      if (path.includes('/diagnostics/tcp')) throw new Error('TCP probe unavailable')
+      if (path.includes('/diagnostics/mtu-probe')) {
+        return { result: { discovered_path_mtu: 1500, recommended_tunnel_mtu: 1472 } } as never
+      }
+      if (path.includes('/diagnostics/analyze')) {
+        return { result: { verdict: 'HEALTHY', confidence: 'high', evidence: [] } } as never
+      }
+      return {} as never
+    })
+
+    render(wrap(<TestsPage />, client))
+
+    fireEvent.click(await screen.findByRole('checkbox', { name: 'Include Test tunnel 2 in test' }))
+    fireEvent.click(await screen.findByRole('combobox', { name: 'Test mode' }))
+    fireEvent.click(await screen.findByRole('option', { name: 'Full: ICMP, TCP, MTU & analysis' }))
+    const runButton = await screen.findByRole('button', { name: 'Test tunnels' })
+    await waitFor(() => expect(runButton).toBeEnabled())
+    fireEvent.click(runButton)
+
+    expect(await screen.findByText('Complete')).toBeInTheDocument()
+    expect(await screen.findByText('TCP check failed: TCP probe unavailable')).toBeInTheDocument()
+    expect(screen.getByText('0%')).toBeInTheDocument()
+    expect(api.post).toHaveBeenCalledWith(
+      '/tunnels/1/diagnostics/mtu-probe',
+      expect.any(Object),
+      expect.objectContaining({ signal: expect.any(AbortSignal) }),
+    )
+  })
+
   it('runs the full diagnostics mode across a selected tunnel', async () => {
     vi.mocked(api.post).mockImplementation(async (path: string) => {
       if (path.includes('/ping-once')) {
