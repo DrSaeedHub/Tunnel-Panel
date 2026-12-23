@@ -176,12 +176,15 @@ export interface SystemInfo {
 }
 
 export interface Capabilities {
+  iproute2_version?: string
   tunnel_types: {
     tunnel_type_id: number
     title: string
     supported: boolean
     link_manager: string
     note?: string
+    candidates?: string[]
+    state?: 'supported' | 'unsupported' | 'unknown'
   }[]
   persistence: {
     persistence_type_id: number
@@ -190,7 +193,7 @@ export interface Capabilities {
     note?: string
   }[]
   link_managers: Record<string, unknown>
-  tools: { name: string; path?: string; available: boolean }[]
+  tools: { name: string; path?: string; available: boolean; version?: string }[]
   kernel: { release: string; loaded_modules: Record<string, boolean> }
   complete: boolean
 }

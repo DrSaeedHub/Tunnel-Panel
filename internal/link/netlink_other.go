@@ -23,7 +23,10 @@ func (n *Netlink) Capabilities() Capabilities {
 	unavailable := i18n.P("netlink is only available on Linux")
 	types := map[string]TypeSupport{}
 	for _, kind := range TunnelKinds() {
-		types[kind] = TypeSupport{Supported: false, Manager: ManagerNetlink, Note: unavailable}
+		types[kind] = TypeSupport{
+			Manager: ManagerNetlink, Note: unavailable,
+			Candidates: TunnelManagerCandidates(kind), State: CapabilityUnknown,
+		}
 	}
 	return Capabilities{
 		Name: ManagerNetlink, Available: false,

@@ -24,3 +24,6 @@ if (jsdomWindow && (!localStorageDescriptor || localStorageDescriptor.get)) {
 if (typeof Element !== 'undefined' && !Element.prototype.scrollTo) {
   Element.prototype.scrollTo = () => {}
 }
+if (typeof Element !== 'undefined' && !Element.prototype.scrollIntoView) {
+  Element.prototype.scrollIntoView = () => {}
+}

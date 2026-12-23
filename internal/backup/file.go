@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -179,7 +180,7 @@ func Install(livePath, uploaded string) error {
 	return install(livePath, uploaded, os.Chmod)
 }
 
-func install(livePath, uploaded string, chmod func(string, os.FileMode) error) error {
+func install(livePath, uploaded string, chmod func(string, os.FileMode) error) (retErr error) {
 	ctx := context.Background()
 	if _, err := os.Stat(uploaded); err != nil {
 		return i18n.Errorf(ctx, "the uploaded database is not there: %w", err)
@@ -187,8 +188,58 @@ func install(livePath, uploaded string, chmod func(string, os.FileMode) error) e
 	previous := livePath + ".previous"
 	previousWAL := previous + "-wal"
 	previousSHM := previous + "-shm"
-	for _, path := range []string{previous, previousWAL, previousSHM} {
+	previousPaths := []string{previous, previousWAL, previousSHM}
+	stagingDir, err := os.MkdirTemp(filepath.Dir(livePath), ".gre-panel-restore-")
+	if err != nil {
+		return i18n.Errorf(ctx, "creating restore staging directory: %w", err)
+	}
+	keepStaging := false
+	defer func() {
+		if keepStaging {
+			return
+		}
+		if err := os.RemoveAll(stagingDir); err != nil {
+			cleanupErr := i18n.Errorf(ctx, "removing restore staging directory: %w", err)
+			if retErr == nil {
+				retErr = cleanupErr
+			} else {
+				retErr = errors.Join(retErr, cleanupErr)
+			}
+		}
+	}()
+
+	stagedPrevious := make([]bool, len(previousPaths))
+	for i, path := range previousPaths {
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return i18n.Errorf(ctx, "checking previous backup %s: %w", path, err)
+		}
+		stagedPath := filepath.Join(stagingDir, filepath.Base(path))
+		if err := copyFile(path, stagedPath); err != nil {
+			return i18n.Errorf(ctx, "preserving the previous backup %s: %w", path, err)
+		}
+		stagedPrevious[i] = true
+	}
+	restoreStagedPrevious := func() error {
+		for i, path := range previousPaths {
+			if !stagedPrevious[i] {
+				continue
+			}
+			stagedPath := filepath.Join(stagingDir, filepath.Base(path))
+			if err := copyFile(stagedPath, path); err != nil {
+				return fmt.Errorf("restoring %s: %w", path, err)
+			}
+		}
+		return nil
+	}
+
+	for _, path := range previousPaths {
 		if err := removeIfExists(path); err != nil {
+			if restoreErr := restoreStagedPrevious(); restoreErr != nil {
+				keepStaging = true
+				return i18n.Errorf(ctx, "clearing the previous backup failed (%v), and its recovery copy could not be restored; staging files remain at %s: %w", err, stagingDir, restoreErr)
+			}
 			return i18n.Errorf(ctx, "clearing the previous backup %s: %w", path, err)
 		}
 	}
@@ -205,7 +256,12 @@ func install(livePath, uploaded string, chmod func(string, os.FileMode) error) e
 	for i, pair := range pairs {
 		if err := renameIfExists(pair[0], pair[1]); err != nil {
 			if rollbackErr := restorePrevious(livePath, pairs, movedAside); rollbackErr != nil {
-				return i18n.Errorf(ctx, "setting the current database aside failed (%v), and its previous files could not be restored: %w", err, rollbackErr)
+				keepStaging = true
+				return i18n.Errorf(ctx, "setting the current database aside failed (%v), and its previous files could not be restored; recovery copy remains at %s: %w", err, stagingDir, rollbackErr)
+			}
+			if recoveryErr := restoreStagedPrevious(); recoveryErr != nil {
+				keepStaging = true
+				return i18n.Errorf(ctx, "setting the current database aside failed (%v), and the previous recovery copy could not be restored; staging files remain at %s: %w", err, stagingDir, recoveryErr)
 			}
 			return i18n.Errorf(ctx, "setting the current database aside: %w", err)
 		}
@@ -220,8 +276,14 @@ func install(livePath, uploaded string, chmod func(string, os.FileMode) error) e
 	// restore from leaving the panel with no database at all (A3-001).
 	rollback := func(cause error) error {
 		if err := restorePrevious(livePath, pairs, movedAside); err != nil {
+			keepStaging = true
 			return i18n.Errorf(ctx,
-				"the install failed (%v) and the previous database could not be restored: %w", cause, err)
+				"the install failed (%v) and the previous database could not be restored; recovery copy remains at %s: %w", cause, stagingDir, err)
+		}
+		if err := restoreStagedPrevious(); err != nil {
+			keepStaging = true
+			return i18n.Errorf(ctx,
+				"the install failed (%v) and the previous recovery copy could not be restored; staging files remain at %s: %w", cause, stagingDir, err)
 		}
 		return cause
 	}

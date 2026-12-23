@@ -28,7 +28,7 @@ export interface SettingsPageDef {
   /** Stable key; appears in the URL as ?section=<key>. */
   key: string
   /** High-level group in the settings navigation tree. */
-  group: 'network' | 'monitoring' | 'panel' | 'security' | 'other'
+  group: 'network' | 'monitoring' | 'system' | 'other'
   Icon: LucideIcon
   /** i18next key for the page name. */
   labelKey: string
@@ -61,12 +61,12 @@ const PAGES: SettingsPageDef[] = [
   { key: 'diagnostics', group: 'monitoring', Icon: Stethoscope, labelKey: 'settings.category.diagnostics', categories: ['diagnostics'], extras: [] },
   { key: 'metrics', group: 'monitoring', Icon: BarChart3, labelKey: 'settings.category.metrics', categories: ['metrics'], extras: [] },
   { key: 'notifications', group: 'monitoring', Icon: Bell, labelKey: 'settings.category.notifications', categories: ['notifications'], extras: [] },
-  { key: 'appearance', group: 'panel', Icon: Palette, labelKey: 'settings.category.display', categories: ['display'], extras: ['density'] },
-  { key: 'system', group: 'panel', Icon: Wrench, labelKey: 'settings.category.system', categories: ['system'], extras: ['tuning'] },
-  { key: 'address', group: 'panel', Icon: Globe, labelKey: 'settings.address.title', categories: [], extras: ['address'] },
-  { key: 'database', group: 'panel', Icon: Database, labelKey: 'settings.database.title', categories: [], extras: ['database'] },
-  { key: 'security', group: 'security', Icon: Shield, labelKey: 'settings.category.security', categories: ['security'], extras: [] },
-  { key: 'account', group: 'security', Icon: KeyRound, labelKey: 'settings.account.title', categories: [], extras: ['account', 'backup'] },
+  { key: 'appearance', group: 'system', Icon: Palette, labelKey: 'settings.category.display', categories: ['display'], extras: ['density'] },
+  { key: 'system', group: 'system', Icon: Wrench, labelKey: 'settings.category.system', categories: ['system'], extras: ['tuning'] },
+  { key: 'address', group: 'system', Icon: Globe, labelKey: 'settings.address.title', categories: [], extras: ['address'] },
+  { key: 'database', group: 'system', Icon: Database, labelKey: 'settings.database.title', categories: [], extras: ['database'] },
+  { key: 'security', group: 'system', Icon: Shield, labelKey: 'settings.category.security', categories: ['security'], extras: [] },
+  { key: 'account', group: 'system', Icon: KeyRound, labelKey: 'settings.account.title', categories: [], extras: ['account', 'backup'] },
 ]
 
 /**

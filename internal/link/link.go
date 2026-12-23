@@ -51,6 +51,9 @@ var (
 	// ErrUnsupported means this implementation cannot serve the request. It is
 	// the signal that makes the fallback manager retry through `ip` (§8.1).
 	ErrUnsupported = errors.New("link: unsupported by this link manager")
+	// ErrTunnelTypeUnsupported means the available backends explicitly rejected
+	// the requested tunnel kind before a mutating command was run.
+	ErrTunnelTypeUnsupported = errors.New("link: tunnel type is not supported by available backends")
 )
 
 // TunnelKinds lists every tunnel kind the panel understands, in a stable order.
@@ -376,6 +379,28 @@ type TypeSupport struct {
 	Supported bool   `json:"supported"`
 	Manager   string `json:"manager"`
 	Note      string `json:"note,omitempty"`
+	// Candidates lists the managers that can express this kind; Supported and
+	// Manager describe the currently usable path.
+	Candidates []string `json:"candidates,omitempty"`
+	State      string   `json:"state,omitempty"`
+}
+
+const (
+	CapabilitySupported   = "supported"
+	CapabilityUnsupported = "unsupported"
+	CapabilityUnknown     = "unknown"
+)
+
+// TunnelManagerCandidates returns the managers that can express a tunnel kind.
+func TunnelManagerCandidates(kind string) []string {
+	switch kind {
+	case KindGRE, KindGRETAP, KindIPIP, KindSIT:
+		return []string{ManagerNetlink, ManagerIP}
+	case KindIP6GRE, KindIP6GRETAP, KindERSPAN, KindBareUDP:
+		return []string{ManagerIP}
+	default:
+		return nil
+	}
 }
 
 // Capabilities describes one link manager.
@@ -383,6 +408,7 @@ type Capabilities struct {
 	Name        string                 `json:"name"`
 	Available   bool                   `json:"available"`
 	Detail      string                 `json:"detail,omitempty"`
+	Version     string                 `json:"version,omitempty"`
 	TunnelTypes map[string]TypeSupport `json:"tunnel_types"`
 	Events      bool                   `json:"events"`
 	Statistics  bool                   `json:"statistics"`

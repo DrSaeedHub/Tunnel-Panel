@@ -156,15 +156,12 @@ export default function RestorePage() {
   const stepIndex = PHASE_ORDER.indexOf(phase)
 
   return (
-    <div className="mx-auto w-full max-w-2xl space-y-6 p-6">
-      <header className="space-y-2">
-        <h1 className="display flex items-center gap-3 text-3xl font-bold tracking-tight">
-          <span className="grid size-10 shrink-0 place-items-center rounded-full bg-ink text-ink-foreground shadow-sm">
-            <Database className="size-5" aria-hidden />
-          </span>
-          {t('restore.title', { defaultValue: 'Restore a database' })}
-        </h1>
-        <p className="text-sm text-muted-foreground">
+    <div className="mx-auto w-full max-w-2xl space-y-6">
+      <header className="flex items-start gap-3">
+        <span className="grid size-10 shrink-0 place-items-center rounded-full bg-ink text-ink-foreground shadow-sm">
+          <Database className="size-5" aria-hidden />
+        </span>
+        <p className="pt-1.5 text-sm text-muted-foreground">
           {t('restore.intro', {
             defaultValue:
               'Upload a .db file taken from a panel. Its tunnels and forwarding rules are applied to this server once the panel restarts.',
