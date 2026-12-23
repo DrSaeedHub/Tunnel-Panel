@@ -17,7 +17,7 @@ import (
 // DefaultReleaseBase mirrors the installer's own default. The value the
 // installation was actually created with is recorded in cli.env and wins over
 // this; a test pins the two literals together.
-const DefaultReleaseBase = "https://github.com/sageparadax/Tunnel-Panel/releases/download"
+const DefaultReleaseBase = "https://github.com/profazel/Tunnel-Panel/releases/download"
 
 // DefaultInstallerURL tracks the fork's live default branch in every build.
 const DefaultInstallerURL = update.DefaultInstallerURL

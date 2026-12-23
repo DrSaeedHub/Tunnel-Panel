@@ -7,8 +7,8 @@
 One static binary. No interpreter, no virtualenv, no package manager.
 Every change is previewed before it runs and verified against the kernel after it does.
 
-[![release](https://img.shields.io/github/v/release/sageparadax/Tunnel-Panel?style=flat-square&color=6366f1&label=release)](https://github.com/sageparadax/Tunnel-Panel/releases)
-[![downloads](https://img.shields.io/github/downloads/sageparadax/Tunnel-Panel/total?style=flat-square&color=22c55e&label=downloads)](https://github.com/sageparadax/Tunnel-Panel/releases)
+[![release](https://img.shields.io/github/v/release/profazel/Tunnel-Panel?style=flat-square&color=6366f1&label=release)](https://github.com/profazel/Tunnel-Panel/releases)
+[![downloads](https://img.shields.io/github/downloads/profazel/Tunnel-Panel/total?style=flat-square&color=22c55e&label=downloads)](https://github.com/profazel/Tunnel-Panel/releases)
 ![platform](https://img.shields.io/badge/platform-linux%20%C2%B7%20amd64%20%C2%B7%20arm64-334155?style=flat-square)
 ![go](https://img.shields.io/badge/go-1.27-00ADD8?style=flat-square)
 ![runtime dependencies](https://img.shields.io/badge/runtime%20dependencies-none-334155?style=flat-square)
@@ -26,14 +26,13 @@ Every change is previewed before it runs and verified against the kernel after i
 This repository remains a GitHub fork of [Shellgate/Tunnel-Panel](https://github.com/Shellgate/Tunnel-Panel);
 its upstream history can be brought in with GitHub's **Sync fork** or locally with
 `git remote add upstream https://github.com/Shellgate/Tunnel-Panel.git`, `git fetch upstream`,
-and `git merge upstream/main`. Releases and in-panel updates intentionally use
-`sageparadax/Tunnel-Panel`, so changes merged into this fork are what its installers and update
-checks deliver.
+and `git merge upstream/main`. Releases, installers, and in-panel updates use this fork's
+`profazel/Tunnel-Panel` repository and its `alfa` branch.
 
 ## Install
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/alfa/scripts/install.sh)
+bash <(curl -Ls https://raw.githubusercontent.com/profazel/Tunnel-Panel/alfa/scripts/install.sh)
 ```
 
 It asks for an admin username, a password, a port and a web path — proposing a random port and
@@ -41,7 +40,7 @@ a random web path, so accepting the defaults is the safe choice rather than the 
 a certificate the panel serves HTTP; enable native HTTPS by supplying both certificate and key:
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/alfa/scripts/install.sh) \
+bash <(curl -Ls https://raw.githubusercontent.com/profazel/Tunnel-Panel/alfa/scripts/install.sh) \
   --tls-cert-file /etc/letsencrypt/live/panel.example.com/fullchain.pem \
   --tls-key-file /etc/letsencrypt/live/panel.example.com/privkey.pem
 ```
@@ -101,12 +100,13 @@ trust `X-Forwarded-For` or `X-Forwarded-Proto` unless the immediate proxy is lis
 The panel sends `X-Robots-Tag: noindex` to discourage search engines from listing its pages; this
 is not an access control and does not stop scanners.
 
-If an older installation still points at `drs/gre-panel`, `Shellgate/Tunnel-Panel`, or the previous
-`AirShark/Tunnel-Panel` source and its CLI cannot move sources itself, run this fork's installer
-once to migrate it. This upgrades in place and preserves the database and tunnels:
+If an older installation still points at `drs/gre-panel`, `Shellgate/Tunnel-Panel`,
+`AirShark/Tunnel-Panel`, or the previous `sageparadax/Tunnel-Panel` fork and its CLI cannot
+move sources itself, run this fork's installer once to migrate it. This upgrades in place and
+preserves the database and tunnels:
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/alfa/scripts/install.sh) --upgrade --yes
+bash <(curl -Ls https://raw.githubusercontent.com/profazel/Tunnel-Panel/alfa/scripts/install.sh) --upgrade --yes
 ```
 
 After that, both the panel's update button and `tnp update` use this repository's releases.
@@ -115,7 +115,7 @@ After that, both the panel's update button and `tnp update` use this repository'
 <summary><strong>Unattended installation, every flag, and the exit codes</strong></summary>
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/alfa/scripts/install.sh) \
+bash <(curl -Ls https://raw.githubusercontent.com/profazel/Tunnel-Panel/alfa/scripts/install.sh) \
   --non-interactive --json \
   --username admin --password '…' --port 8443 --web-path $(openssl rand -hex 12)
 ```
@@ -381,7 +381,7 @@ the server's Ubuntu release — the installer checks and refuses a mismatch. Bot
 a local APT repository, so no installation step reaches the network; the bundle's SHA-256
 manifest is verified before anything touches the system.
 
-Download one from the [sageparadax releases page](https://github.com/sageparadax/Tunnel-Panel/releases),
+Download one from the [profazel releases page](https://github.com/profazel/Tunnel-Panel/releases),
 transfer it to the server by any method you like, then:
 
 ```bash

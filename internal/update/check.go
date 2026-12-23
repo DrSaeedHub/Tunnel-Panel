@@ -21,11 +21,11 @@ import (
 // it. A test pins the three literals together, because a release base that
 // disagrees with the installer's would have the panel checking one repository
 // and installing from another.
-const DefaultReleaseBase = "https://github.com/sageparadax/Tunnel-Panel/releases/download"
+const DefaultReleaseBase = "https://github.com/profazel/Tunnel-Panel/releases/download"
 
 // DefaultInstallerURL always follows the fork's live default branch, so
 // installer fixes do not wait for another binary release.
-const DefaultInstallerURL = "https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/alfa/scripts/install.sh"
+const DefaultInstallerURL = "https://raw.githubusercontent.com/profazel/Tunnel-Panel/alfa/scripts/install.sh"
 
 // CLIEnvPath is where the installer records what it installed from. Reading it
 // is how the check follows an installation that came from a fork or a mirror
@@ -198,9 +198,9 @@ func installedReleaseBase() string {
 	return NormalizeReleaseBase(base)
 }
 
-// NormalizeReleaseBase moves installations recorded against the old upstream,
-// the previous AirShark fork, or the former source repository to this project.
-// Other GitHub forks and explicitly configured mirrors remain untouched.
+// NormalizeReleaseBase moves installations recorded against an older upstream
+// or fork to this project. Other GitHub forks and explicitly configured mirrors
+// remain untouched.
 func NormalizeReleaseBase(base string) string {
 	parsed, err := url.Parse(strings.TrimSpace(base))
 	if err != nil || !strings.EqualFold(parsed.Hostname(), "github.com") {
@@ -211,7 +211,8 @@ func NormalizeReleaseBase(base string) string {
 		owner, name := strings.ToLower(parts[0]), strings.ToLower(parts[1])
 		if (owner == "drs" && name == "gre-panel") ||
 			(owner == "shellgate" && name == "tunnel-panel") ||
-			(owner == "airshark" && name == "tunnel-panel") {
+			(owner == "airshark" && name == "tunnel-panel") ||
+			(owner == "sageparadax" && name == "tunnel-panel") {
 			return DefaultReleaseBase
 		}
 	}
@@ -229,7 +230,7 @@ func isLocalReleaseBase(base string) bool {
 // an endpoint that cannot answer: a mirror serving the binaries over plain HTTP
 // still publishes its releases here.
 func repositoryOf(base string) string {
-	fallback := "sageparadax/Tunnel-Panel"
+	fallback := "profazel/Tunnel-Panel"
 	base = NormalizeReleaseBase(base)
 	parsed, err := url.Parse(strings.TrimSpace(base))
 	if err != nil || parsed.Host != "github.com" {

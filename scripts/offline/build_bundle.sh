@@ -278,7 +278,7 @@ step "Writing manifest.json"
   printf '  "application": "gre-panel",\n'
   printf '  "version": "%s",\n' "$VERSION"
   printf '  "commit": "%s",\n' "$COMMIT"
-  printf '  "repository": "https://github.com/sageparadax/Tunnel-Panel",\n'
+  printf '  "repository": "https://github.com/profazel/Tunnel-Panel",\n'
   printf '  "built_at": "%s",\n' "$BUILT_AT"
   printf '  "source_date": "%s",\n' "$BUILD_DATE"
   printf '  "ubuntu_version": "%s",\n' "$UBUNTU"

@@ -748,17 +748,33 @@ func TestInstallerEnvironmentQuotingPreservesArbitraryPathCharacters(t *testing.
 
 func TestDeploymentScriptsUseThisFork(t *testing.T) {
 	checkDeployed := readScript(t, "check-deployed.sh")
-	if !strings.Contains(checkDeployed, "https://github.com/sageparadax/Tunnel-Panel/releases/download") {
-		t.Error("the deployed-version check does not read releases from sageparadax/Tunnel-Panel")
+	if !strings.Contains(checkDeployed, update.DefaultReleaseBase) {
+		t.Error("the deployed-version check does not read releases from profazel/Tunnel-Panel")
 	}
 
 	installer := readScript(t, "install.sh")
-	if !strings.Contains(installer, "https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/alfa/scripts/install.sh") {
-		t.Error("the installer's bootstrap URL does not point at sageparadax/Tunnel-Panel")
+	if !strings.Contains(installer, update.DefaultReleaseBase) {
+		t.Error("the installer's release base does not point at profazel/Tunnel-Panel")
+	}
+	if !strings.Contains(installer, update.DefaultInstallerURL) {
+		t.Error("the installer's bootstrap URL does not point at profazel/Tunnel-Panel")
 	}
 
 	deploy := readScript(t, "deploy.sh")
-	if !strings.Contains(deploy, "raw.githubusercontent.com/sageparadax/Tunnel-Panel/alfa/scripts/install.sh") {
+	if !strings.Contains(deploy, update.DefaultInstallerURL) {
 		t.Error("the deploy script does not fetch the installer from the live alfa branch")
+	}
+
+	bundle := readScript(t, "offline/build_bundle.sh")
+	if !strings.Contains(bundle, `"repository": "https://github.com/profazel/Tunnel-Panel"`) {
+		t.Error("the offline bundle manifest does not point at profazel/Tunnel-Panel")
+	}
+
+	readme, err := os.ReadFile(filepath.Join("..", "README.md"))
+	if err != nil {
+		t.Fatalf("reading README.md: %v", err)
+	}
+	if !strings.Contains(string(readme), update.DefaultInstallerURL) {
+		t.Error("the documented one-line installer does not point at profazel/Tunnel-Panel")
 	}
 }
