@@ -220,7 +220,7 @@ jobs:
       - name: Create or update the release
         run: |
           if ! gh release view "$TAG" >/dev/null 2>&1; then
-            gh release create "$TAG" --title "$TAG" --notes "Fork release of [Shellgate/Tunnel-Panel](https://github.com/Shellgate/Tunnel-Panel), continuing its upstream history and v0.2.x version line. Built from [sageparadax/Tunnel-Panel](https://github.com/sageparadax/Tunnel-Panel), so this fork's changes are delivered by its installer and update checks. Static binaries for amd64 and arm64, installed by the one-liner in the README, plus offline installation bundles for Ubuntu 22.04, 24.04 and 26.04 (amd64). See README_OFFLINE.md inside each bundle."
+            gh release create "$TAG" --title "$TAG" --notes "Release from [profazel/Tunnel-Panel](https://github.com/profazel/Tunnel-Panel), built from the alfa branch. Static binaries for amd64 and arm64, installed by the one-liner in the README, plus offline installation bundles for Ubuntu 22.04, 24.04 and 26.04 (amd64). See README_OFFLINE.md inside each bundle."
           fi
           gh release upload "$TAG" upload/* --clobber
           gh release edit "$TAG" --latest

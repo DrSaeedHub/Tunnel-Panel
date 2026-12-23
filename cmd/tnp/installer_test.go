@@ -35,7 +35,7 @@ func TestIsLocalReleaseBase(t *testing.T) {
 
 	remote := []string{
 		DefaultReleaseBase,
-		"https://github.com/sageparadax/Tunnel-Panel/releases/download",
+		"https://github.com/profazel/Tunnel-Panel/releases/download",
 		"https://example.com/mirror/dist/release",
 	}
 	for _, base := range remote {
@@ -76,6 +76,16 @@ func TestMigrateInstallerConfigUsesThisRepositoryForPreviousSources(t *testing.T
 	if got := migrateInstallerConfig(formerSource); got.ReleaseBase != DefaultReleaseBase ||
 		got.InstallerURL != DefaultInstallerURL {
 		t.Errorf("former source config = %+v, want this repository's release and installer URLs", got)
+	}
+
+	olderFork := installerConfig{
+		ReleaseBase:  "https://github.com/sageparadax/Tunnel-Panel/releases/download",
+		InstallerURL: "https://raw.githubusercontent.com/sageparadax/Tunnel-Panel/alfa/scripts/install.sh",
+		Version:      "v0.2.15",
+	}
+	if got := migrateInstallerConfig(olderFork); got.ReleaseBase != DefaultReleaseBase ||
+		got.InstallerURL != DefaultInstallerURL {
+		t.Errorf("older fork config = %+v, want this repository's release and installer URLs", got)
 	}
 
 	custom := installerConfig{
