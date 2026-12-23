@@ -268,12 +268,13 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 	})
 }
 
-// requireSecureTransport keeps credentials, session cookies, and control
-// requests off cleartext network connections. Loopback remains available for
-// local administration and a local TLS-terminating reverse proxy.
+// requireSecureTransport enforces the operator's HTTP access setting. When
+// HTTP is enabled, API traffic follows the selected transport; operators who
+// need confidentiality should configure HTTPS or a trusted HTTPS proxy.
 func (s *Server) requireSecureTransport(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if s.cfg.DevMode || auth.SecureRequest(r, s.settings.StringSlice("security.trusted_proxies")) ||
+		if s.cfg.DevMode || s.cfg.HTTPEnabled ||
+			auth.SecureRequest(r, s.settings.StringSlice("security.trusted_proxies")) ||
 			loopbackPeer(r.RemoteAddr) {
 			next.ServeHTTP(w, r)
 			return

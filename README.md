@@ -64,7 +64,7 @@ manually. The selected public hostname only changes
 the URLs the panel displays, not the interface it listens on. Leave it empty to use a name from
 the certificate, or the server address. The panel refuses a hostname that does not match the TLS
 certificate. With a certificate configured, it serves `https://<host>:<port>/<web-path>/`;
-otherwise it serves HTTP for local access. Remote API requests over HTTP are refused. Everything
+otherwise it serves HTTP. Everything
 lives under the web-path prefix; anything outside it returns a bare 404. Restart the service after
 certificate renewal.
 
@@ -81,10 +81,11 @@ systemd environment file and restarts the service; certificate renewal still req
 The **Block HTTP access** switch appears below the HTTPS settings and is off by default. It can
 only be enabled after HTTPS is configured. The CLI exposes the same setting as
 `tnp set-http-access allow` or `tnp set-http-access block`; `tnp status` reports the current state.
-For a panel currently served over HTTP, remote API requests (including sign-in and setup) are
-refused rather than sending credentials in cleartext. Configure TLS through a local connection
-or an SSH port forward first; loopback access remains available. A reverse proxy must be listed
-in **Settings → Security → Trusted proxies** for its forwarded HTTPS scheme to be trusted.
+When HTTP is allowed (the default), the full panel API, including initial setup and sign-in, is
+available over HTTP so a fresh install can be used without a certificate. HTTP does not encrypt
+credentials, cookies, or settings; on an untrusted network, configure HTTPS and block HTTP before
+signing in. A reverse proxy must be listed in **Settings → Security → Trusted proxies** for its
+forwarded HTTPS scheme to be trusted.
 
 ## Performance and exposure hardening
 
@@ -418,6 +419,12 @@ tnp restart         # restart the service
 tnp logs -n 200     # the last lines of the journal
 tnp set-port 8443   # change the port, with a bind test first
 tnp set-web-path …  # change the secret prefix
+tnp set-https /etc/ssl/panel.crt /etc/ssl/panel.key
+tnp set-public-host panel.example.com
+tnp set-http-access block  # after HTTPS is configured
+tnp settings list          # list every panel setting and its current value
+tnp settings set monitor.enabled false
+tnp settings reset monitor.enabled
 tnp set-username …  # rename the operator account
 tnp reset-password  # when you are locked out
 tnp backup          # write a backup file, or issue a one-time download link
@@ -426,6 +433,7 @@ tnp reinstall       # repair from the current release; data and tunnels are kept
 tnp uninstall --panel                 # remove the panel; prompts about tunnels and data
 tnp uninstall --panel --purge-data --purge-tunnels --yes
 tnp uninstall --cli --yes             # remove only the management CLI
+tnp uninstall --panel --cli --purge-data --purge-tunnels --yes  # remove everything
 ```
 
 ## What gets installed

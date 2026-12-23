@@ -113,6 +113,12 @@ func (a *app) dispatch(ctx context.Context, command string, args []string) int {
 		return a.cmdSetWebPath(ctx, args)
 	case "set-http-access":
 		return a.cmdSetHTTPAccess(ctx, args)
+	case "set-https":
+		return a.cmdSetHTTPS(ctx, args)
+	case "set-public-host":
+		return a.cmdSetPublicHost(ctx, args)
+	case "settings":
+		return a.cmdSettings(ctx, args)
 	case "set-username":
 		return a.cmdSetUsername(ctx, args)
 	case "reset-password":
@@ -265,6 +271,37 @@ func (a *app) cmdSetHTTPAccess(ctx context.Context, args []string) int {
 		return exitUsage
 	}
 	if err := a.setHTTPAccess(ctx, enabled); err != nil {
+		a.failf("%v", err)
+		return exitFailed
+	}
+	return exitOK
+}
+
+func (a *app) cmdSetHTTPS(ctx context.Context, args []string) int {
+	if len(args) == 1 && args[0] == "off" {
+		if err := a.setHTTPS(ctx, "", ""); err != nil {
+			a.failf("%v", err)
+			return exitFailed
+		}
+		return exitOK
+	}
+	if len(args) != 2 {
+		a.sayf("usage: tnp set-https <certificate-file> <private-key-file> | off")
+		return exitUsage
+	}
+	if err := a.setHTTPS(ctx, args[0], args[1]); err != nil {
+		a.failf("%v", err)
+		return exitFailed
+	}
+	return exitOK
+}
+
+func (a *app) cmdSetPublicHost(ctx context.Context, args []string) int {
+	if len(args) != 1 {
+		a.sayf("usage: tnp set-public-host <hostname-or-ip>")
+		return exitUsage
+	}
+	if err := a.setPublicHost(ctx, args[0]); err != nil {
 		a.failf("%v", err)
 		return exitFailed
 	}
@@ -471,6 +508,8 @@ func (a *app) cmdUninstall(ctx context.Context, args []string) int {
 	var panel, cli, purgeTunnels, purgeData bool
 	for _, arg := range args {
 		switch arg {
+		case "--yes", "-y":
+			a.assumeYes = true
 		case "--panel":
 			panel = true
 		case "--cli":
@@ -570,6 +609,10 @@ func (a *app) usage() {
 	b.WriteString(cmd("tnp set-port <port>", "move the panel to another port"))
 	b.WriteString(cmd("tnp set-web-path <path>", `move it to another path; "" serves it at the root`))
 	b.WriteString(cmd("tnp set-http-access <allow|block>", "allow HTTP, or require HTTPS"))
+	b.WriteString(cmd("tnp set-https <cert> <key> | off", "configure or disable native HTTPS"))
+	b.WriteString(cmd("tnp set-public-host <host>", "set the hostname used in panel URLs"))
+	b.WriteString(cmd("tnp settings <list|get|set|reset>", "manage all validated panel settings"))
+	b.WriteString("  " + pad("", 28) + dim("set <key> <JSON>; reset <key> [key...]\n"))
 	b.WriteString(cmd("tnp set-username <name>", "rename the operator account"))
 	b.WriteString(cmd("tnp reset-password", "set a password without knowing the old one"))
 	b.WriteString("  " + pad("", 28) + dim("[--username <name>] [--password <pw>]") + "\n")
