@@ -406,14 +406,22 @@ func (a *app) menuUninstallPanel(ctx context.Context) int {
 		return exitCancelled
 	}
 
-	args := []string{"--panel", "--yes"}
-	if tunnels {
+	args := menuPanelUninstallArgs(tunnels, data)
+	wasAssumingYes := a.assumeYes
+	a.assumeYes = true
+	defer func() { a.assumeYes = wasAssumingYes }()
+	return a.dispatch(ctx, "uninstall", args)
+}
+
+func menuPanelUninstallArgs(purgeTunnels, purgeData bool) []string {
+	args := []string{"--panel"}
+	if purgeTunnels {
 		args = append(args, "--purge-tunnels")
 	}
-	if data {
+	if purgeData {
 		args = append(args, "--purge-data")
 	}
-	return a.dispatch(ctx, "uninstall", args)
+	return args
 }
 
 func pick(cond bool, yes, no string) string {

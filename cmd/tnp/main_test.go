@@ -173,6 +173,27 @@ func TestUninstallPurgeOptionsRequirePanelRemoval(t *testing.T) {
 	}
 }
 
+func TestMenuPanelUninstallPassesOnlySubcommandFlags(t *testing.T) {
+	tests := []struct {
+		name                    string
+		purgeTunnels, purgeData bool
+		want                    []string
+	}{
+		{name: "keep data", want: []string{"--panel"}},
+		{name: "purge tunnels", purgeTunnels: true, want: []string{"--panel", "--purge-tunnels"}},
+		{name: "purge data", purgeData: true, want: []string{"--panel", "--purge-data"}},
+		{name: "purge both", purgeTunnels: true, purgeData: true, want: []string{"--panel", "--purge-tunnels", "--purge-data"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := menuPanelUninstallArgs(test.purgeTunnels, test.purgeData)
+			if strings.Join(got, " ") != strings.Join(test.want, " ") {
+				t.Errorf("menuPanelUninstallArgs() = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
 func TestMaintenanceCommandsRejectUnexpectedArguments(t *testing.T) {
 	tests := []struct {
 		name string
