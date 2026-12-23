@@ -85,6 +85,7 @@ func newHarnessWith(t *testing.T, webPath string, adjust func(*Deps)) *harness {
 		BindHost: "127.0.0.1",
 		BindPort: 18787,
 		WebPath:  webPath,
+		HTTPEnabled: true,
 		// What a real installation looks like on its first start: the
 		// environment file said the same thing the panel is serving. Leaving
 		// these zero would make every test resolve as though the file had been

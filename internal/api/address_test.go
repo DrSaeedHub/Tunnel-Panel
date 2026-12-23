@@ -285,6 +285,56 @@ func TestHTTPSCanBeEnabledFromThePanelAndPersistsBeforeRestart(t *testing.T) {
 	}
 }
 
+func TestHTTPCanBeBlockedWhenHTTPSIsConfigured(t *testing.T) {
+	h, restart := addressHarness(t, testWebPath, []int{22})
+	certPath, keyPath := writeTLSKeyPair(t)
+	c, api := session(t, h)
+
+	resp, body := c.request(http.MethodPost, api+"/system/address", map[string]any{
+		"tls_cert_file": certPath, "tls_key_file": keyPath,
+		"public_host": "panel.test", "http_enabled": false,
+	})
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("POST /system/address = %d, want 200\nbody: %s", resp.StatusCode, body)
+	}
+	var got addressChangeResponse
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("decoding response: %v\nbody: %s", err, body)
+	}
+	if !got.TLSEnabled || got.HTTPEnabled {
+		t.Errorf("response did not report HTTPS enabled and HTTP blocked: %+v", got)
+	}
+	values := config.EnvFileGetenv(h.server.envFilePath, nil)
+	if values(config.EnvHTTPEnabled) != "false" {
+		t.Errorf("saved HTTP access setting = %q, want false", values(config.EnvHTTPEnabled))
+	}
+	if restart.count() != 1 {
+		t.Errorf("restart count = %d, want 1", restart.count())
+	}
+}
+
+func TestHTTPCannotBeBlockedWithoutHTTPS(t *testing.T) {
+	h, restart := addressHarness(t, testWebPath, []int{22})
+	c, api := session(t, h)
+
+	resp, body := c.request(http.MethodPost, api+"/system/address", map[string]any{
+		"http_enabled": false,
+	})
+	if resp.StatusCode != http.StatusUnprocessableEntity {
+		t.Fatalf("POST /system/address = %d, want 422\nbody: %s", resp.StatusCode, body)
+	}
+	var got ErrorEnvelope
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatalf("decoding error response: %v\nbody: %s", err, body)
+	}
+	if got.Error.Field != "http_enabled" {
+		t.Errorf("error field = %q, want http_enabled", got.Error.Field)
+	}
+	if restart.count() != 0 {
+		t.Errorf("invalid request triggered %d restarts", restart.count())
+	}
+}
+
 func TestCertificateHostsEndpointReturnsSANsForTheProvidedPair(t *testing.T) {
 	h, _ := addressHarness(t, testWebPath, []int{22})
 	certPath, keyPath := writeTLSKeyPair(t)

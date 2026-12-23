@@ -26,6 +26,7 @@ function address(expiry?: PanelAddress['tls_certificate_expiry'], error = false)
     base_path: '/',
     url: 'https://panel.example.test:8443/',
     tls_enabled: true,
+    http_enabled: true,
     tls_cert_file: '/etc/ssl/cert.pem',
     tls_key_file: '/etc/ssl/key.pem',
     tls_certificate_expiry: expiry,

@@ -132,8 +132,25 @@ func TestAMissingFileFallsBackToThePanelsDefaults(t *testing.T) {
 	if env.WebPath != "" {
 		t.Errorf("web path = %q, want empty", env.WebPath)
 	}
+	if !env.HTTPEnabled {
+		t.Error("HTTP is not enabled by default")
+	}
 	if want := filepath.Join(config.DefaultDataDir, config.DefaultDBFileName); env.DBPath != want {
 		t.Errorf("database path = %q, want %q", env.DBPath, want)
+	}
+}
+
+func TestPanelEnvRequiresTLSWhenHTTPIsDisabled(t *testing.T) {
+	if _, err := readPanelEnv(writeEnv(t, "GRE_PANEL_HTTP_ENABLED=false\n")); err == nil {
+		t.Error("HTTP was disabled without a configured HTTPS certificate")
+	}
+	env, err := readPanelEnv(writeEnv(t,
+		"GRE_PANEL_HTTP_ENABLED=false\nGRE_PANEL_TLS_CERT_FILE=/panel.crt\nGRE_PANEL_TLS_KEY_FILE=/panel.key\n"))
+	if err != nil {
+		t.Fatalf("reading valid HTTPS-only configuration: %v", err)
+	}
+	if env.HTTPEnabled {
+		t.Error("HTTPEnabled = true, want false from the environment")
 	}
 }
 

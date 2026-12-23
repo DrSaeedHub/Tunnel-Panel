@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -52,6 +53,7 @@ type addressResponse struct {
 	TLSEnabled     bool   `json:"tls_enabled"`
 	TLSCertFile    string `json:"tls_cert_file"`
 	TLSKeyFile     string `json:"tls_key_file"`
+	HTTPEnabled    bool   `json:"http_enabled"`
 	// ProtectedPorts are the ports a change will be refused for, listed up
 	// front so the form can say so before the operator submits.
 	ProtectedPorts []protectedPortInfo `json:"protected_ports"`
@@ -89,6 +91,7 @@ type panelAddressRequest struct {
 	TLSCertFile *string `json:"tls_cert_file"`
 	TLSKeyFile  *string `json:"tls_key_file"`
 	PublicHost  *string `json:"public_host"`
+	HTTPEnabled *bool   `json:"http_enabled"`
 }
 
 type certificateHostsRequest struct {
@@ -112,6 +115,7 @@ type addressChangeResponse struct {
 	Port        int    `json:"port"`
 	WebPath     string `json:"web_path"`
 	TLSEnabled  bool   `json:"tls_enabled"`
+	HTTPEnabled bool   `json:"http_enabled"`
 	// HealthURL is what the browser should poll to know the panel is back. It
 	// is given rather than assembled by the frontend so there is one place that
 	// knows an empty web path must not produce a double slash.
@@ -149,6 +153,7 @@ func (s *Server) addressSnapshot(ctx context.Context) addressResponse {
 		TLSEnabled:       s.cfg.TLSEnabled(),
 		TLSCertFile:      s.cfg.TLSCertFile,
 		TLSKeyFile:       s.cfg.TLSKeyFile,
+		HTTPEnabled:      s.cfg.HTTPEnabled,
 		Sources:          s.addressSources,
 		Fallback:         s.addressFallback,
 		CanApply:         s.underSystemd,
@@ -228,9 +233,10 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 			"", nil)
 		return
 	}
-	if req.Port == nil && req.WebPath == nil && req.TLSCertFile == nil && req.TLSKeyFile == nil && req.PublicHost == nil {
+	if req.Port == nil && req.WebPath == nil && req.TLSCertFile == nil && req.TLSKeyFile == nil &&
+		req.PublicHost == nil && req.HTTPEnabled == nil {
 		writeError(w, http.StatusBadRequest, CodeValidationFailed,
-			i18n.T(ctx, "Give a port, a web path, or TLS certificate paths."), "", nil)
+			i18n.T(ctx, "Give a port, a web path, TLS certificate paths, or an HTTP access setting."), "", nil)
 		return
 	}
 	if (req.TLSCertFile == nil) != (req.TLSKeyFile == nil) {
@@ -267,6 +273,16 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	tlsChanged := certFile != s.cfg.TLSCertFile || keyFile != s.cfg.TLSKeyFile
+	httpEnabled := s.cfg.HTTPEnabled
+	if req.HTTPEnabled != nil {
+		httpEnabled = *req.HTTPEnabled
+	}
+	if !httpEnabled && certFile == "" {
+		writeError(w, http.StatusUnprocessableEntity, CodeValidationFailed,
+			i18n.T(ctx, "HTTP cannot be disabled unless HTTPS is enabled."), "http_enabled", nil)
+		return
+	}
+	httpChanged := httpEnabled != s.cfg.HTTPEnabled
 
 	publicHost := s.cfg.PublicHost
 	if req.PublicHost != nil {
@@ -291,7 +307,7 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if port == s.cfg.BindPort && webPath == s.cfg.WebPath && !tlsChanged && !publicHostChanged {
+	if port == s.cfg.BindPort && webPath == s.cfg.WebPath && !tlsChanged && !publicHostChanged && !httpChanged {
 		writeError(w, http.StatusUnprocessableEntity, CodeValidationFailed,
 			i18n.T(ctx, "The panel already has these settings, so there is nothing to change."), "", nil)
 		return
@@ -317,17 +333,21 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 		s.writeDomainError(w, r, err)
 		return
 	}
-	if tlsChanged || publicHostChanged {
-		if err := config.SetEnvFileValues(s.envFilePath, map[string]string{
+	if tlsChanged || publicHostChanged || httpChanged {
+		values := map[string]string{
 			config.EnvTLSCertFile: certFile,
 			config.EnvTLSKeyFile:  keyFile,
 			config.EnvPublicHost:  publicHost,
-		}); err != nil {
+		}
+		if httpChanged {
+			values[config.EnvHTTPEnabled] = strconv.FormatBool(httpEnabled)
+		}
+		if err := config.SetEnvFileValues(s.envFilePath, values); err != nil {
 			rollbackErr := address.Set(ctx, s.db, s.cfg.BindPort, s.cfg.WebPath,
 				address.Seed{Port: s.cfg.SeedBindPort, WebPath: s.cfg.SeedWebPath, PortProvided: s.cfg.SeedBindPortSet, WebPathProvided: s.cfg.SeedWebPathSet})
-			message := i18n.T(ctx, "The TLS settings could not be saved: %v", err)
+			message := i18n.T(ctx, "The panel settings could not be saved: %v", err)
 			if rollbackErr != nil {
-				message = i18n.T(ctx, "The TLS settings could not be saved (%v), and the panel address could not be rolled back (%v).",
+				message = i18n.T(ctx, "The panel settings could not be saved (%v), and the panel address could not be rolled back (%v).",
 					err, rollbackErr)
 			}
 			writeError(w, http.StatusInternalServerError, CodeInternal, message, "", nil)
@@ -352,6 +372,7 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 		Port:              port,
 		WebPath:           webPath,
 		TLSEnabled:        certFile != "",
+		HTTPEnabled:       httpEnabled,
 		HealthURL:         address.HealthURL(newScheme, newHost, port, webPath),
 		Restarting:        s.underSystemd,
 		AutomaticRedirect: s.canPollHost(r.Host, newHost),
@@ -372,7 +393,7 @@ func (s *Server) handleSetAddress(w http.ResponseWriter, r *http.Request) {
 			Request: map[string]any{
 				"port": port, "path_changed": webPath != s.cfg.WebPath,
 				"public_host": publicHost, "previous_port": s.cfg.BindPort,
-				"tls_enabled": certFile != "", "actor": "panel",
+				"tls_enabled": certFile != "", "http_enabled": httpEnabled, "actor": "panel",
 			},
 			IsSuccess: true, Duration: time.Since(start), ClientIP: ClientIP(r),
 		}

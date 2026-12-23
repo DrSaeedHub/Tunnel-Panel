@@ -89,11 +89,12 @@ var routeDescriptions = map[string]routeSummary{
 	"GET /api/v1/system/routes":       {"The routing table", "", "system"},
 	"GET /api/v1/system/address": {"Where the panel is served",
 		"The active scheme, port, web path and TLS certificate paths, where address values came from, " +
-			"the active TLS certificate's expiration time and remaining days, and whether the configured " +
+			"whether HTTP is enabled, the active TLS certificate's expiration time and remaining days, and whether the configured " +
 			"port could actually be bound. An empty web path means the panel is served at the root.", "system"},
 	"POST /api/v1/system/address": {"Change panel address or HTTPS",
 		"The port is bind-tested and checked against protected ports. TLS paths must be an absolute, " +
 			"matching certificate/key pair; they are atomically saved to the systemd environment file. " +
+			"http_enabled controls unencrypted HTTP and can be set to false only when HTTPS is configured. " +
 			"The response carries the new URL before the restart breaks this connection.", "system"},
 	"GET /api/v1/system/health": {"Component health", "Unauthenticated and reachable before setup, for the installer's readiness poll.", "system"},
 

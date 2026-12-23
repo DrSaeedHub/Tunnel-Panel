@@ -1856,6 +1856,7 @@ export interface PanelAddress {
   base_path: string
   url: string
   tls_enabled: boolean
+  http_enabled: boolean
   tls_cert_file: string
   tls_key_file: string
   tls_certificate_expiry?: {
@@ -1894,6 +1895,7 @@ export interface PanelAddressChange {
   port: number
   web_path: string
   tls_enabled: boolean
+  http_enabled: boolean
   health_url: string
   restarting: boolean
   automatic_redirect: boolean

@@ -73,6 +73,8 @@ NON_INTERACTIVE=0
 JSON_OUTPUT=0
 ASSUME_YES=0
 MODE="install"
+UPGRADE_REQUESTED=0
+UNINSTALL_REQUESTED=0
 PURGE_TUNNELS=0
 # Removing the database is a separate decision from removing the tunnels.
 # They used to be one flag, which meant an operator who wanted to keep their
@@ -186,8 +188,8 @@ while [[ $# -gt 0 ]]; do
     --non-interactive) NON_INTERACTIVE=1; shift ;;
     --json) JSON_OUTPUT=1; shift ;;
     --yes|-y) ASSUME_YES=1; shift ;;
-    --upgrade) MODE="upgrade"; shift ;;
-    --uninstall) MODE="uninstall"; shift ;;
+    --upgrade) MODE="upgrade"; UPGRADE_REQUESTED=1; shift ;;
+    --uninstall) MODE="uninstall"; UNINSTALL_REQUESTED=1; shift ;;
     --purge-tunnels) PURGE_TUNNELS=1; shift ;;
     --purge-data) PURGE_DATA=1; shift ;;
     --remove-cli) REMOVE_CLI=1; shift ;;
@@ -196,6 +198,15 @@ while [[ $# -gt 0 ]]; do
     *) usage; fail "$EXIT_BAD_ARGUMENTS" "Unknown argument: $1" ;;
   esac
 done
+
+if (( UPGRADE_REQUESTED && UNINSTALL_REQUESTED )); then
+  usage
+  fail "$EXIT_BAD_ARGUMENTS" "--upgrade and --uninstall cannot be used together."
+fi
+if (( (PURGE_TUNNELS || PURGE_DATA || REMOVE_CLI) && !UNINSTALL_REQUESTED )); then
+  usage
+  fail "$EXIT_BAD_ARGUMENTS" "--purge-tunnels, --purge-data and --remove-cli require --uninstall."
+fi
 
 # ---------------------------------------------------------------- checks
 

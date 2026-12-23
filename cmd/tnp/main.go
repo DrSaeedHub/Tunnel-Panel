@@ -111,6 +111,8 @@ func (a *app) dispatch(ctx context.Context, command string, args []string) int {
 		return a.cmdSetPort(ctx, args)
 	case "set-web-path":
 		return a.cmdSetWebPath(ctx, args)
+	case "set-http-access":
+		return a.cmdSetHTTPAccess(ctx, args)
 	case "set-username":
 		return a.cmdSetUsername(ctx, args)
 	case "reset-password":
@@ -156,13 +158,13 @@ func (a *app) dispatch(ctx context.Context, command string, args []string) int {
 		}
 		return a.restoreFrom(ctx, path)
 	case "restart":
-		return a.cmdRestart(ctx)
+		return a.cmdRestart(ctx, args)
 	case "logs":
 		return a.cmdLogs(ctx, args)
 	case "update":
 		return a.cmdUpdate(ctx, args)
 	case "reinstall":
-		return a.cmdReinstall(ctx)
+		return a.cmdReinstall(ctx, args)
 	case "uninstall":
 		return a.cmdUninstall(ctx, args)
 	case "menu":
@@ -245,6 +247,28 @@ func (a *app) cmdSetWebPath(ctx context.Context, args []string) int {
 		return exitFailed
 	}
 	return a.applyAddress(ctx, current.Port, webPath)
+}
+
+func (a *app) cmdSetHTTPAccess(ctx context.Context, args []string) int {
+	if len(args) != 1 {
+		a.sayf("usage: tnp set-http-access <allow|block>")
+		return exitUsage
+	}
+	var enabled bool
+	switch args[0] {
+	case "allow":
+		enabled = true
+	case "block":
+		enabled = false
+	default:
+		a.sayf("tnp set-http-access: expected allow or block, got %q", args[0])
+		return exitUsage
+	}
+	if err := a.setHTTPAccess(ctx, enabled); err != nil {
+		a.failf("%v", err)
+		return exitFailed
+	}
+	return exitOK
 }
 
 // applyAddress runs the change and turns its outcome into an exit code.
@@ -346,7 +370,11 @@ func (a *app) cmdResetPassword(ctx context.Context, args []string) int {
 	return exitOK
 }
 
-func (a *app) cmdRestart(ctx context.Context) int {
+func (a *app) cmdRestart(ctx context.Context, args []string) int {
+	if len(args) != 0 {
+		a.sayf("usage: tnp restart")
+		return exitUsage
+	}
 	if err := restartService(ctx); err != nil {
 		a.failf("%v", err)
 		return exitFailed
@@ -371,16 +399,22 @@ func (a *app) cmdRestart(ctx context.Context) int {
 
 func (a *app) cmdLogs(ctx context.Context, args []string) int {
 	lines := 50
+	seenLines := false
 	for i := 0; i < len(args); i++ {
-		if args[i] == "-n" && i+1 < len(args) {
+		if args[i] == "-n" && i+1 < len(args) && !seenLines {
 			i++
 			n, err := strconv.Atoi(args[i])
-			if err != nil {
-				a.sayf("tnp logs: -n needs a number")
+			if err != nil || n < 1 || n > 10000 {
+				a.sayf("tnp logs: -n must be a number from 1 to 10000")
 				return exitUsage
 			}
 			lines = n
+			seenLines = true
+			continue
 		}
+		a.sayf("tnp logs: unexpected argument %q", args[i])
+		a.sayf("usage: tnp logs [-n <1-10000>]")
+		return exitUsage
 	}
 	out := journalTail(ctx, lines)
 	if out == "" {
@@ -394,10 +428,18 @@ func (a *app) cmdLogs(ctx context.Context, args []string) int {
 func (a *app) cmdUpdate(ctx context.Context, args []string) int {
 	wantVersion := ""
 	for i := 0; i < len(args); i++ {
-		if args[i] == "--version" && i+1 < len(args) {
+		if args[i] == "--version" && i+1 < len(args) && wantVersion == "" {
 			i++
 			wantVersion = args[i]
+			if wantVersion == "" || strings.HasPrefix(wantVersion, "-") {
+				a.sayf("tnp update: --version needs a release tag")
+				return exitUsage
+			}
+			continue
 		}
+		a.sayf("tnp update: unexpected argument %q", args[i])
+		a.sayf("usage: tnp update [--version <tag>]")
+		return exitUsage
 	}
 	if err := a.update(ctx, wantVersion); err != nil {
 		a.failf("%v", err)
@@ -406,7 +448,11 @@ func (a *app) cmdUpdate(ctx context.Context, args []string) int {
 	return a.cmdStatus(ctx)
 }
 
-func (a *app) cmdReinstall(ctx context.Context) int {
+func (a *app) cmdReinstall(ctx context.Context, args []string) int {
+	if len(args) != 0 {
+		a.sayf("usage: tnp reinstall")
+		return exitUsage
+	}
 	if !a.assumeYes {
 		ok, err := a.confirm(ctx, "Reinstall the panel at its current version? Tunnels and data are kept.")
 		if err != nil || !ok {
@@ -444,6 +490,10 @@ func (a *app) cmdUninstall(ctx context.Context, args []string) int {
 		a.sayf("")
 		a.sayf("--panel removes the panel and leaves this CLI, so it can be reinstalled from here.")
 		a.sayf("--cli removes this CLI and leaves the panel running.")
+		return exitUsage
+	}
+	if !panel && (purgeTunnels || purgeData) {
+		a.sayf("tnp uninstall: --purge-tunnels and --purge-data require --panel")
 		return exitUsage
 	}
 
@@ -519,6 +569,7 @@ func (a *app) usage() {
 	b.WriteString(head("Where it serves, and who can sign in"))
 	b.WriteString(cmd("tnp set-port <port>", "move the panel to another port"))
 	b.WriteString(cmd("tnp set-web-path <path>", `move it to another path; "" serves it at the root`))
+	b.WriteString(cmd("tnp set-http-access <allow|block>", "allow HTTP, or require HTTPS"))
 	b.WriteString(cmd("tnp set-username <name>", "rename the operator account"))
 	b.WriteString(cmd("tnp reset-password", "set a password without knowing the old one"))
 	b.WriteString("  " + pad("", 28) + dim("[--username <name>] [--password <pw>]") + "\n")

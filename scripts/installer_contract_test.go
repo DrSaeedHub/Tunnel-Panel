@@ -329,6 +329,14 @@ func TestPurgeRemovesTheUnitsThePanelActuallyWrites(t *testing.T) {
 	}
 }
 
+func TestInstallerRejectsPurgeFlagsOutsideUninstallMode(t *testing.T) {
+	script := readScript(t, "install.sh")
+	if !strings.Contains(script, `if (( UPGRADE_REQUESTED && UNINSTALL_REQUESTED )); then`) ||
+		!strings.Contains(script, `if (( (PURGE_TUNNELS || PURGE_DATA || REMOVE_CLI) && !UNINSTALL_REQUESTED )); then`) {
+		t.Error("the installer can silently ignore conflicting install, upgrade, or purge options")
+	}
+}
+
 // The installer has to install the management CLI, and remove it again.
 //
 // It is not an optional extra: re-running the installer hands over to it, and

@@ -34,6 +34,7 @@ function address(overrides: Record<string, unknown> = {}) {
     base_path: '/panel-a1b2c3/',
     url: 'http://203.0.113.10:8443/panel-a1b2c3/',
     tls_enabled: false,
+    http_enabled: true,
     tls_cert_file: '',
     tls_key_file: '',
     sources: { port: 'database', web_path: 'database' },
@@ -150,6 +151,7 @@ describe('PanelAddressSection', () => {
         web_path: '',
         tls_cert_file: '',
         tls_key_file: '',
+        http_enabled: true,
         public_host: '',
       }),
     )
@@ -162,6 +164,7 @@ describe('PanelAddressSection', () => {
       port: 8443,
       web_path: 'panel-a1b2c3',
       tls_enabled: true,
+      http_enabled: true,
       health_url: 'https://203.0.113.10:8443/panel-a1b2c3/api/v1/system/health',
       restarting: false,
       automatic_redirect: true,
@@ -189,6 +192,50 @@ describe('PanelAddressSection', () => {
         web_path: 'panel-a1b2c3',
         tls_cert_file: '/etc/letsencrypt/live/panel/fullchain.pem',
         tls_key_file: '/etc/letsencrypt/live/panel/privkey.pem',
+        http_enabled: true,
+        public_host: '',
+      }),
+    )
+  })
+
+  it('blocks plain HTTP only when requested while keeping HTTPS configured', async () => {
+    vi.mocked(api.get).mockImplementation(
+      async () =>
+        address({
+          url: 'https://203.0.113.10:8443/panel-a1b2c3/',
+          tls_enabled: true,
+          tls_cert_file: '/etc/ssl/panel/fullchain.pem',
+          tls_key_file: '/etc/ssl/panel/privkey.pem',
+        }) as never,
+    )
+    vi.mocked(api.post).mockResolvedValue({
+      url: 'https://203.0.113.10:8443/panel-a1b2c3/',
+      previous_url: 'https://203.0.113.10:8443/panel-a1b2c3/',
+      port: 8443,
+      web_path: 'panel-a1b2c3',
+      tls_enabled: true,
+      http_enabled: false,
+      health_url: 'https://203.0.113.10:8443/panel-a1b2c3/api/v1/system/health',
+      restarting: false,
+      automatic_redirect: true,
+      session_survives: true,
+      detail: 'The panel is restarting.',
+    } as never)
+
+    mount()
+    const blockHTTP = await screen.findByRole('switch', { name: /block http access/i })
+    expect(blockHTTP).not.toBeChecked()
+    fireEvent.click(blockHTTP)
+    fireEvent.click(screen.getByRole('button', { name: /apply panel settings/i }))
+    fireEvent.click(await screen.findByRole('button', { name: /apply settings/i }))
+
+    await waitFor(() =>
+      expect(api.post).toHaveBeenCalledWith('/system/address', {
+        port: 8443,
+        web_path: 'panel-a1b2c3',
+        tls_cert_file: '/etc/ssl/panel/fullchain.pem',
+        tls_key_file: '/etc/ssl/panel/privkey.pem',
+        http_enabled: false,
         public_host: '',
       }),
     )
@@ -203,6 +250,7 @@ describe('PanelAddressSection', () => {
         port: 8443,
         web_path: 'panel-a1b2c3',
         tls_enabled: true,
+        http_enabled: true,
         health_url: 'https://panel.example.com:8443/panel-a1b2c3/api/v1/system/health',
         restarting: false,
         automatic_redirect: false,
@@ -231,6 +279,7 @@ describe('PanelAddressSection', () => {
         web_path: 'panel-a1b2c3',
         tls_cert_file: '/etc/letsencrypt/live/panel/fullchain.pem',
         tls_key_file: '/etc/letsencrypt/live/panel/privkey.pem',
+        http_enabled: true,
         public_host: 'panel.example.com',
       }),
     )

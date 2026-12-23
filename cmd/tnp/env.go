@@ -158,6 +158,7 @@ type panelEnv struct {
 	WebPath     string
 	TLSCertFile string
 	TLSKeyFile  string
+	HTTPEnabled bool
 	// PortSet and WebPathSet record that the file supplied these, as opposed to
 	// them being the defaults filled in below. The address resolver needs the
 	// difference: an absent value is not an instruction, and treating the
@@ -181,6 +182,7 @@ func readPanelEnv(path string) (*panelEnv, error) {
 		DataDir: config.DefaultDataDir,
 		Host:    config.DefaultBindHost,
 		Port:    config.DefaultBindPort,
+		HTTPEnabled: true,
 	}
 	if v, ok := file.Get(config.EnvDataDir); ok && strings.TrimSpace(v) != "" {
 		out.DataDir = strings.TrimSpace(v)
@@ -212,9 +214,21 @@ func readPanelEnv(path string) (*panelEnv, error) {
 	out.PublicHost = strings.TrimSpace(out.PublicHost)
 	out.TLSCertFile = strings.TrimSpace(out.TLSCertFile)
 	out.TLSKeyFile = strings.TrimSpace(out.TLSKeyFile)
+	if value, ok := file.Get(config.EnvHTTPEnabled); ok {
+		httpEnabled, parseErr := strconv.ParseBool(strings.TrimSpace(value))
+		if parseErr != nil {
+			return nil, fmt.Errorf("%s in %s is %q, which is not a boolean",
+				config.EnvHTTPEnabled, path, value)
+		}
+		out.HTTPEnabled = httpEnabled
+	}
 	if (out.TLSCertFile == "") != (out.TLSKeyFile == "") {
 		return nil, fmt.Errorf("%s and %s in %s must be configured together",
 			config.EnvTLSCertFile, config.EnvTLSKeyFile, path)
+	}
+	if !out.HTTPEnabled && (out.TLSCertFile == "" || out.TLSKeyFile == "") {
+		return nil, fmt.Errorf("%s is disabled in %s but HTTPS is not configured",
+			config.EnvHTTPEnabled, path)
 	}
 	out.DBPath = filepath.Join(out.DataDir, config.DefaultDBFileName)
 	if v, ok := file.Get(config.EnvDBPath); ok && strings.TrimSpace(v) != "" {

@@ -37,7 +37,11 @@ bash <(curl -Ls https://raw.githubusercontent.com/profazel/Tunnel-Panel/alfa/scr
 
 It asks for an admin username, a password, a port and a web path — proposing a random port and
 a random web path, so accepting the defaults is the safe choice rather than the lazy one. Without
-a certificate the panel serves HTTP; enable native HTTPS by supplying both certificate and key:
+a certificate the panel serves HTTP. HTTPS is optional and can be configured later under
+**Settings → Panel address**, without reinstalling. HTTP remains available on the same port by
+default after HTTPS is enabled; turn on **Block HTTP access** there to require HTTPS. HTTP does
+not encrypt credentials or session traffic, so use HTTPS on untrusted networks. To enable native
+HTTPS during installation, supply both certificate and key:
 
 ```bash
 bash <(curl -Ls https://raw.githubusercontent.com/profazel/Tunnel-Panel/alfa/scripts/install.sh) \
@@ -74,6 +78,9 @@ IP-based URL to a new domain over HTTP, apply the hostname first, reopen the pan
 then enable HTTPS; this avoids the browser's cross-origin security policy interrupting the
 restart check. The panel validates the certificate/hostname pair, stores the paths and host in its
 systemd environment file and restarts the service; certificate renewal still requires a restart.
+The **Block HTTP access** switch appears below the HTTPS settings and is off by default. It can
+only be enabled after HTTPS is configured. The CLI exposes the same setting as
+`tnp set-http-access allow` or `tnp set-http-access block`; `tnp status` reports the current state.
 For a panel currently served over HTTP, remote API requests (including sign-in and setup) are
 refused rather than sending credentials in cleartext. Configure TLS through a local connection
 or an SSH port forward first; loopback access remains available. A reverse proxy must be listed
@@ -415,8 +422,10 @@ tnp set-username …  # rename the operator account
 tnp reset-password  # when you are locked out
 tnp backup          # write a backup file, or issue a one-time download link
 tnp restore <file>  # restore one
-tnp reinstall       # repair binaries, unit and permissions without touching data
-tnp uninstall       # remove the panel; tunnels and database are asked about separately
+tnp reinstall       # repair from the current release; data and tunnels are kept
+tnp uninstall --panel                 # remove the panel; prompts about tunnels and data
+tnp uninstall --panel --purge-data --purge-tunnels --yes
+tnp uninstall --cli --yes             # remove only the management CLI
 ```
 
 ## What gets installed
@@ -453,6 +462,7 @@ configured in the panel itself and stored in the database.
 | `GRE_PANEL_WEB_PATH` | — | Secret URL prefix; everything is served under it |
 | `GRE_PANEL_TLS_CERT_FILE` | — | PEM certificate chain; enables HTTPS when paired with the key |
 | `GRE_PANEL_TLS_KEY_FILE` | — | Matching PEM private key |
+| `GRE_PANEL_HTTP_ENABLED` | `true` | Serve HTTP alongside HTTPS; set to `false` only when HTTPS is configured |
 | `GRE_PANEL_PUBLIC_HOST` | — | Optional DNS name or IP used for panel URLs; empty selects a certificate SAN or server address |
 | `GRE_PANEL_DEV_MODE` | `false` | Fake link manager, for running unprivileged |
 | `GRE_PANEL_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
@@ -463,7 +473,9 @@ configured in the panel itself and stored in the database.
 
 Set both TLS variables (or use `--tls-cert-file` and `--tls-key-file`) to enable HTTPS. The
 certificate is loaded at startup; a missing, invalid or mismatched pair prevents the service from
-starting rather than silently falling back to HTTP. Run `gre-panel --help` for the full list, and
+starting rather than silently falling back. When TLS is configured, the same listen port serves
+both HTTPS and unencrypted HTTP by default. `GRE_PANEL_HTTP_ENABLED=false` blocks the HTTP
+protocol and is rejected unless TLS is configured. Run `gre-panel --help` for the full list, and
 `gre-panel --version` for the build stamp.
 
 ## Building from source
