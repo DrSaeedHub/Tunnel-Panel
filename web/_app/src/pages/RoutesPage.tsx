@@ -63,7 +63,6 @@ import { RouteFormDialog } from '@/components/routes/RouteFormDialog'
 import { DeleteRouteDialog } from '@/components/routes/DeleteRouteDialog'
 import { BulkRouteDialog, type BulkAction } from '@/components/routes/BulkRouteDialog'
 import { ForwardingBanner } from '@/components/routes/ForwardingBanner'
-import { LoginActivityCard } from '@/components/auth/LoginActivityCard'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 
 /** `order` is the emission order, which is the only one drag applies to. */
@@ -271,8 +270,6 @@ export default function RoutesPage() {
           </CardContent>
         </Card>
       </StaleWrapper>
-
-      <LoginActivityCard compact />
 
       <Card>
         <CardContent className="space-y-3">
