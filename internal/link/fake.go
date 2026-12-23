@@ -81,10 +81,17 @@ func (f *Fake) Name() string { return ManagerFake }
 func (f *Fake) Capabilities() Capabilities {
 	types := map[string]TypeSupport{}
 	for _, kind := range TunnelKinds() {
+		supported := !f.UnsupportedKinds[kind]
+		state := CapabilitySupported
+		if !supported {
+			state = CapabilityUnsupported
+		}
 		types[kind] = TypeSupport{
-			Supported: !f.UnsupportedKinds[kind],
-			Manager:   ManagerFake,
-			Note:      "simulated: this manager changes nothing on the host",
+			Supported:  supported,
+			Manager:    ManagerFake,
+			Note:       "simulated: this manager changes nothing on the host",
+			Candidates: TunnelManagerCandidates(kind),
+			State:      state,
 		}
 	}
 	return Capabilities{

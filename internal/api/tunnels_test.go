@@ -925,9 +925,11 @@ func TestCapabilitiesReportTheLiveLinkManager(t *testing.T) {
 	}
 	var caps struct {
 		TunnelTypes []struct {
-			TunnelTypeID int64  `json:"tunnel_type_id"`
-			Supported    bool   `json:"supported"`
-			LinkManager  string `json:"link_manager"`
+			TunnelTypeID int64    `json:"tunnel_type_id"`
+			Supported    bool     `json:"supported"`
+			LinkManager  string   `json:"link_manager"`
+			Candidates   []string `json:"candidates"`
+			State        string   `json:"state"`
 		} `json:"tunnel_types"`
 		Persistence []struct {
 			PersistenceTypeID int64 `json:"persistence_type_id"`
@@ -945,8 +947,11 @@ func TestCapabilitiesReportTheLiveLinkManager(t *testing.T) {
 		t.Fatalf("tunnel types = %+v", caps.TunnelTypes)
 	}
 	for _, tt := range caps.TunnelTypes {
-		if !tt.Supported || tt.LinkManager == "" {
+		if !tt.Supported || tt.LinkManager == "" || tt.State != link.CapabilitySupported {
 			t.Fatalf("every type must be attributed to a manager: %+v", tt)
+		}
+		if len(tt.Candidates) == 0 {
+			t.Fatalf("every tunnel type must report its possible managers: %+v", tt)
 		}
 	}
 	// Runtime persistence is always available; it configures the kernel only.

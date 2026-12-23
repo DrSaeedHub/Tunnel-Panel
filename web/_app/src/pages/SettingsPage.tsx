@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useMemo, useState } from 'react'
-import { useSearchParams } from 'react-router-dom'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, RotateCcw, Save, Search, X } from 'lucide-react'
@@ -11,7 +11,7 @@ import { useToast } from '@/providers/ToastProvider'
 import { usePreferences } from '@/providers/PreferencesProvider'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Input, Select } from '@/components/ui/form'
+import { Input } from '@/components/ui/form'
 import { EmptyState, ErrorState, Skeleton, describeError } from '@/components/ui/feedback'
 import { SettingField } from '@/components/settings/SettingField'
 import { TelegramTestButton } from '@/components/settings/TelegramTestButton'
@@ -36,7 +36,7 @@ export default function SettingsPage() {
   const { t } = useTranslation()
   const { toast } = useToast()
   const queryClient = useQueryClient()
-  const [params, setParams] = useSearchParams()
+  const [params] = useSearchParams()
 
   const section = params.get('section') ?? ''
   const [search, setSearch] = useState('')
@@ -277,38 +277,74 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      {/* A two-step selector replaces the long, easy-to-miss horizontal list on phones. */}
+      {/* Keep the three main areas visible on every screen size. */}
       {!searching ? (
-        <nav className="grid gap-2 sm:grid-cols-2 lg:hidden" aria-label={t('settings.title')}>
-          <Select
-            value={currentPage.group}
-            onValueChange={(group) => {
-              const first = pages.find((page) => page.group === group)
-              if (!first) return
-              const next = new URLSearchParams(params)
-              next.set('section', first.key)
-              setParams(next)
-            }}
-            aria-label={t('settings.groupLabel')}
-            options={pageGroups.map((group) => ({
-              value: group,
-              label: t(`settings.group.${group}`),
-            }))}
-          />
-          <Select
-            value={currentPage.key}
-            onValueChange={(key) => {
-              const next = new URLSearchParams(params)
-              next.set('section', key)
-              setParams(next)
-            }}
-            aria-label={t('settings.sectionLabel')}
-            options={currentGroupPages.map(({ key, labelKey }) => ({
-              value: key,
-              label: t(labelKey),
-            }))}
-          />
-        </nav>
+        <>
+          <nav className="grid gap-3 sm:grid-cols-3" aria-label={t('settings.groupLabel')}>
+            {pageGroups.map((group) => {
+              const groupPages = pages.filter((page) => page.group === group)
+              const firstPage = groupPages[0]
+              if (!firstPage) return null
+              const Icon = firstPage.Icon
+              const active = currentPage.group === group
+              return (
+                <Link
+                  key={group}
+                  to={`/settings?section=${firstPage.key}`}
+                  aria-current={active ? 'page' : undefined}
+                  className={cn(
+                    'rounded-xl border p-3.5 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    active
+                      ? 'border-accent bg-accent-muted/40 shadow-sm'
+                      : 'bg-surface hover:border-accent/40 hover:bg-muted/50',
+                  )}
+                >
+                  <span className="flex items-start gap-3">
+                    <span
+                      className={cn(
+                        'grid size-9 shrink-0 place-items-center rounded-lg',
+                        active ? 'bg-accent text-accent-foreground' : 'bg-muted text-muted-foreground',
+                      )}
+                    >
+                      <Icon className="size-4" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold">{t(`settings.group.${group}`)}</span>
+                      <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
+                        {t(`settings.groupHelp.${group}`, '')}
+                      </span>
+                    </span>
+                  </span>
+                </Link>
+              )
+            })}
+          </nav>
+
+          <nav
+            className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4"
+            aria-label={t(`settings.group.${currentPage.group}`)}
+          >
+            {currentGroupPages.map(({ key, Icon, labelKey }) => {
+              const active = currentPage.key === key
+              return (
+                <Link
+                  key={key}
+                  to={`/settings?section=${key}`}
+                  aria-current={active ? 'page' : undefined}
+                  className={cn(
+                    'flex min-h-11 items-center gap-2 rounded-lg border px-3 py-2 text-start text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    active
+                      ? 'border-accent/60 bg-accent-muted/30 text-accent'
+                      : 'bg-surface text-muted-foreground hover:bg-muted/50 hover:text-foreground',
+                  )}
+                >
+                  <Icon className="size-4 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 truncate">{t(labelKey)}</span>
+                </Link>
+              )
+            })}
+          </nav>
+        </>
       ) : null}
 
       {searching ? (

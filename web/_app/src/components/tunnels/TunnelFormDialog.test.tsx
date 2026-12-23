@@ -384,12 +384,20 @@ describe('changing something that needs the tunnel rebuilt', () => {
     }
   }
 
-  async function openEditor(previewResponse: Record<string, unknown>) {
+  async function openEditor(
+    previewResponse: Record<string, unknown>,
+    tunnelTypes: {
+      tunnel_type_id: number
+      title: string
+      supported: boolean
+      state?: 'supported' | 'unsupported' | 'unknown'
+    }[] = [{ tunnel_type_id: 1, title: 'GRE', supported: true, state: 'supported' }],
+  ) {
     const { api } = await import('@/lib/api')
     vi.mocked(api.get).mockImplementation(async (path: string) => {
       if (path === '/settings') return { settings: {} }
       if (path === '/system/capabilities') {
-        return { tunnel_types: [{ id: 1, name: 'gre', supported: true }], persistence: [] }
+        return { tunnel_types: tunnelTypes, persistence: [] }
       }
       if (path === '/pools') return { pools: [] }
       if (path === '/tunnels') return { tunnels: [] }
@@ -417,6 +425,20 @@ describe('changing something that needs the tunnel rebuilt', () => {
     } as any)
     return api
   }
+
+  it('shows unsupported tunnel types but prevents selecting them', async () => {
+    await openEditor(preview(), [
+      { tunnel_type_id: TunnelType.GRE, title: 'GRE', supported: true, state: 'supported' },
+      { tunnel_type_id: TunnelType.ERSPAN, title: 'ERSPAN', supported: false, state: 'unsupported' },
+    ])
+    const tunnel = { ...existing, tunnel_type_id: TunnelType.GRE }
+    render(wrapDialog(<TunnelFormDialog open onOpenChange={() => {}} tunnel={tunnel} />))
+
+    fireEvent.click(await screen.findByRole('combobox', { name: /tunnel type/i }))
+    const erspan = await screen.findByRole('option', { name: /erspan/i })
+    expect(erspan).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByText(/not supported by the installed backend/i)).toBeInTheDocument()
+  })
 
   it('lets the button be pressed and explains the rebuild instead', async () => {
     const api = await openEditor(preview())

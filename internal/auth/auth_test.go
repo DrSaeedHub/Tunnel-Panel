@@ -836,6 +836,24 @@ func TestRateLimiterResetAndDisable(t *testing.T) {
 	}
 }
 
+func TestRateLimiterShortWindowDoesNotPruneLongWindowFailures(t *testing.T) {
+	limiter := NewRateLimiter()
+	now := time.Now()
+	limiter.now = func() time.Time { return now }
+	if got := limiter.RecordFailure("ip", 5, 15*time.Minute); got {
+		t.Fatal("first IP failure reached the limit")
+	}
+	now = now.Add(2 * time.Minute)
+	if !limiter.Allow("account", 1, time.Minute) {
+		t.Fatal("first account attempt should be allowed")
+	}
+	for i := 1; i < 5; i++ {
+		if got := limiter.RecordFailure("ip", 5, 15*time.Minute); got != (i == 4) {
+			t.Fatalf("IP failure %d reached = %v, want %v", i+1, got, i == 4)
+		}
+	}
+}
+
 func TestForwardedHTTPSRequiresExplicitTrustedProxy(t *testing.T) {
 	tests := []struct {
 		name   string

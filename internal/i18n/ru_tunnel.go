@@ -211,6 +211,7 @@ func init() {
 		"direct netlink, no process is spawned": "прямой netlink, процесс не запускается",
 		"netlink is only available on Linux": "netlink доступен только в Linux",
 		"no link manager can serve this type": "ни один менеджер линков не может обслужить этот тип",
+		"%w: iproute2 does not support tunnel type %s": "%w: iproute2 не поддерживает тип туннеля %s",
 		"served here because netlink library coverage of the IPv6 GRE variants is incomplete": "обслуживается здесь, потому что покрытие библиотекой netlink вариантов IPv6 GRE неполное",
 		"served through the ip command, because the netlink library does not carry this tunnel type": "обслуживается через команду ip, потому что библиотека netlink не поддерживает этот тип туннеля",
 		"%w: the netlink library does not carry the %s tunnel type": "%w: библиотека netlink не поддерживает тип туннеля %s",

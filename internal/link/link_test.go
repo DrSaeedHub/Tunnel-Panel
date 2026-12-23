@@ -264,6 +264,36 @@ func TestTunnelKindsIncludeTheNewTypes(t *testing.T) {
 	}
 }
 
+func TestTunnelManagerCandidateMatrix(t *testing.T) {
+	tests := []struct {
+		kind string
+		want []string
+	}{
+		{KindGRE, []string{ManagerNetlink, ManagerIP}},
+		{KindGRETAP, []string{ManagerNetlink, ManagerIP}},
+		{KindIP6GRE, []string{ManagerIP}},
+		{KindIP6GRETAP, []string{ManagerIP}},
+		{KindIPIP, []string{ManagerNetlink, ManagerIP}},
+		{KindSIT, []string{ManagerNetlink, ManagerIP}},
+		{KindERSPAN, []string{ManagerIP}},
+		{KindBareUDP, []string{ManagerIP}},
+	}
+	for _, tt := range tests {
+		got := TunnelManagerCandidates(tt.kind)
+		if len(got) != len(tt.want) {
+			t.Fatalf("%s candidates = %v, want %v", tt.kind, got, tt.want)
+		}
+		for i := range got {
+			if got[i] != tt.want[i] {
+				t.Fatalf("%s candidates = %v, want %v", tt.kind, got, tt.want)
+			}
+		}
+	}
+	if got := TunnelManagerCandidates("unknown"); len(got) != 0 {
+		t.Fatalf("unknown type candidates = %v, want none", got)
+	}
+}
+
 func TestAddressArgs(t *testing.T) {
 	addr := Address{Address: "172.17.7.1", PrefixLength: 30, Family: FamilyIPv4}
 	if got := strings.Join(AddAddressArgs("/sbin/ip", "gre-a-7", addr), " "); got !=
@@ -531,6 +561,50 @@ func TestFallbackForcedUsesTheSecondary(t *testing.T) {
 	}
 	if _, err := secondary.Get(ctx, "gre-a-1"); err != nil {
 		t.Fatalf("the forced manager was not used: %v", err)
+	}
+}
+
+func TestFallbackCreateRejectsAnExplicitlyUnsupportedKindBeforeMutation(t *testing.T) {
+	primary := NewFake()
+	primary.UnsupportedKinds[KindERSPAN] = true
+	runner := exec.NewFakeRunner()
+	runner.Handler = func(argv []string) (exec.Result, error) {
+		if len(argv) == 4 && argv[1] == "link" && argv[2] == "help" {
+			return exec.Result{Stderr: "Error: Unknown device type"}, errors.New("exit 255")
+		}
+		t.Fatalf("unexpected mutating command after unsupported probe: %v", argv)
+		return exec.Result{}, nil
+	}
+	fallback := NewFallback(primary, NewIPCommand("/sbin/ip", runner))
+	err := fallback.Create(context.Background(), TunnelSpec{Name: "erspan-a-1", Kind: KindERSPAN})
+	if !errors.Is(err, ErrTunnelTypeUnsupported) {
+		t.Fatalf("Create() error = %v, want ErrTunnelTypeUnsupported", err)
+	}
+	if got := len(runner.Calls()); got != 1 {
+		t.Fatalf("ran %d ip commands, want only the read-only capability probe", got)
+	}
+}
+
+func TestFallbackCreateTriesAnUnknownTypeProbe(t *testing.T) {
+	primary := NewFake()
+	primary.UnsupportedKinds[KindERSPAN] = true
+	runner := exec.NewFakeRunner()
+	runner.Handler = func(argv []string) (exec.Result, error) {
+		if len(argv) == 4 && argv[1] == "link" && argv[2] == "help" {
+			return exec.Result{Stdout: "unrecognized help format"}, nil
+		}
+		if len(argv) > 4 && argv[1] == "link" && argv[2] == "add" {
+			return exec.Result{}, nil
+		}
+		t.Fatalf("unexpected command: %v", argv)
+		return exec.Result{}, nil
+	}
+	fallback := NewFallback(primary, NewIPCommand("/sbin/ip", runner))
+	if err := fallback.Create(context.Background(), TunnelSpec{Name: "erspan-a-1", Kind: KindERSPAN}); err != nil {
+		t.Fatalf("Create() should try the backend when support is unknown: %v", err)
+	}
+	if got := len(runner.Calls()); got != 2 {
+		t.Fatalf("ran %d ip commands, want probe and create", got)
 	}
 }
 

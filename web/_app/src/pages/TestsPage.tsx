@@ -4,13 +4,20 @@ import { useQuery } from '@tanstack/react-query'
 import { Activity, Loader2, Play, RefreshCw, Square, Trophy } from 'lucide-react'
 
 import { api } from '@/lib/api'
-import type { PingSummary, TunnelResponse, TunnelListResponse } from '@/lib/types'
-import { formatMs, formatPercent, tunnelLabel } from '@/lib/format'
+import type {
+  AnalyzeResult,
+  MtuProbeResponse,
+  PingSummary,
+  TcpCheckResult,
+  TunnelResponse,
+  TunnelListResponse,
+} from '@/lib/types'
+import { formatCount, formatMs, formatPercent, tunnelLabel } from '@/lib/format'
 import { usePreferences } from '@/providers/PreferencesProvider'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 import { Button } from '@/components/ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
-import { Field, Select } from '@/components/ui/form'
+import { Checkbox, Field, Select } from '@/components/ui/form'
 import { Badge, EmptyState, ErrorState, Skeleton } from '@/components/ui/feedback'
 import { Technical, TunnelName } from '@/components/ui/technical'
 import { cn } from '@/lib/utils'
@@ -20,12 +27,34 @@ type TestState = 'waiting' | 'running' | 'complete' | 'skipped' | 'failed'
 interface TestRow {
   entry: TunnelResponse
   state: TestState
-  reason?: 'disabled' | 'down' | 'noPeer'
+  reason?: 'disabled' | 'down' | 'noPeer' | 'notSelected'
   summary?: PingSummary
+  tcp?: TcpCheckResult
+  mtu?: MtuProbeResponse['result']
+  analysis?: AnalyzeResult
+  diagnosticErrors?: { check: string; message: string }[]
   error?: string
 }
 
 type CompletedTestRow = TestRow & { summary: PingSummary }
+
+async function optionalCheck<T>(
+  check: string,
+  run: () => Promise<T>,
+  signal: AbortSignal,
+): Promise<{ value?: T; error?: { check: string; message: string }; cancelled?: boolean }> {
+  try {
+    return { value: await run() }
+  } catch (error) {
+    if (signal.aborted) return { cancelled: true }
+    return {
+      error: {
+        check,
+        message: error instanceof Error ? error.message : String(error),
+      },
+    }
+  }
+}
 
 const SAMPLE_OPTIONS = [
   { value: '5', label: '5' },
@@ -87,7 +116,9 @@ export default function TestsPage() {
   const { t } = useTranslation()
   const { digits } = usePreferences()
   const [sampleCount, setSampleCount] = useState('10')
+  const [testMode, setTestMode] = useState<'quick' | 'full'>('quick')
   const [rows, setRows] = useState<TestRow[]>([])
+  const [excludedIds, setExcludedIds] = useState<Set<number>>(() => new Set())
   const [running, setRunning] = useState(false)
   const [activeTunnel, setActiveTunnel] = useState('')
   const abortRef = useRef<AbortController | null>(null)
@@ -104,6 +135,10 @@ export default function TestsPage() {
     () => (tunnelQuery.data ?? []).filter((entry) => !skipReason(entry)),
     [tunnelQuery.data],
   )
+  const selected = useMemo(
+    () => eligible.filter((entry) => !excludedIds.has(entry.tunnel.tunnel_id)),
+    [eligible, excludedIds],
+  )
   const displayRows = useMemo(
     () =>
       rows.length
@@ -117,20 +152,25 @@ export default function TestsPage() {
   const best = useMemo(() => recommendation(displayRows), [displayRows])
 
   async function runTests() {
-    if (!tunnelQuery.data || running) return
+    if (!tunnelQuery.data || running || !selected.length) return
     const controller = new AbortController()
     abortRef.current = controller
     setRunning(true)
     setActiveTunnel('')
+    const selectedIds = new Set(selected.map((entry) => entry.tunnel.tunnel_id))
 
     const initialRows = tunnelQuery.data.map((entry): TestRow => {
       const reason = skipReason(entry)
-      return { entry, state: reason ? 'skipped' : 'waiting', reason }
+      if (reason) return { entry, state: 'skipped', reason }
+      if (!selectedIds.has(entry.tunnel.tunnel_id)) {
+        return { entry, state: 'skipped', reason: 'notSelected' }
+      }
+      return { entry, state: 'waiting' }
     })
     setRows(initialRows)
 
     try {
-      for (const entry of eligible) {
+      for (const entry of selected) {
         if (controller.signal.aborted) break
         const id = entry.tunnel.tunnel_id
         setActiveTunnel(tunnelLabel(entry.tunnel))
@@ -148,11 +188,71 @@ export default function TestsPage() {
             },
             { signal: controller.signal },
           )
-          setRows((current) =>
-            current.map((row) =>
-              row.entry.tunnel.tunnel_id === id ? { entry, state: 'complete', summary } : row,
-            ),
-          )
+          let tcp: TcpCheckResult | undefined
+          let mtu: MtuProbeResponse['result'] | undefined
+          let analysis: AnalyzeResult | undefined
+          const diagnosticErrors: { check: string; message: string }[] = []
+          const saveCompletedRow = () =>
+            setRows((current) =>
+              current.map((row) =>
+                row.entry.tunnel.tunnel_id === id
+                  ? { entry, state: 'complete', summary, tcp, mtu, analysis, diagnosticErrors }
+                  : row,
+              ),
+            )
+          if (testMode === 'full') {
+            const tcpCheck = await optionalCheck(
+              'TCP',
+              () =>
+                api.post<TcpCheckResult>(
+                  `/tunnels/${id}/diagnostics/tcp`,
+                  { target: peerTarget(entry), timeout_seconds: 2 },
+                  { signal: controller.signal },
+                ),
+              controller.signal,
+            )
+            tcp = tcpCheck.value
+            if (tcpCheck.error) diagnosticErrors.push(tcpCheck.error)
+            if (tcpCheck.cancelled || controller.signal.aborted) {
+              saveCompletedRow()
+              break
+            }
+
+            const mtuCheck = await optionalCheck(
+              'MTU',
+              () =>
+                api.post<MtuProbeResponse>(
+                  `/tunnels/${id}/diagnostics/mtu-probe`,
+                  { probe_tunnel: false, timeout_seconds: 1 },
+                  { signal: controller.signal },
+                ),
+              controller.signal,
+            )
+            mtu = mtuCheck.value?.result
+            if (mtuCheck.error) diagnosticErrors.push(mtuCheck.error)
+            if (mtuCheck.cancelled || controller.signal.aborted) {
+              saveCompletedRow()
+              break
+            }
+
+            const analysisCheck = await optionalCheck(
+              'Analysis',
+              () =>
+                api.post<{ result: AnalyzeResult }>(
+                  `/tunnels/${id}/diagnostics/analyze`,
+                  { sample_seconds: 0.5 },
+                  { signal: controller.signal },
+                ),
+              controller.signal,
+            )
+            analysis = analysisCheck.value?.result
+            if (analysisCheck.error) diagnosticErrors.push(analysisCheck.error)
+            if (analysisCheck.cancelled || controller.signal.aborted) {
+              saveCompletedRow()
+              break
+            }
+          }
+          saveCompletedRow()
         } catch (error) {
           if (controller.signal.aborted) break
           setRows((current) =>
@@ -193,8 +293,7 @@ export default function TestsPage() {
   return (
     <div className="space-y-5">
       <header className="flex flex-wrap items-end justify-between gap-3">
-        <div className="space-y-1">
-          <h1 className="display text-2xl font-semibold">{t('tests.title')}</h1>
+        <div>
           <p className="max-w-3xl text-sm text-muted-foreground">{t('tests.subtitle')}</p>
         </div>
         <Button
@@ -220,7 +319,87 @@ export default function TestsPage() {
         </CardHeader>
         <CardContent className="space-y-4">
           <p className="text-sm text-muted-foreground">{t('tests.temporaryNote')}</p>
+          <p className="text-xs text-muted-foreground">
+            {testMode === 'full' ? t('tests.fullModeNote') : t('tests.quickModeNote')}
+          </p>
+          <section aria-label={t('tests.selectTitle')} className="space-y-2">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div>
+                <h3 className="text-xs font-semibold">{t('tests.selectTitle')}</h3>
+                <p className="text-2xs text-muted-foreground">
+                  {t('tests.selectedCount', { selected: selected.length, eligible: eligible.length })}
+                </p>
+              </div>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={running || !eligible.length}
+                onClick={() =>
+                  setExcludedIds(
+                    selected.length === eligible.length
+                      ? new Set(eligible.map((entry) => entry.tunnel.tunnel_id))
+                      : new Set(),
+                  )
+                }
+              >
+                {selected.length === eligible.length ? t('tests.clearSelection') : t('tests.selectAll')}
+              </Button>
+            </div>
+            {eligible.length ? (
+              <ul className="grid max-h-48 gap-1 overflow-y-auto rounded-lg border border-border/70 p-2 sm:grid-cols-2">
+                {eligible.map(({ tunnel }) => {
+                  const checked = !excludedIds.has(tunnel.tunnel_id)
+                  const id = `test-tunnel-${tunnel.tunnel_id}`
+                  return (
+                    <li key={tunnel.tunnel_id}>
+                      <div className="flex min-w-0 items-center gap-2 rounded-md px-2 py-1.5 hover:bg-muted/50">
+                        <Checkbox
+                          id={id}
+                          checked={checked}
+                          disabled={running}
+                          aria-label={t('tests.selectTunnel', { name: tunnelLabel(tunnel) })}
+                          onCheckedChange={(value) =>
+                            setExcludedIds((current) => {
+                              const next = new Set(current)
+                              if (value) next.delete(tunnel.tunnel_id)
+                              else next.add(tunnel.tunnel_id)
+                              return next
+                            })
+                          }
+                        />
+                        <label htmlFor={id} className="min-w-0 cursor-pointer">
+                          <TunnelName tunnel={tunnel} className="block truncate text-xs font-medium" />
+                          <Technical className="block truncate text-2xs text-muted-foreground">
+                            {tunnel.interface_name}
+                          </Technical>
+                        </label>
+                      </div>
+                    </li>
+                  )
+                })}
+              </ul>
+            ) : (
+              <p className="rounded-lg border border-border/70 bg-surface-sunken p-3 text-xs text-muted-foreground">
+                {tunnelQuery.data?.length ? t('tests.noEligibleTunnels') : t('tests.noTunnels')}
+              </p>
+            )}
+          </section>
           <div className="flex flex-wrap items-end gap-3">
+            <Field label={t('tests.modeLabel')} className="w-44">
+              {({ id }) => (
+                <Select
+                  id={id}
+                  value={testMode}
+                  onValueChange={(value) => setTestMode(value as 'quick' | 'full')}
+                  options={[
+                    { value: 'quick', label: t('tests.modeQuick') },
+                    { value: 'full', label: t('tests.modeFull') },
+                  ]}
+                  disabled={running}
+                  aria-label={t('tests.modeLabel')}
+                />
+              )}
+            </Field>
             <Field label={t('tests.sampleCount')} className="w-40">
               {({ id }) => (
                 <Select
@@ -245,7 +424,7 @@ export default function TestsPage() {
               <Button
                 variant="primary"
                 onClick={() => void runTests()}
-                disabled={tunnelQuery.isLoading || !eligible.length}
+                disabled={tunnelQuery.isLoading || !selected.length}
               >
                 <Play className="size-4" aria-hidden="true" />
                 {t('tests.run')}
@@ -257,7 +436,7 @@ export default function TestsPage() {
                 {t('tests.testingTunnel', { name: activeTunnel })}
               </span>
             ) : null}
-            {!running && tunnelQuery.data?.length ? (
+            {!running && eligible.length ? (
               <span className="text-xs text-muted-foreground">
                 {t('tests.readyCount', { count: eligible.length })}
               </span>
@@ -350,6 +529,45 @@ export default function TestsPage() {
                     <Metric label={t('tests.loss')} value={summary ? formatPercent(summary.loss_percent, digits) : '—'} />
                     <Metric label={t('tests.latency')} value={formatMs(summary?.rtt_avg_ms, digits) ?? '—'} />
                     <Metric label={t('tests.jitter')} value={formatMs(summary?.jitter_ms, digits) ?? '—'} />
+                    {row.tcp || row.mtu || row.analysis ? (
+                      <div className="grid gap-2 sm:col-span-full sm:grid-cols-3">
+                        {row.tcp ? (
+                          <div className="rounded-lg border border-border/60 p-2">
+                            <p className="text-2xs text-muted-foreground">{t('tests.fullTcp')}</p>
+                            <p className="mt-0.5 text-xs font-medium">
+                              {row.tcp.accepted
+                                ? t('tests.fullTcpAccepted')
+                                : row.tcp.refused
+                                  ? t('tests.fullTcpRefused')
+                                  : t('tests.fullTcpFailed')}
+                            </p>
+                          </div>
+                        ) : null}
+                        {row.diagnosticErrors?.length ? (
+                          <ul className="space-y-1 text-xs text-danger sm:col-span-full">
+                            {row.diagnosticErrors.map(({ check, message }) => (
+                              <li key={check}>{t('tests.fullCheckFailed', { check: t(`tests.checkName.${check}`), message })}</li>
+                            ))}
+                          </ul>
+                        ) : null}
+                        {row.mtu ? (
+                          <div className="rounded-lg border border-border/60 p-2">
+                            <p className="text-2xs text-muted-foreground">{t('tests.fullMtu')}</p>
+                            <p className="mt-0.5 text-xs font-medium">
+                              {formatCount(row.mtu.discovered_path_mtu, digits)} · {row.mtu.recommended_tunnel_mtu}
+                            </p>
+                          </div>
+                        ) : null}
+                        {row.analysis ? (
+                          <div className="rounded-lg border border-border/60 p-2">
+                            <p className="text-2xs text-muted-foreground">{t('tests.fullAnalysis')}</p>
+                            <p className="mt-0.5 text-xs font-medium">
+                              {row.analysis.verdict} · {row.analysis.confidence}
+                            </p>
+                          </div>
+                        ) : null}
+                      </div>
+                    ) : null}
                     {row?.error ? (
                       <p className="text-xs text-danger sm:col-span-full">{t('tests.failedReason', { message: row.error })}</p>
                     ) : null}

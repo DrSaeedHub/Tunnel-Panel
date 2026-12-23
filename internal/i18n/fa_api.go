@@ -88,9 +88,9 @@ func init() {
 		"The TLS settings could not be saved (%v), and the panel address could not be rolled back (%v).":                                  "تنظیمات TLS ذخیره نشد (%v) و نشانی پنل نیز به حالت قبل بازنگشت (%v).",
 		"The TLS certificate path is required when HTTPS is enabled.":                                                                     "هنگام فعال بودن HTTPS، وارد کردن مسیر گواهی TLS الزامی است.",
 		"The TLS private key path is required when HTTPS is enabled.":                                                                     "هنگام فعال بودن HTTPS، وارد کردن مسیر کلید خصوصی TLS الزامی است.",
-		"The TLS certificate file could not be inspected: %v":                                                                            "بررسی فایل گواهی TLS ممکن نشد: %v",
-		"The TLS certificate must be a regular file.":                                                                                   "گواهی TLS باید یک فایل معمولی باشد.",
-		"The TLS private key file does not meet the ownership and permission requirements: %v":                                           "مالکیت یا سطح دسترسی فایل کلید خصوصی TLS با الزامات سازگار نیست: %v",
+		"The TLS certificate file could not be inspected: %v":                                                                             "بررسی فایل گواهی TLS ممکن نشد: %v",
+		"The TLS certificate must be a regular file.":                                                                                     "گواهی TLS باید یک فایل معمولی باشد.",
+		"The TLS private key file does not meet the ownership and permission requirements: %v":                                            "مالکیت یا سطح دسترسی فایل کلید خصوصی TLS با الزامات سازگار نیست: %v",
 		"The TLS %s path must be absolute.":                                                                                               "مسیر %s مربوط به TLS باید مطلق باشد.",
 		"The TLS %s path contains a character that cannot be stored safely.":                                                              "مسیر %s مربوط به TLS نویسه‌ای دارد که ذخیرهٔ امن آن ممکن نیست.",
 		"The TLS certificate and private key could not be loaded: %v":                                                                     "گواهی TLS و کلید خصوصی بارگذاری نشدند: %v",
@@ -158,7 +158,6 @@ func init() {
 		"this backup was made by a newer panel version (%d), but this build is %d; update the panel first":                                                           "این پشتیبان با نسخهٔ جدیدتری از پنل (%d) ساخته شده، اما این ساخت %d است؛ ابتدا پنل را به‌روز کنید",
 		"opening the uploaded database for schema check: %w":                                                                                                         "باز کردن پایگاه دادهٔ بارگذاری‌شده برای بررسی طرح‌واره: %w",
 		"reading the uploaded database's schema version: %w":                                                                                                         "خواندن نسخهٔ طرح‌وارهٔ پایگاه دادهٔ بارگذاری‌شده: %w",
-		"the install failed (%v) and the previous database could not be restored: %w":                                                                                "نصب شکست خورد (%v) و پایگاه دادهٔ پیشین بازیابی نشد: %w",
 
 		// internal/api/patch.go
 		"must be a whole number or null": "باید یک عدد صحیح یا null باشد",

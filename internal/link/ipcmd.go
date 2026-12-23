@@ -5,8 +5,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 
 	"github.com/drs/gre-panel/internal/exec"
 	"github.com/drs/gre-panel/internal/i18n"
@@ -21,8 +23,71 @@ import (
 // suspected. It is slower than netlink and spawns a process per call, so it is
 // the fallback, not the default.
 type IPCommand struct {
-	Bin    string
-	Runner exec.Runner
+	Bin       string
+	Runner    exec.Runner
+	version   string
+	probeMu   sync.RWMutex
+	typeProbe map[string]string
+}
+
+var (
+	iproute2VersionRE   = regexp.MustCompile(`(?i)\biproute2-([0-9]+(?:\.[0-9]+){1,3}(?:[-+~.][A-Za-z0-9.-]+)?)`)
+	iproute2UnknownType = regexp.MustCompile(`(?i)(unknown (device )?type|not supported|is not supported)`)
+	iproute2TypeHelp    = regexp.MustCompile(`(?im)^\s*(usage:|type:|options:)`)
+)
+
+// DetectVersion reads the version string once. Unknown output is non-fatal.
+func (c *IPCommand) DetectVersion(ctx context.Context) string {
+	if strings.TrimSpace(c.Bin) == "" {
+		return ""
+	}
+	res, err := c.run(ctx, c.Bin, "-Version")
+	if err != nil {
+		return ""
+	}
+	match := iproute2VersionRE.FindStringSubmatch(res.Stdout + "\n" + res.Stderr)
+	if len(match) != 2 {
+		return ""
+	}
+	c.version = match[1]
+	return c.version
+}
+
+// ProbeTunnelType asks iproute2 for read-only per-type help. Unfamiliar output
+// remains unknown rather than being treated as proof of support.
+func (c *IPCommand) ProbeTunnelType(ctx context.Context, kind string) string {
+	if !IsTunnelKind(kind) || strings.TrimSpace(c.Bin) == "" {
+		return CapabilityUnknown
+	}
+	res, err := c.run(ctx, c.Bin, "link", "help", kind)
+	output := res.Stdout + "\n" + res.Stderr
+	if iproute2UnknownType.MatchString(output) {
+		return CapabilityUnsupported
+	}
+	if err == nil && iproute2TypeHelp.MatchString(output) {
+		return CapabilitySupported
+	}
+	return CapabilityUnknown
+}
+
+// DetectCapabilities probes every known tunnel kind once during startup.
+func (c *IPCommand) DetectCapabilities(ctx context.Context) {
+	probes := make(map[string]string, len(TunnelKinds()))
+	for _, kind := range TunnelKinds() {
+		probes[kind] = c.ProbeTunnelType(ctx, kind)
+	}
+	c.probeMu.Lock()
+	c.typeProbe = probes
+	c.probeMu.Unlock()
+}
+
+func (c *IPCommand) probedType(kind string) string {
+	c.probeMu.RLock()
+	defer c.probeMu.RUnlock()
+	if state, ok := c.typeProbe[kind]; ok {
+		return state
+	}
+	return CapabilityUnknown
 }
 
 // NewIPCommand returns a manager driving the given `ip` binary.
@@ -50,15 +115,20 @@ func (c *IPCommand) Capabilities() Capabilities {
 		note := ""
 		if IsIPv6Kind(kind) {
 			note = i18n.P("served here because netlink library coverage of the IPv6 GRE variants is incomplete")
-		} else if !IsGREFamilyKind(kind) {
+		} else if !IsGREFamilyKind(kind) && kind != KindIPIP && kind != KindSIT {
 			note = i18n.P("served through the ip command, because the netlink library does not carry this tunnel type")
 		}
-		types[kind] = TypeSupport{Supported: available, Manager: ManagerIP, Note: note}
+		state := c.probedType(kind)
+		types[kind] = TypeSupport{
+			Supported: available && state != CapabilityUnsupported, Manager: ManagerIP,
+			Note: note, Candidates: TunnelManagerCandidates(kind), State: state,
+		}
 	}
 	return Capabilities{
 		Name:        ManagerIP,
 		Available:   available,
 		Detail:      detail,
+		Version:     c.version,
 		TunnelTypes: types,
 		// `ip monitor` could stream events, but that means owning a long-lived
 		// child process; the netlink subscription is the supported path.
@@ -642,18 +712,25 @@ func (f *Fallback) Capabilities() Capabilities {
 	merged.TunnelTypes = map[string]TypeSupport{}
 	for _, kind := range TunnelKinds() {
 		p := primary.TunnelTypes[kind]
+		s := secondary.TunnelTypes[kind]
 		if p.Supported && !f.Forced {
 			merged.TunnelTypes[kind] = p
 			continue
 		}
-		s := secondary.TunnelTypes[kind]
 		if s.Supported {
 			merged.TunnelTypes[kind] = s
-			continue
+		} else if s.State == CapabilityUnsupported {
+			merged.TunnelTypes[kind] = s
+		} else if p.State == CapabilityUnsupported {
+			merged.TunnelTypes[kind] = p
+		} else if s.State != "" {
+			merged.TunnelTypes[kind] = s
+		} else {
+			merged.TunnelTypes[kind] = p
 		}
-		merged.TunnelTypes[kind] = p
 	}
 	merged.Available = primary.Available || secondary.Available
+	merged.Version = secondary.Version
 	return merged
 }
 
@@ -708,6 +785,18 @@ func (f *Fallback) Statistics(ctx context.Context, name string) (Statistics, err
 }
 
 func (f *Fallback) Create(ctx context.Context, spec TunnelSpec) error {
+	if !f.Forced && f.Primary != nil && f.Secondary != nil {
+		err := f.Primary.Create(ctx, spec)
+		if err == nil || !errors.Is(err, ErrUnsupported) {
+			return err
+		}
+		if command, ok := f.Secondary.(*IPCommand); ok &&
+			command.ProbeTunnelType(ctx, spec.Kind) == CapabilityUnsupported {
+			return i18n.Errorf(ctx, "%w: iproute2 does not support tunnel type %s",
+				ErrTunnelTypeUnsupported, spec.Kind)
+		}
+		return f.Secondary.Create(ctx, spec)
+	}
 	return f.retry(func(m LinkManager) error { return m.Create(ctx, spec) })
 }
 

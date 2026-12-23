@@ -12,6 +12,7 @@ import (
 type RateLimiter struct {
 	mu        sync.Mutex
 	hits      map[string][]time.Time
+	windows   map[string]time.Duration
 	blocked   map[string]time.Time
 	lastSweep time.Time
 	now       func() time.Time // injectable for tests
@@ -19,7 +20,10 @@ type RateLimiter struct {
 
 // NewRateLimiter returns an empty limiter.
 func NewRateLimiter() *RateLimiter {
-	return &RateLimiter{hits: map[string][]time.Time{}, blocked: map[string]time.Time{}, now: time.Now}
+	return &RateLimiter{
+		hits: map[string][]time.Time{}, windows: map[string]time.Duration{},
+		blocked: map[string]time.Time{}, now: time.Now,
+	}
 }
 
 // IsBlocked reports whether a key is in an explicit temporary block.
@@ -33,6 +37,7 @@ func (r *RateLimiter) IsBlocked(key string) bool {
 	if !r.now().Before(until) {
 		delete(r.blocked, key)
 		delete(r.hits, key)
+		delete(r.windows, key)
 		return false
 	}
 	return true
@@ -46,6 +51,7 @@ func (r *RateLimiter) Block(key string, duration time.Duration) {
 	r.mu.Lock()
 	r.blocked[key] = r.now().Add(duration)
 	delete(r.hits, key)
+	delete(r.windows, key)
 	r.mu.Unlock()
 }
 
@@ -72,8 +78,9 @@ func (r *RateLimiter) Allow(key string, limit int, window time.Duration) bool {
 	// endpoint keeps the window full rather than resetting it.
 	kept = append(kept, now)
 	r.hits[key] = kept
+	r.windows[key] = window
 
-	r.sweepLocked(now, window)
+	r.sweepLocked(now)
 	return allowed
 }
 
@@ -97,7 +104,8 @@ func (r *RateLimiter) RecordFailure(key string, limit int, window time.Duration)
 	}
 	hits = append(hits, now)
 	r.hits[key] = hits
-	r.sweepLocked(now, window)
+	r.windows[key] = window
+	r.sweepLocked(now)
 	return len(hits) >= limit
 }
 
@@ -106,24 +114,26 @@ func (r *RateLimiter) RecordFailure(key string, limit int, window time.Duration)
 func (r *RateLimiter) Reset(key string) {
 	r.mu.Lock()
 	delete(r.hits, key)
+	delete(r.windows, key)
 	r.mu.Unlock()
 }
 
 // sweepLocked drops keys whose entries have all aged out. Without it, a stream
 // of distinct usernames or client addresses would grow the map without bound.
-func (r *RateLimiter) sweepLocked(now time.Time, window time.Duration) {
-	if now.Sub(r.lastSweep) < window {
+func (r *RateLimiter) sweepLocked(now time.Time) {
+	if now.Sub(r.lastSweep) < time.Minute {
 		return
 	}
 	r.lastSweep = now
-	cutoff := now.Add(-window)
 	for key, times := range r.hits {
+		cutoff := now.Add(-r.windows[key])
 		newest := time.Time{}
 		if len(times) > 0 {
 			newest = times[len(times)-1]
 		}
 		if !newest.After(cutoff) {
 			delete(r.hits, key)
+			delete(r.windows, key)
 		}
 	}
 	for key, until := range r.blocked {

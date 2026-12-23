@@ -52,7 +52,10 @@ func Select(opts Options) LinkManager {
 func MergeCapabilities(managers ...LinkManager) map[string]TypeSupport {
 	out := map[string]TypeSupport{}
 	for _, kind := range TunnelKinds() {
-		out[kind] = TypeSupport{Supported: false, Manager: "", Note: i18n.P("no link manager can serve this type")}
+		out[kind] = TypeSupport{
+			Manager: "", Note: i18n.P("no link manager can serve this type"),
+			Candidates: TunnelManagerCandidates(kind), State: CapabilityUnknown,
+		}
 	}
 	for _, m := range managers {
 		if m == nil {
@@ -60,10 +63,21 @@ func MergeCapabilities(managers ...LinkManager) map[string]TypeSupport {
 		}
 		caps := m.Capabilities()
 		for kind, support := range caps.TunnelTypes {
-			if existing, ok := out[kind]; ok && existing.Supported {
+			existing, ok := out[kind]
+			if ok && existing.Supported {
 				continue
 			}
 			if support.Supported {
+				if support.State == "" {
+					support.State = CapabilitySupported
+				}
+				out[kind] = support
+				continue
+			}
+			if support.State == "" {
+				support.State = CapabilityUnknown
+			}
+			if !ok || existing.State != CapabilityUnsupported || support.State == CapabilityUnsupported {
 				out[kind] = support
 			}
 		}

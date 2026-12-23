@@ -9,6 +9,7 @@ import {
   Gauge,
   Github,
   KeyRound,
+  Keyboard,
   LogOut,
   Moon,
   Network,
@@ -439,8 +440,8 @@ function RouteTree() {
 }
 
 /**
- * Tree rows under Settings: one leaf per section page, each with its icon.
- * Active state follows the ?section= parameter, defaulting to the first page.
+ * Tree rows under Settings: one direct link for each primary settings group.
+ * Active state follows the selected ?section= page.
  */
 function SettingsTree() {
   const { t } = useTranslation()
@@ -454,42 +455,37 @@ function SettingsTree() {
 
   const pages = settingsPages(schemaQuery.data?.categories ?? [])
   const onSettings = location.pathname.startsWith('/settings')
-  const current = onSettings
+  const currentKey = onSettings
     ? (new URLSearchParams(location.search).get('section') ?? pages[0]?.key)
     : null
+  const currentPage = pages.find((page) => page.key === currentKey) ?? pages[0]
   const groups = [...new Set(pages.map((page) => page.group))]
 
   return (
-    <div className="space-y-2">
-      {groups.map((group) => (
-        <section key={group} aria-label={t(`settings.group.${group}`)}>
-          <h3 className="px-2 pb-0.5 text-2xs font-semibold tracking-wide text-muted-foreground">
-            {t(`settings.group.${group}`)}
-          </h3>
-          <TreeRail>
-            {pages.filter((page) => page.group === group).map(({ key, Icon, labelKey }) => {
-              const active = current === key
-              return (
-                <RouterLink
-                  key={key}
-                  to={`/settings?section=${key}`}
-                  className={cn(
-                    'relative flex h-7 min-w-0 items-center gap-2 rounded-e-full ps-4 pe-2 transition-colors',
-                    'before:absolute before:top-1/2 before:h-px before:w-2.5 before:bg-border/80 before:[inset-inline-start:0]',
-                    'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                    active ? 'font-semibold text-accent' : 'text-muted-foreground hover:bg-surface hover:text-foreground',
-                  )}
-                  aria-current={active ? 'page' : undefined}
-                >
-                  <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-                  <span className="truncate text-xs">{t(labelKey)}</span>
-                </RouterLink>
-              )
-            })}
-          </TreeRail>
-        </section>
-      ))}
-    </div>
+    <TreeRail>
+      {groups.map((group) => {
+        const firstPage = pages.find((page) => page.group === group)
+        if (!firstPage) return null
+        const Icon = firstPage.Icon
+        const active = onSettings && currentPage?.group === group
+        return (
+          <RouterLink
+            key={group}
+            to={`/settings?section=${firstPage.key}`}
+            className={cn(
+              'relative flex h-8 min-w-0 items-center gap-2 rounded-e-full ps-4 pe-2 transition-colors',
+              'before:absolute before:top-1/2 before:h-px before:w-2.5 before:bg-border/80 before:[inset-inline-start:0]',
+              'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+              active ? 'font-semibold text-accent' : 'text-muted-foreground hover:bg-surface hover:text-foreground',
+            )}
+            aria-current={active ? 'page' : undefined}
+          >
+            <Icon className="size-3.5 shrink-0" aria-hidden="true" />
+            <span className="truncate text-xs">{t(`settings.group.${group}`)}</span>
+          </RouterLink>
+        )
+      })}
+    </TreeRail>
   )
 }
 
@@ -533,7 +529,9 @@ function TopBar({
     if (location.pathname.startsWith('/tunnels')) return t('tunnels.title')
     if (location.pathname.startsWith('/routes')) return t('routes.title')
     if (location.pathname.startsWith('/settings')) return t('settings.title')
-    return t('app.name')
+    if (location.pathname === '/tests') return t('tests.title')
+    if (location.pathname === '/restore') return t('restore.title')
+    return t('errors.notFound')
   })()
 
   return (
@@ -629,7 +627,7 @@ function UserMenu({ onShowShortcuts }: { onShowShortcuts: () => void }) {
           {t('settings.account.title')}
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={onShowShortcuts}>
-          <SettingsIcon className="size-4" aria-hidden="true" />
+          <Keyboard className="size-4" aria-hidden="true" />
           {t('shortcuts.open')}
         </DropdownMenuItem>
         <DropdownMenuSeparator />
