@@ -57,6 +57,7 @@ export function PanelAddressSection() {
   const [webPath, setWebPath] = useState('')
   const [atRoot, setAtRoot] = useState(false)
   const [tlsEnabled, setTlsEnabled] = useState(false)
+  const [httpEnabled, setHttpEnabled] = useState(true)
   const [tlsCertFile, setTlsCertFile] = useState('')
   const [tlsKeyFile, setTlsKeyFile] = useState('')
   const [publicHost, setPublicHost] = useState('')
@@ -72,6 +73,7 @@ export function PanelAddressSection() {
     setWebPath(current.web_path)
     setAtRoot(current.web_path === '')
     setTlsEnabled(current.tls_enabled)
+    setHttpEnabled(current.http_enabled)
     setTlsCertFile(current.tls_cert_file)
     setTlsKeyFile(current.tls_key_file)
     setPublicHost(current.public_host)
@@ -81,11 +83,13 @@ export function PanelAddressSection() {
   const nextWebPath = atRoot ? '' : webPath.trim()
   const nextTLSCertFile = tlsEnabled ? tlsCertFile : ''
   const nextTLSKeyFile = tlsEnabled ? tlsKeyFile : ''
+  const nextHTTPEnabled = tlsEnabled ? httpEnabled : true
   const changed =
     !!current &&
     (Number(port) !== current.port ||
       nextWebPath !== current.web_path ||
       tlsEnabled !== current.tls_enabled ||
+      nextHTTPEnabled !== current.http_enabled ||
       nextTLSCertFile !== current.tls_cert_file ||
       nextTLSKeyFile !== current.tls_key_file ||
       publicHost.trim() !== current.public_host)
@@ -97,6 +101,7 @@ export function PanelAddressSection() {
         web_path: nextWebPath,
         tls_cert_file: nextTLSCertFile,
         tls_key_file: nextTLSKeyFile,
+        http_enabled: nextHTTPEnabled,
         public_host: publicHost.trim(),
       }),
     onSuccess: (result) => {
@@ -276,6 +281,15 @@ export function PanelAddressSection() {
           checked={tlsEnabled}
           onCheckedChange={setTlsEnabled}
         />
+
+        {tlsEnabled ? (
+          <SwitchField
+            label={t('settings.address.blockHttp')}
+            description={t('settings.address.blockHttpHelp')}
+            checked={!httpEnabled}
+            onCheckedChange={(blocked) => setHttpEnabled(!blocked)}
+          />
+        ) : null}
 
         {tlsEnabled ? (
           <div className="grid gap-3 sm:grid-cols-2">

@@ -39,8 +39,10 @@ type componentVersion struct {
 }
 
 type addressReport struct {
-	BindHost string `json:"bind_host"`
-	Port     int    `json:"port"`
+	BindHost        string `json:"bind_host"`
+	HTTPAllowed     bool   `json:"http_allowed"`
+	HTTPSConfigured bool   `json:"https_configured"`
+	Port            int    `json:"port"`
 	// WebPath is "" when the panel is served at the root. That is a value, not
 	// a gap, and the JSON says so by always carrying the key.
 	WebPath       string            `json:"web_path"`
@@ -113,6 +115,8 @@ func (a *app) status(ctx context.Context) (*statusReport, error) {
 		return nil, err
 	}
 	report.Address.BindHost = env.Host
+	report.Address.HTTPAllowed = env.HTTPEnabled
+	report.Address.HTTPSConfigured = env.URLScheme() == "https"
 	report.Address.EnvFile = envFileReport{
 		Path: a.envPath, Present: exists(a.envPath), Port: env.Port, WebPath: env.WebPath,
 	}
@@ -239,6 +243,11 @@ func (a *app) printStatus(r *statusReport) {
 	w := a.err
 	fmt.Fprintf(w, "\n  %s\n\n", bold("Current Settings"))
 	fmt.Fprintf(w, "  %-12s %s\n", "Address", cyan(r.Address.URL))
+	httpAccess := "blocked"
+	if r.Address.HTTPAllowed {
+		httpAccess = "allowed"
+	}
+	fmt.Fprintf(w, "  %-12s %s\n", "HTTP access", httpAccess)
 	fmt.Fprintf(w, "  %-12s %d\n", "Port", r.Address.Port)
 	if r.Address.ServedAtRoot {
 		fmt.Fprintf(w, "  %-12s %s\n", "Web path", dim("none — served at the root"))

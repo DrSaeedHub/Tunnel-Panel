@@ -53,6 +53,7 @@ const (
 	EnvTLSCertFile  = "GRE_PANEL_TLS_CERT_FILE"
 	EnvTLSKeyFile   = "GRE_PANEL_TLS_KEY_FILE"
 	EnvPublicHost   = "GRE_PANEL_PUBLIC_HOST"
+	EnvHTTPEnabled  = "GRE_PANEL_HTTP_ENABLED"
 	EnvSystemdDir   = "GRE_PANEL_SYSTEMD_DIR"
 	EnvNetworkdDir  = "GRE_PANEL_NETWORKD_DIR"
 	EnvIPBin        = "GRE_PANEL_IP_BIN"
@@ -78,6 +79,7 @@ type Config struct {
 	WebPath      string // normalised: no leading or trailing slash, possibly empty
 	TLSCertFile  string
 	TLSKeyFile   string
+	HTTPEnabled  bool
 	PublicHost   string
 	SystemdDir   string
 	NetworkdDir  string
@@ -177,10 +179,15 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 
 	// Environment values become the flag defaults, which gives flags precedence
 	// over the environment for free while keeping a single validation path.
+	httpEnabled, err := envBool(getenv, EnvHTTPEnabled, true)
+	if err != nil {
+		return nil, err
+	}
 	c := &Config{
 		DataDir:      envString(getenv, EnvDataDir, DefaultDataDir),
 		DBPath:       envString(getenv, EnvDBPath, ""),
 		BindHost:     envString(getenv, EnvBindHost, DefaultBindHost),
+		HTTPEnabled:  httpEnabled,
 		TLSCertFile:  envString(getenv, EnvTLSCertFile, ""),
 		TLSKeyFile:   envString(getenv, EnvTLSKeyFile, ""),
 		PublicHost:   envString(getenv, EnvPublicHost, ""),
@@ -213,6 +220,7 @@ func Load(args []string, getenv func(string) string, out io.Writer) (*Config, er
 	fs.StringVar(&rawWebPath, "web-path", rawWebPath, "secret URL path prefix the panel is served under ($"+EnvWebPath+")")
 	fs.StringVar(&c.TLSCertFile, "tls-cert-file", c.TLSCertFile, "TLS certificate PEM file ($"+EnvTLSCertFile+")")
 	fs.StringVar(&c.TLSKeyFile, "tls-key-file", c.TLSKeyFile, "TLS private key PEM file ($"+EnvTLSKeyFile+")")
+	fs.BoolVar(&c.HTTPEnabled, "http-enabled", c.HTTPEnabled, "allow unencrypted HTTP alongside HTTPS ($"+EnvHTTPEnabled+")")
 	fs.StringVar(&c.PublicHost, "public-host", c.PublicHost, "preferred hostname for panel URLs ($"+EnvPublicHost+")")
 	fs.StringVar(&c.SystemdDir, "systemd-dir", c.SystemdDir, "systemd unit output directory ($"+EnvSystemdDir+")")
 	fs.StringVar(&c.NetworkdDir, "networkd-dir", c.NetworkdDir, "systemd-networkd output directory ($"+EnvNetworkdDir+")")
@@ -307,6 +315,9 @@ func (c *Config) finalize() error {
 	}
 	if (c.TLSCertFile == "") != (c.TLSKeyFile == "") {
 		return errors.New("TLS certificate and key files must be configured together")
+	}
+	if !c.HTTPEnabled && !c.TLSEnabled() {
+		return errors.New("HTTP cannot be disabled unless HTTPS is enabled")
 	}
 	c.PublicHost, err = NormalizePublicHost(c.PublicHost)
 	if err != nil {

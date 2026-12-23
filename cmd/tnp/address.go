@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"strconv"
 	"time"
 
 	"github.com/drs/gre-panel/internal/address"
@@ -184,6 +185,67 @@ func (a *app) setAddress(ctx context.Context, wantPort int, wantWebPath string) 
 		"actor": "tnp", "rolled_back": true,
 	}, failure.Error())
 	return change, errChangeRolledBack
+}
+
+func (a *app) setHTTPAccess(ctx context.Context, enabled bool) error {
+	env, err := readPanelEnv(a.envPath)
+	if err != nil {
+		return err
+	}
+	if !enabled && env.URLScheme() != "https" {
+		return fmt.Errorf("HTTP cannot be blocked until HTTPS is configured")
+	}
+	if env.HTTPEnabled == enabled {
+		a.sayf("HTTP access is already %s; nothing was changed.", pick(enabled, "allowed", "blocked"))
+		return nil
+	}
+	current, err := a.currentAddress(ctx)
+	if err != nil {
+		return err
+	}
+	healthClient, err := env.healthClient()
+	if err != nil {
+		return err
+	}
+	writeValue := func(value bool) error {
+		return config.SetEnvFileValues(a.envPath, map[string]string{
+			config.EnvHTTPEnabled: strconv.FormatBool(value),
+		})
+	}
+	if err := writeValue(enabled); err != nil {
+		return fmt.Errorf("saving HTTP access setting: %w", err)
+	}
+	if !readServiceState(ctx).Installed {
+		a.sayf("HTTP access setting stored; the panel is not managed by systemd, so restart it to apply the change.")
+		return nil
+	}
+
+	healthURL := address.HealthURL(env.URLScheme(), a.loopbackHost(env), current.Port, current.WebPath)
+	restartErr := restartService(ctx)
+	if restartErr == nil {
+		restartErr = address.WaitForHealth(ctx, healthClient, healthURL, comeBackTimeout, comeBackInterval)
+	}
+	if restartErr == nil {
+		a.sayf("HTTP access is now %s. The panel remains available at %s.", pick(enabled, "allowed", "blocked"),
+			address.URL(env.URLScheme(), a.publicHost(env), current.Port, current.WebPath))
+		return nil
+	}
+
+	a.sayf("The panel did not answer after changing HTTP access: %v", restartErr)
+	if err := writeValue(env.HTTPEnabled); err != nil {
+		return fmt.Errorf("HTTP access change failed (%v), and its previous setting could not be restored: %w",
+			restartErr, err)
+	}
+	if err := restartService(ctx); err != nil {
+		return fmt.Errorf("HTTP access change failed (%v), the previous setting was restored, but the service could not restart: %w",
+			restartErr, err)
+	}
+	if err := address.WaitForHealth(ctx, healthClient, healthURL, comeBackTimeout, comeBackInterval); err != nil {
+		return fmt.Errorf("HTTP access change failed (%v), the previous setting was restored, but the panel did not answer: %w",
+			restartErr, err)
+	}
+	return fmt.Errorf("HTTP access change failed (%v); the previous setting was restored and the panel is answering",
+		restartErr)
 }
 
 // restoreEnv puts the two keys back exactly as they were, including the case

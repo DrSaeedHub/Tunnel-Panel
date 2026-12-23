@@ -85,7 +85,7 @@ func TestEveryMenuOptionIsAlsoASubcommand(t *testing.T) {
 	// Every subcommand dispatch knows about, taken from the switch itself so a
 	// new one cannot be added without appearing here.
 	subcommands := []string{
-		"status", "url", "set-port", "set-web-path", "set-username", "reset-password",
+		"status", "url", "set-port", "set-web-path", "set-http-access", "set-username", "reset-password",
 		"restart", "logs", "update", "reinstall", "uninstall",
 	}
 	for _, name := range subcommands {
@@ -161,6 +161,35 @@ func TestHelpAndVersionNeedNoRootAndNoInstallation(t *testing.T) {
 		if out.Len() == 0 {
 			t.Errorf("tnp %v printed nothing", args)
 		}
+	}
+}
+
+func TestUninstallPurgeOptionsRequirePanelRemoval(t *testing.T) {
+	for _, args := range [][]string{{"--purge-data"}, {"--purge-tunnels"}, {"--cli", "--purge-data"}} {
+		a := &app{out: &bytes.Buffer{}, err: &bytes.Buffer{}, assumeYes: true}
+		if got := a.cmdUninstall(context.Background(), args); got != exitUsage {
+			t.Errorf("cmdUninstall(%v) = %d, want usage error", args, got)
+		}
+	}
+}
+
+func TestMaintenanceCommandsRejectUnexpectedArguments(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(*app) int
+	}{
+		{"restart", func(a *app) int { return a.cmdRestart(context.Background(), []string{"--force"}) }},
+		{"reinstall", func(a *app) int { return a.cmdReinstall(context.Background(), []string{"--force"}) }},
+		{"update", func(a *app) int { return a.cmdUpdate(context.Background(), []string{"--force"}) }},
+		{"logs", func(a *app) int { return a.cmdLogs(context.Background(), []string{"unexpected"}) }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			a := &app{out: &bytes.Buffer{}, err: &bytes.Buffer{}}
+			if got := test.run(a); got != exitUsage {
+				t.Errorf("command returned %d, want usage error", got)
+			}
+		})
 	}
 }
 

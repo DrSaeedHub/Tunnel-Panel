@@ -680,7 +680,7 @@ func run() error {
 		// Serve rather than ListenAndServe: the socket was opened before any of
 		// this was built, because which port it landed on decides what the
 		// safety guard protects and what the served page says its base is.
-		err := serveHTTP(httpServer, listener, certificate)
+		err := serveHTTP(httpServer, listener, certificate, cfg.HTTPEnabled)
 		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serveErr <- err
 			return

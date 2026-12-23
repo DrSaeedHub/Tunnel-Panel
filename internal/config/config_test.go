@@ -127,6 +127,9 @@ func TestLoadDefaults(t *testing.T) {
 	if c.PublicHost != "" {
 		t.Errorf("PublicHost = %q, want it empty by default", c.PublicHost)
 	}
+	if !c.HTTPEnabled {
+		t.Error("HTTPEnabled = false, want HTTP available by default")
+	}
 	if c.SystemdDir != DefaultSystemdDir {
 		t.Errorf("SystemdDir = %q, want %q", c.SystemdDir, DefaultSystemdDir)
 	}
@@ -151,6 +154,7 @@ func TestLoadFromEnvironment(t *testing.T) {
 		EnvTLSCertFile:  "/etc/ssl/panel/fullchain.pem",
 		EnvTLSKeyFile:   "/etc/ssl/panel/privkey.pem",
 		EnvPublicHost:   "panel.example.org",
+		EnvHTTPEnabled:  "false",
 		EnvSystemdDir:   "/tmp/units",
 		EnvNetworkdDir:  "/tmp/networkd",
 		EnvIPBin:        "/opt/bin/ip",
@@ -184,8 +188,18 @@ func TestLoadFromEnvironment(t *testing.T) {
 	if c.BindPort != 9000 {
 		t.Errorf("BindPort = %d, want 9000", c.BindPort)
 	}
+	if c.HTTPEnabled {
+		t.Error("HTTPEnabled = true, want false from the environment")
+	}
 	if !c.DevMode {
 		t.Error("DevMode = false, want true")
+	}
+}
+
+func TestDisablingHTTPRequiresHTTPS(t *testing.T) {
+	_, err := Load(nil, envFunc(map[string]string{EnvHTTPEnabled: "false"}), io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "HTTP cannot be disabled unless HTTPS is enabled") {
+		t.Errorf("Load without HTTPS returned %v, want explicit HTTP/HTTPS validation error", err)
 	}
 }
 

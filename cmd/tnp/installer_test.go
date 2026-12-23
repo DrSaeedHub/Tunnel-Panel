@@ -1,6 +1,13 @@
 package main
 
 import (
+	"bytes"
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/drs/gre-panel/internal/update"
@@ -42,6 +49,141 @@ func TestIsLocalReleaseBase(t *testing.T) {
 		if isLocalReleaseBase(base) {
 			t.Errorf("isLocalReleaseBase(%q) = true, want false", base)
 		}
+	}
+}
+
+func TestReinstallUsesReleaseHostWhenOfflineBundleIsGone(t *testing.T) {
+	for _, local := range []string{"/opt/tunnel-panel/dist/release", "file:///opt/tunnel-panel/dist/release"} {
+		if got := reinstallReleaseBase(local); got != DefaultReleaseBase {
+			t.Errorf("reinstallReleaseBase(%q) = %q, want %q", local, got, DefaultReleaseBase)
+		}
+	}
+	custom := "https://mirror.example.com/releases"
+	if got := reinstallReleaseBase(custom); got != custom {
+		t.Errorf("reinstallReleaseBase(%q) = %q, want unchanged", custom, got)
+	}
+}
+
+func TestInstallerEnvironmentCannotBeOverriddenByDuplicateNoMenuValue(t *testing.T) {
+	got := replaceEnvironmentValue(
+		[]string{"PATH=/usr/bin", "GRE_PANEL_NO_MENU=0", "GRE_PANEL_NO_MENU=maybe"},
+		"GRE_PANEL_NO_MENU", "1",
+	)
+	count := 0
+	for _, entry := range got {
+		if strings.HasPrefix(entry, "GRE_PANEL_NO_MENU=") {
+			count++
+			if entry != "GRE_PANEL_NO_MENU=1" {
+				t.Errorf("unexpected no-menu environment value %q", entry)
+			}
+		}
+	}
+	if count != 1 {
+		t.Errorf("found %d GRE_PANEL_NO_MENU values, want exactly one", count)
+	}
+}
+
+func TestInstallerScriptPrefersFreshCopyAndFallsBackToCache(t *testing.T) {
+	cache := filepath.Join(t.TempDir(), "install.sh")
+	if err := os.WriteFile(cache, []byte("#!/bin/sh\nold\n"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	t.Run("fresh", func(t *testing.T) {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			_, _ = w.Write([]byte("#!/bin/sh\nnew\n"))
+		}))
+		defer server.Close()
+
+		a := &app{err: &bytes.Buffer{}}
+		path, cleanup, err := a.installerScriptFromPath(context.Background(), true, server.URL, cache)
+		if err != nil {
+			t.Fatalf("fetching fresh installer: %v", err)
+		}
+		defer cleanup()
+		body, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(body) != "#!/bin/sh\nnew\n" {
+			t.Errorf("installer = %q, want freshly downloaded script", body)
+		}
+	})
+
+	t.Run("cached fallback", func(t *testing.T) {
+		server := httptest.NewServer(http.NotFoundHandler())
+		defer server.Close()
+
+		var messages bytes.Buffer
+		a := &app{err: &messages}
+		path, cleanup, err := a.installerScriptFromPath(context.Background(), true, server.URL, cache)
+		if err != nil {
+			t.Fatalf("falling back to cached installer: %v", err)
+		}
+		defer cleanup()
+		if path != cache {
+			t.Errorf("installer path = %q, want cached %q", path, cache)
+		}
+		if !bytes.Contains(messages.Bytes(), []byte("using the cached copy")) {
+			t.Errorf("fallback was not reported: %s", messages.String())
+		}
+	})
+}
+
+func TestUninstallCLIRemovesItsFilesAndPreservesUnknownSupportFiles(t *testing.T) {
+	root := t.TempDir()
+	support := filepath.Join(root, "support")
+	if err := os.Mkdir(support, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(support, "install.sh")
+	env := filepath.Join(support, "cli.env")
+	binary := filepath.Join(root, "tnp")
+	unrelated := filepath.Join(support, "operator-notes.txt")
+	for path, content := range map[string]string{
+		cache:     "#!/bin/sh\n",
+		env:       "GRE_PANEL_VERSION=v1\n",
+		binary:    "binary",
+		unrelated: "keep me",
+	} {
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	removed, err := uninstallCLIPaths(cache, env, support, binary)
+	if err != nil {
+		t.Fatalf("uninstalling CLI: %v", err)
+	}
+	if len(removed) != 3 {
+		t.Errorf("removed %v, want cached installer, env, and CLI binary", removed)
+	}
+	if _, err := os.Stat(unrelated); err != nil {
+		t.Errorf("unrelated support file was not preserved: %v", err)
+	}
+	if _, err := os.Stat(binary); !os.IsNotExist(err) {
+		t.Errorf("CLI binary still exists or could not be inspected: %v", err)
+	}
+}
+
+func TestRestoreURLUsesHTTPSWhenConfigured(t *testing.T) {
+	a, dbPath := testApp(t)
+	seedPanelDatabase(t, dbPath, "operator", "correct horse battery staple")
+	env, err := os.OpenFile(a.envPath, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := env.WriteString("GRE_PANEL_TLS_CERT_FILE=/etc/ssl/panel.crt\nGRE_PANEL_TLS_KEY_FILE=/etc/ssl/panel.key\n"); err != nil {
+		env.Close()
+		t.Fatal(err)
+	}
+	if err := env.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	got := a.restoreURL(context.Background())
+	if !strings.HasPrefix(got, "https://") || !strings.HasSuffix(got, ":18443/abc123/restore") {
+		t.Errorf("restore URL = %q, want HTTPS and the configured port/path", got)
 	}
 }
 

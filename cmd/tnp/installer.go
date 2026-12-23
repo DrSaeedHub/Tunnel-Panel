@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -9,6 +10,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/drs/gre-panel/internal/update"
@@ -39,6 +41,13 @@ type installerConfig struct {
 // ever appear there, so it is never the right place to look for an update.
 func isLocalReleaseBase(base string) bool {
 	return strings.HasPrefix(base, "file://") || strings.HasPrefix(base, "/")
+}
+
+func reinstallReleaseBase(base string) string {
+	if isLocalReleaseBase(base) {
+		return DefaultReleaseBase
+	}
+	return base
 }
 
 func isPinnedForkInstallerURL(raw string) bool {
@@ -90,11 +99,9 @@ func migrateInstallerConfig(out installerConfig) installerConfig {
 
 // installerScript returns a path to an installer to run.
 //
-// Update fetches a fresh one: a newer release can need a newer installer, and
-// running last year's script against this year's artefacts is how an upgrade
-// quietly skips a step. Everything else prefers the cached copy, because
-// uninstalling should not require the network — the most likely reason an
-// operator is uninstalling is that something is wrong.
+// Operations that can change the installation prefer the current installer;
+// an older cached script may not know how to repair a newer unit or data
+// layout. When the host is offline, the cached copy remains a usable fallback.
 func (a *app) installerScript(ctx context.Context, preferFresh bool) (path string, cleanup func(), err error) {
 	return a.installerScriptFrom(ctx, preferFresh, readInstallerConfig().InstallerURL)
 }
@@ -103,27 +110,31 @@ func (a *app) installerScript(ctx context.Context, preferFresh bool) (path strin
 // the caller instead of read from cli.env — so update() can reach past a
 // recorded URL that is local to an offline bundle and fetch the real thing.
 func (a *app) installerScriptFrom(ctx context.Context, preferFresh bool, installerURL string) (path string, cleanup func(), err error) {
+	return a.installerScriptFromPath(ctx, preferFresh, installerURL, cachedInstall)
+}
+
+func (a *app) installerScriptFromPath(ctx context.Context, preferFresh bool, installerURL, cachedPath string) (path string, cleanup func(), err error) {
 	noop := func() {}
 
 	if preferFresh {
 		if downloaded, derr := downloadInstaller(ctx, installerURL); derr == nil {
 			return downloaded, func() { os.Remove(downloaded) }, nil //nolint:errcheck // best effort
-		} else if !exists(cachedInstall) {
+		} else if !exists(cachedPath) {
 			return "", noop, fmt.Errorf("could not download the installer from %s (%w), and there is "+
-				"no cached copy at %s", installerURL, derr, cachedInstall)
+				"no cached copy at %s", installerURL, derr, cachedPath)
 		} else {
-			a.sayf("warning: could not download a fresh installer (%v); using the cached copy at %s",
-				derr, cachedInstall)
+			a.warnf("could not download a fresh installer (%v); using the cached copy at %s",
+				derr, cachedPath)
 		}
 	}
 
-	if exists(cachedInstall) {
-		return cachedInstall, noop, nil
+	if exists(cachedPath) {
+		return cachedPath, noop, nil
 	}
 	downloaded, derr := downloadInstaller(ctx, installerURL)
 	if derr != nil {
 		return "", noop, fmt.Errorf("there is no installer at %s and it could not be downloaded "+
-			"from %s: %w", cachedInstall, installerURL, derr)
+			"from %s: %w", cachedPath, installerURL, derr)
 	}
 	return downloaded, func() { os.Remove(downloaded) }, nil //nolint:errcheck // best effort
 }
@@ -186,13 +197,24 @@ func (a *app) runInstaller(ctx context.Context, script string, args ...string) e
 	cmd.Stdout = a.err
 	cmd.Stderr = a.err
 	cmd.Stdin = os.Stdin
-	cmd.Env = append(os.Environ(), "GRE_PANEL_NO_MENU=1")
+	cmd.Env = replaceEnvironmentValue(os.Environ(), "GRE_PANEL_NO_MENU", "1")
 
 	a.sayf("Running %s %s", filepath.Base(script), strings.Join(args, " "))
 	if err := cmd.Run(); err != nil {
 		return fmt.Errorf("the installer failed: %w", err)
 	}
 	return nil
+}
+
+func replaceEnvironmentValue(env []string, key, value string) []string {
+	prefix := key + "="
+	out := make([]string, 0, len(env)+1)
+	for _, entry := range env {
+		if !strings.HasPrefix(entry, prefix) {
+			out = append(out, entry)
+		}
+	}
+	return append(out, prefix+value)
 }
 
 // update installs what the release base is serving.
@@ -254,7 +276,7 @@ func (a *app) update(ctx context.Context, wantVersion string) error {
 // does not also inherit whatever changed upstream.
 func (a *app) reinstall(ctx context.Context) error {
 	cfg := readInstallerConfig()
-	script, cleanup, err := a.installerScript(ctx, false)
+	script, cleanup, err := a.installerScript(ctx, true)
 	if err != nil {
 		return err
 	}
@@ -266,14 +288,20 @@ func (a *app) reinstall(ctx context.Context) error {
 		a.sayf("warning: this installation did not record which version it came from, so " +
 			"reinstalling will fetch the current one")
 	}
+	releaseBase := cfg.ReleaseBase
+	if isLocalReleaseBase(releaseBase) {
+		a.sayf("This installation came from an offline bundle at %s; reinstalling from the fork's release host instead.",
+			releaseBase)
+		releaseBase = reinstallReleaseBase(releaseBase)
+	}
 	return a.runInstaller(ctx, script,
-		"--upgrade", "--yes", "--version", target, "--release-base", cfg.ReleaseBase)
+		"--upgrade", "--yes", "--version", target, "--release-base", releaseBase)
 }
 
 // uninstallPanel removes the panel and leaves the CLI, so the operator can
 // still reinstall from the same shell.
 func (a *app) uninstallPanel(ctx context.Context, purgeTunnels, purgeData bool) error {
-	script, cleanup, err := a.installerScript(ctx, false)
+	script, cleanup, err := a.installerScript(ctx, true)
 	if err != nil {
 		return err
 	}
@@ -299,9 +327,13 @@ func (a *app) uninstallPanel(ctx context.Context, purgeTunnels, purgeData bool) 
 // Deleting the running executable is fine on Linux: the file is unlinked and
 // the running process keeps its open image until it exits.
 func (a *app) uninstallCLI() ([]string, error) {
+	return uninstallCLIPaths(cachedInstall, cliEnvFile, supportDir, cliBinary)
+}
+
+func uninstallCLIPaths(cachedPath, envPath, supportPath, binaryPath string) ([]string, error) {
 	var removed []string
 	var failures []string
-	for _, path := range []string{cachedInstall, cliEnvFile, supportDir, cliBinary} {
+	for _, path := range []string{cachedPath, envPath} {
 		err := os.Remove(path)
 		switch {
 		case err == nil:
@@ -311,6 +343,18 @@ func (a *app) uninstallCLI() ([]string, error) {
 			// idempotent on purpose.
 		default:
 			failures = append(failures, fmt.Sprintf("%s: %v", path, err))
+		}
+	}
+	if err := os.Remove(supportPath); err == nil {
+		removed = append(removed, supportPath)
+	} else if !os.IsNotExist(err) && !errors.Is(err, syscall.ENOTEMPTY) && !errors.Is(err, syscall.EEXIST) {
+		failures = append(failures, fmt.Sprintf("%s: %v", supportPath, err))
+	}
+	if len(failures) == 0 {
+		if err := os.Remove(binaryPath); err == nil {
+			removed = append(removed, binaryPath)
+		} else if !os.IsNotExist(err) {
+			failures = append(failures, fmt.Sprintf("%s: %v", binaryPath, err))
 		}
 	}
 	if len(failures) > 0 {
