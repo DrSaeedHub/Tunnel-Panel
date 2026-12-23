@@ -1087,7 +1087,7 @@ export default {
       https: 'Enable HTTPS',
       httpsHelp: 'Serve HTTPS directly from the panel using a PEM certificate and matching private key. HTTP remains available on the same port unless you block it below. HTTP does not encrypt credentials or session traffic.',
       blockHttp: 'Block HTTP access',
-      blockHttpHelp: 'Off by default: HTTP stays available alongside HTTPS. Turn this on to require HTTPS; a valid certificate is required.',
+      blockHttpHelp: 'Off by default: HTTP stays available alongside HTTPS. HTTP does not encrypt credentials or session traffic. Turn this on to require HTTPS; a valid certificate is required.',
       tlsCertFile: 'Certificate file',
       tlsCertFileHelp: 'Absolute path to a PEM certificate or chain (.pem, .crt, or .cert). The file extension does not affect parsing.',
       tlsKeyFile: 'Private key file',

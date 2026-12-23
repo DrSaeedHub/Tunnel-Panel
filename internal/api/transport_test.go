@@ -14,6 +14,7 @@ import (
 func TestPanelAPIRequiresSecureTransportForRemotePeers(t *testing.T) {
 	h := newHarness(t, testWebPath)
 	h.cfg.DevMode = false
+	h.cfg.HTTPEnabled = false
 
 	request := httptest.NewRequest(http.MethodGet, h.api("/not-an-endpoint"), nil)
 	request.RemoteAddr = "198.51.100.27:43120"
@@ -55,6 +56,43 @@ func TestPanelAPIRequiresSecureTransportForRemotePeers(t *testing.T) {
 	h.server.Handler().ServeHTTP(response, request)
 	if response.Code != http.StatusNotFound {
 		t.Errorf("loopback cleartext API status = %d, want route-level 404", response.Code)
+	}
+}
+
+func TestPanelAPIAllowsRemoteHTTPWhenHTTPAccessIsEnabled(t *testing.T) {
+	h := newHarness(t, testWebPath)
+	h.cfg.DevMode = false
+	h.cfg.HTTPEnabled = true
+
+	request := httptest.NewRequest(http.MethodGet, h.api("/system/health"), nil)
+	request.RemoteAddr = "198.51.100.27:43120"
+	response := httptest.NewRecorder()
+	h.server.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("remote HTTP health status = %d, want 200 while HTTP access is enabled: %s",
+			response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodPost, h.api("/auth/setup"),
+		strings.NewReader(`{"username":"operator","password":"correct horse battery staple"}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.RemoteAddr = "198.51.100.27:43120"
+	response = httptest.NewRecorder()
+	h.server.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusCreated {
+		t.Fatalf("remote HTTP initial setup status = %d, want 201 while HTTP access is enabled: %s",
+			response.Code, response.Body.String())
+	}
+
+	request = httptest.NewRequest(http.MethodPost, h.api("/auth/login"),
+		strings.NewReader(`{"username":"operator","password":"correct horse battery staple"}`))
+	request.Header.Set("Content-Type", "application/json")
+	request.RemoteAddr = "198.51.100.27:43120"
+	response = httptest.NewRecorder()
+	h.server.Handler().ServeHTTP(response, request)
+	if response.Code != http.StatusOK {
+		t.Fatalf("remote HTTP sign-in status = %d, want 200 while HTTP access is enabled: %s",
+			response.Code, response.Body.String())
 	}
 }
 

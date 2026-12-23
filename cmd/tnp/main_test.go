@@ -85,7 +85,8 @@ func TestEveryMenuOptionIsAlsoASubcommand(t *testing.T) {
 	// Every subcommand dispatch knows about, taken from the switch itself so a
 	// new one cannot be added without appearing here.
 	subcommands := []string{
-		"status", "url", "set-port", "set-web-path", "set-http-access", "set-username", "reset-password",
+		"status", "url", "set-port", "set-web-path", "set-http-access", "set-https", "set-public-host",
+		"settings", "set-username", "reset-password",
 		"restart", "logs", "update", "reinstall", "uninstall",
 	}
 	for _, name := range subcommands {
@@ -170,6 +171,16 @@ func TestUninstallPurgeOptionsRequirePanelRemoval(t *testing.T) {
 		if got := a.cmdUninstall(context.Background(), args); got != exitUsage {
 			t.Errorf("cmdUninstall(%v) = %d, want usage error", args, got)
 		}
+	}
+	a := &app{out: &bytes.Buffer{}, err: &bytes.Buffer{}}
+	if got := a.cmdUninstall(context.Background(), []string{"--yes"}); got != exitUsage {
+		t.Errorf("cmdUninstall(--yes) = %d, want usage error for missing mode", got)
+	}
+	if !a.assumeYes {
+		t.Error("cmdUninstall did not recognize the global --yes flag")
+	}
+	if strings.Contains(a.err.(*bytes.Buffer).String(), `unknown flag "--yes"`) {
+		t.Error("cmdUninstall rejected the global confirmation flag")
 	}
 }
 

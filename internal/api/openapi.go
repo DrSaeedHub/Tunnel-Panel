@@ -240,7 +240,8 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 			"title":   "GRE Tunnel Web Panel",
 			"version": s.build.Version,
 			"description": "The panel's HTTP API. Every path below is read from the running router, " +
-				"so this document describes what this build actually serves.",
+				"so this document describes what this build actually serves. When HTTP is enabled, " +
+				"API requests may also use unencrypted HTTP; use HTTPS on untrusted networks.",
 		},
 		"servers": []map[string]any{{"url": s.cfg.PathPrefix() + "/"}},
 		"tags":    tagList,
