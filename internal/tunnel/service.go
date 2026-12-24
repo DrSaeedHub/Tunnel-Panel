@@ -542,8 +542,12 @@ func (s *Service) nextFreeAllocation(
 	if err != nil {
 		return alloc.Allocation{}, err
 	}
+	routes, err := s.alloc.RoutesForAllocation(ctx)
+	if err != nil {
+		return alloc.Allocation{}, err
+	}
 	for attempt := 0; attempt < nameSearchLimit; attempt++ {
-		allocation, err := alloc.NextFreeIn(pool, prefixLen, used)
+		allocation, err := alloc.NextFreeWithRoutes(pool, prefixLen, used, routes, in.InterfaceName)
 		if err != nil {
 			return alloc.Allocation{}, err
 		}

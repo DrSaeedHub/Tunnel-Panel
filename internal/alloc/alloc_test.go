@@ -191,6 +191,57 @@ func TestNextFreeSkipsUsedSubnets(t *testing.T) {
 	}
 }
 
+func TestNextFreeSkipsSubnetsOverlappingExistingRoutes(t *testing.T) {
+	routes := []link.Route{
+		{Destination: "172.17.1.0/24", Device: "docker0"},
+		{Destination: "default", Device: "eth0", IsDefault: true},
+		{Destination: "not-a-prefix", Device: "eth1"},
+	}
+	allocation, err := NextFreeWithRoutes(defaultPool(), 30, map[netip.Addr]bool{}, routes, "")
+	if err != nil {
+		t.Fatalf("allocation failed: %v", err)
+	}
+	if allocation.TunnelNumber != 2 || allocation.Subnet != "172.17.2.0/30" {
+		t.Fatalf("allocation = %+v; want first subnet after the overlapping /24", allocation)
+	}
+}
+
+func TestNextFreeIgnoresDefaultAndUnparseableRoutes(t *testing.T) {
+	routes := []link.Route{
+		{Destination: "default", Device: "eth0", IsDefault: true},
+		{Destination: "not-a-prefix", Device: "eth1"},
+	}
+	allocation, err := NextFreeWithRoutes(defaultPool(), 30, map[netip.Addr]bool{}, routes, "")
+	if err != nil {
+		t.Fatalf("allocation failed: %v", err)
+	}
+	if allocation.TunnelNumber != 1 {
+		t.Fatalf("tunnel number = %d, want 1", allocation.TunnelNumber)
+	}
+}
+
+func TestNextFreeIgnoresRoutesOwnedByTheTunnelBeingUpdated(t *testing.T) {
+	routes := []link.Route{{Destination: "172.17.1.0/24", Device: "gre-a-1"}}
+	allocation, err := NextFreeWithRoutes(defaultPool(), 30, map[netip.Addr]bool{}, routes, "gre-a-1")
+	if err != nil {
+		t.Fatalf("allocation failed: %v", err)
+	}
+	if allocation.TunnelNumber != 1 {
+		t.Fatalf("tunnel number = %d, want 1", allocation.TunnelNumber)
+	}
+}
+
+func TestNextFreeStillChecksRoutesWithoutADevice(t *testing.T) {
+	routes := []link.Route{{Destination: "172.17.1.0/24"}}
+	allocation, err := NextFreeWithRoutes(defaultPool(), 30, map[netip.Addr]bool{}, routes, "")
+	if err != nil {
+		t.Fatalf("allocation failed: %v", err)
+	}
+	if allocation.TunnelNumber != 2 {
+		t.Fatalf("tunnel number = %d, want 2", allocation.TunnelNumber)
+	}
+}
+
 // Numbering starts at 1 under the third-octet scheme so the first subnet does
 // not look like the pool's own network, which is what the legacy script did.
 func TestNextFreeStartsAtOneForTheOctetScheme(t *testing.T) {
@@ -316,6 +367,20 @@ func TestUsedAddressesCombineTheDatabaseAndTheKernel(t *testing.T) {
 	// kernel; either alone would have handed out an address already in use.
 	if allocation.TunnelNumber != 3 {
 		t.Fatalf("allocated tunnel %d, want 3", allocation.TunnelNumber)
+	}
+}
+
+func TestAllocatorNextFreeSkipsHostRoutes(t *testing.T) {
+	links := link.NewFake()
+	links.SetRoutes([]link.Route{{Destination: "172.17.1.0/24", Device: "docker0"}})
+	a := New(&fakeRepo{}, links, fakeSettings{"addressing.check_route_overlap": true})
+
+	allocation, err := a.NextFree(context.Background(), defaultPool(), 30)
+	if err != nil {
+		t.Fatalf("allocation failed: %v", err)
+	}
+	if allocation.TunnelNumber != 2 || allocation.Subnet != "172.17.2.0/30" {
+		t.Fatalf("allocation = %+v; want first subnet that avoids the host route", allocation)
 	}
 }
 
