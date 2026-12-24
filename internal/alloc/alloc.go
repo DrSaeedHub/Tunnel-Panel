@@ -451,12 +451,38 @@ func (a *Allocator) NextFree(ctx context.Context, pool Pool, prefixLen int) (All
 	if err != nil {
 		return Allocation{}, err
 	}
-	return NextFreeIn(pool, prefixLen, used)
+	routes, err := a.RoutesForAllocation(ctx)
+	if err != nil {
+		return Allocation{}, err
+	}
+	return NextFreeWithRoutes(pool, prefixLen, used, routes, "")
+}
+
+// RoutesForAllocation returns the host routes that automatic allocation must
+// avoid, unless route-overlap checking is disabled in settings.
+func (a *Allocator) RoutesForAllocation(ctx context.Context) ([]link.Route, error) {
+	if a.Links == nil || (a.Settings != nil && !a.Settings.Bool("addressing.check_route_overlap")) {
+		return nil, nil
+	}
+	routes, err := a.Links.Routes(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return routes, nil
 }
 
 // NextFreeIn is the pure form of NextFree, taking the set of used addresses
 // directly.
 func NextFreeIn(pool Pool, prefixLen int, used map[netip.Addr]bool) (Allocation, error) {
+	return NextFreeWithRoutes(pool, prefixLen, used, nil, "")
+}
+
+// NextFreeWithRoutes also skips subnets that overlap an existing non-default
+// route. This lets automatic allocation find a usable candidate rather than
+// proposing one that stateful validation will reject.
+func NextFreeWithRoutes(
+	pool Pool, prefixLen int, used map[netip.Addr]bool, routes []link.Route, ownDevice string,
+) (Allocation, error) {
 	prefix, err := pool.Prefix()
 	if err != nil {
 		return Allocation{}, err
@@ -485,10 +511,27 @@ func NextFreeIn(pool Pool, prefixLen int, used map[netip.Addr]bool) (Allocation,
 		if used[addrA] || used[addrB] {
 			continue
 		}
+		if routeOverlaps(subnet, routes, ownDevice) {
+			continue
+		}
 		return describe(pool, prefix, subnet, number, addrA, addrB), nil
 	}
 	return Allocation{}, errors.New(i18n.P("the address pool %q has no free /%d subnet left; it holds %d",
 		pool.Title, prefixLen, max+1))
+}
+
+func routeOverlaps(subnet netip.Prefix, routes []link.Route, ownDevice string) bool {
+	for _, route := range routes {
+		if (ownDevice != "" && route.Device == ownDevice) || route.Destination == "" ||
+			route.Destination == "default" || route.IsDefault {
+			continue
+		}
+		destination, err := netip.ParsePrefix(route.Destination)
+		if err == nil && validate.PrefixesOverlap(subnet, destination) {
+			return true
+		}
+	}
+	return false
 }
 
 // At returns the allocation for a specific tunnel number, which is how an
