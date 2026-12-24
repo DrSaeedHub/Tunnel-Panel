@@ -81,10 +81,17 @@ func (f *Fake) Name() string { return ManagerFake }
 func (f *Fake) Capabilities() Capabilities {
 	types := map[string]TypeSupport{}
 	for _, kind := range TunnelKinds() {
+		supported := !f.UnsupportedKinds[kind]
+		state := CapabilitySupported
+		if !supported {
+			state = CapabilityUnsupported
+		}
 		types[kind] = TypeSupport{
-			Supported: !f.UnsupportedKinds[kind],
-			Manager:   ManagerFake,
-			Note:      "simulated: this manager changes nothing on the host",
+			Supported:  supported,
+			Manager:    ManagerFake,
+			Note:       "simulated: this manager changes nothing on the host",
+			Candidates: TunnelManagerCandidates(kind),
+			State:      state,
 		}
 	}
 	return Capabilities{
@@ -247,6 +254,10 @@ func (f *Fake) Create(ctx context.Context, spec TunnelSpec) error {
 			BindDevice: spec.BindDevice, FwMark: spec.FwMark,
 			HopLimit: spec.HopLimit, EncapLimit: spec.EncapLimit,
 			TrafficClass: spec.TrafficClass, FlowLabel: spec.FlowLabel,
+			ErspanVersion: spec.ErspanVersion, ErspanIndex: spec.ErspanIndex,
+			ErspanDirection: spec.ErspanDirection, ErspanHardwareID: spec.ErspanHardwareID,
+			BareUDPPort: spec.BareUDPPort, BareUDPSrcPort: spec.BareUDPSrcPort,
+			BareUDPEtherType: spec.BareUDPEtherType,
 		},
 	}
 	f.links[spec.Name] = l

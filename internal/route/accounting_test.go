@@ -226,6 +226,44 @@ func TestAggregateRowsAreWrittenAndPruned(t *testing.T) {
 	}
 }
 
+// A database failure while storing history must not consume the buckets: they
+// stay pending and the next interval tries again, the way Flush keeps its
+// totals dirty.
+func TestAggregateBucketsSurviveAWriteFailure(t *testing.T) {
+	ctx, accounting, _, _ := newAccounting(t)
+	now := time.Now()
+
+	accounting.Observe(counter(1, 0, 0), now)
+	accounting.Observe(counter(1, 4_000, 8_000), now.Add(time.Second))
+
+	failed, cancel := context.WithCancel(ctx)
+	cancel()
+	accounting.WriteAggregates(failed)
+
+	accounting.mu.RLock()
+	pending := accounting.pending[1]
+	accounting.mu.RUnlock()
+	if pending == nil || pending.rxBytes != 4_000 || pending.txBytes != 8_000 {
+		t.Fatalf("the failed write lost the bucket: %+v", pending)
+	}
+
+	// The next attempt succeeds and stores the whole interval.
+	accounting.WriteAggregates(ctx)
+	samples, err := accounting.StoredHistory(ctx, 1, now.Add(-time.Hour), 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(samples) != 1 || samples[0].RxBytes != 4_000 || samples[0].TxBytes != 8_000 {
+		t.Fatalf("the retried bucket stored %+v, want rx=4000 tx=8000", samples)
+	}
+	accounting.mu.RLock()
+	_, stillPending := accounting.pending[1]
+	accounting.mu.RUnlock()
+	if stillPending {
+		t.Error("the bucket was not dropped after the successful retry")
+	}
+}
+
 // TestConnectionsAreAttributedToTheRuleThatCreatedThem covers §5.3: the flows
 // are matched on what the client connected to, which is what survives every NAT
 // mode.

@@ -66,6 +66,11 @@ const (
 	nftChainMssLegacy = "mss"
 )
 
+// nftDestroyFloor is the oldest nft that parses the destroy command, which
+// removes an object without failing when it is already gone. Older releases
+// cannot spell it, and naming it there would fail the whole transaction.
+const nftDestroyFloor = "1.0.7"
+
 // nftChainNameFloor names the oldest nft release that parses a chain name the
 // panel may have to spell. A name absent from the map parses everywhere.
 //
@@ -221,6 +226,28 @@ func (n *Nftables) canSpellChain(name string) bool {
 	return true
 }
 
+// canDestroy reports whether this host's nft parses the destroy command.
+//
+// An unknown version is treated as older than the floor: leaving a stale set
+// behind is harmless, while spelling a command the parser rejects takes the
+// whole transaction down.
+func (n *Nftables) canDestroy() bool {
+	required, ok := parseNftVersion(nftDestroyFloor)
+	if !ok {
+		return false
+	}
+	have, ok := parseNftVersion(n.Version)
+	if !ok {
+		return false
+	}
+	for i := 0; i < 3; i++ {
+		if have[i] != required[i] {
+			return have[i] > required[i]
+		}
+	}
+	return true
+}
+
 func (n *Nftables) ready(ctx context.Context) error {
 	if strings.TrimSpace(n.Bin) == "" {
 		return &saidError{i18n.T(ctx, "rules: no netfilter backend is available on this host: the nft "+
@@ -295,7 +322,8 @@ func (n *Nftables) Render(rs Ruleset) (Payload, error) {
 	fmt.Fprintf(&b, "flush table %s %s\n", TableFamily, TableName)
 	b.WriteString("\n")
 
-	if retired := rs.RetiredSorted(); len(retired) > 0 {
+	retired := rs.RetiredSorted()
+	if len(retired) > 0 {
 		b.WriteString("# Flushing a table empties its chains but leaves its stateful objects alone,\n")
 		b.WriteString("# which is exactly what keeps a counter alive across an edit to the rule it\n")
 		b.WriteString("# belongs to. A deleted rule has no such claim, so its counters go with it\n")
@@ -319,7 +347,17 @@ func (n *Nftables) Render(rs Ruleset) (Payload, error) {
 		b.WriteString("\n")
 	}
 
-	writeSourceSets(&b, rs.SourceSets)
+	// The sets a rule still matches its source against. A set no rule names any
+	// more is the kernel's to be relieved of below; one a rule still names must
+	// never be touched, however empty the panel's copy of it is.
+	referenced := make(map[string]bool, len(routes))
+	for _, route := range routes {
+		if set := strings.TrimSpace(route.SourceSet); set != "" {
+			referenced[set] = true
+		}
+	}
+
+	n.writeSourceSets(&b, rs.SourceSets, retired, referenced)
 
 	// The chains this payload declares, which is what the kernel's inventory is
 	// converged to below. writeChain omits a chain with no rules, so this is the
@@ -1018,29 +1056,98 @@ func (n *Nftables) Flush(ctx context.Context) error {
 // addresses, and `auto-merge` is what makes two ranges that overlap collapse
 // instead of being refused: an operator's list, pasted from several sources,
 // routinely contains 5.22.0.0/20 and 5.22.16.0/24 both.
-func writeSourceSets(b *strings.Builder, sets []SourceSet) {
-	if len(sets) == 0 {
-		return
-	}
-	b.WriteString("# The address sets the rules below match their source against. Each one is a\n")
-	b.WriteString("# list an operator maintains in the panel, written out here in full:\n")
-	b.WriteString("# netfilter has no way to say \"in this set or that one\" inside a rule, so the\n")
-	b.WriteString("# lists a rule allows are folded into one set per rule.\n")
+//
+// Flushing the table does not empty its sets, so a set must be flushed before
+// its elements are added again. Without that, a range removed from an
+// operator's list kept matching for the life of the host, and the allowlist
+// stayed wider than the panel said it was. `add set` is idempotent when the
+// definition is unchanged, which is what makes the file safe to replay at boot.
+func (n *Nftables) writeSourceSets(b *strings.Builder, sets []SourceSet, retired []int64, referenced map[string]bool) {
+	desired := make(map[string]bool, len(sets))
 	for _, set := range sets {
-		if len(set.Prefixes) == 0 {
-			continue
-		}
-		kind := "ipv4_addr"
-		if set.Family == FamilyIPv6 {
-			kind = "ipv6_addr"
-		}
-		fmt.Fprintf(b, "add set %s %s %s { type %s; flags interval; auto-merge; comment %s; }\n",
-			TableFamily, TableName, set.Name, kind, strconv.Quote(set.Title))
-		// The elements go in their own statement rather than in the declaration,
-		// because a set with thousands of ranges produces a line no editor and no
-		// error message can work with, and nft accepts the addition either way.
-		fmt.Fprintf(b, "add element %s %s %s { %s }\n",
-			TableFamily, TableName, set.Name, strings.Join(set.Prefixes, ", "))
+		desired[set.Name] = true
 	}
-	b.WriteString("\n")
+	if len(sets) > 0 {
+		b.WriteString("# The address sets the rules below match their source against. Each one is a\n")
+		b.WriteString("# list an operator maintains in the panel, written out here in full:\n")
+		b.WriteString("# netfilter has no way to say \"in this set or that one\" inside a rule, so the\n")
+		b.WriteString("# lists a rule allows are folded into one set per rule.\n")
+		for _, set := range sets {
+			if len(set.Prefixes) == 0 {
+				continue
+			}
+			kind := "ipv4_addr"
+			if set.Family == FamilyIPv6 {
+				kind = "ipv6_addr"
+			}
+			fmt.Fprintf(b, "add set %s %s %s { type %s; flags interval; auto-merge; comment %s; }\n",
+				TableFamily, TableName, set.Name, kind, strconv.Quote(set.Title))
+			// Flushing a table leaves its sets and their elements alone, so the
+			// previous contents have to be emptied explicitly before the new
+			// elements go in. Otherwise a CIDR removed from the list would keep
+			// matching.
+			fmt.Fprintf(b, "flush set %s %s %s\n", TableFamily, TableName, set.Name)
+			// The elements go in their own statement rather than in the declaration,
+			// because a set with thousands of ranges produces a line no editor and no
+			// error message can work with, and nft accepts the addition either way.
+			fmt.Fprintf(b, "add element %s %s %s { %s }\n",
+				TableFamily, TableName, set.Name, strings.Join(set.Prefixes, ", "))
+		}
+		b.WriteString("\n")
+	}
+
+	// A source set left behind by a deleted rule is an object nothing refers to
+	// any more. `destroy` removes it whether or not it is still there, which is
+	// what makes this safe to replay at boot; older nft cannot spell it, and a
+	// stale but unreferenced set is harmless, so it is left alone there.
+	if len(retired) > 0 && n.canDestroy() {
+		b.WriteString("# Source sets belonging to rules that no longer exist are removed with\n")
+		b.WriteString("# them. `destroy` does not fail when the set is already gone, so this is\n")
+		b.WriteString("# safe to replay against a table that has just been created.\n")
+		for _, id := range retired {
+			name := nftSourceSetName(id)
+			if desired[name] {
+				continue
+			}
+			fmt.Fprintf(b, "destroy set %s %s %s\n", TableFamily, TableName, name)
+		}
+		b.WriteString("\n")
+	}
+
+	// The other way a set outlives its use: the rule it served is still there,
+	// but the list it was built from no longer holds a range of the family the
+	// rule matches on, so the payload above neither declares the set nor names
+	// it in a rule. Flushing the table leaves the last apply's copy of it — its
+	// elements included — sitting in the kernel for the life of the host, so it
+	// goes the way of the retired ones: `destroy` takes it out, the command
+	// does not fail when it is already gone, and an nft too old to spell it
+	// leaves the harmless leftover where it is.
+	if n.canDestroy() {
+		var orphaned []string
+		for _, set := range sets {
+			if len(set.Prefixes) > 0 || referenced[set.Name] {
+				continue
+			}
+			orphaned = append(orphaned, set.Name)
+		}
+		if len(orphaned) > 0 {
+			b.WriteString("# A set this file neither declares nor names in any rule below is an object\n")
+			b.WriteString("# nothing uses any more — typically a list emptied of the family its rule\n")
+			b.WriteString("# matched on. Flushing the table leaves it where it was, elements included,\n")
+			b.WriteString("# so it is removed the way the retired ones are: with a destroy that does\n")
+			b.WriteString("# not fail when it is already gone.\n")
+			for _, name := range orphaned {
+				fmt.Fprintf(b, "destroy set %s %s %s\n", TableFamily, TableName, name)
+			}
+			b.WriteString("\n")
+		}
+	}
+}
+
+// nftSourceSetName is the name the route layer gives the shared address set of
+// one rule. It is repeated here because internal/rules must not import
+// internal/route, which imports it; the two are held together by the fact that
+// both derive the name from the rule identifier alone.
+func nftSourceSetName(routeRuleID int64) string {
+	return fmt.Sprintf("srcallow%d", routeRuleID)
 }

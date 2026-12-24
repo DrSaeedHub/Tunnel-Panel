@@ -1,6 +1,10 @@
 package main
 
 import (
+	"crypto/x509"
+	"encoding/pem"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -128,8 +132,25 @@ func TestAMissingFileFallsBackToThePanelsDefaults(t *testing.T) {
 	if env.WebPath != "" {
 		t.Errorf("web path = %q, want empty", env.WebPath)
 	}
+	if !env.HTTPEnabled {
+		t.Error("HTTP is not enabled by default")
+	}
 	if want := filepath.Join(config.DefaultDataDir, config.DefaultDBFileName); env.DBPath != want {
 		t.Errorf("database path = %q, want %q", env.DBPath, want)
+	}
+}
+
+func TestPanelEnvRequiresTLSWhenHTTPIsDisabled(t *testing.T) {
+	if _, err := readPanelEnv(writeEnv(t, "GRE_PANEL_HTTP_ENABLED=false\n")); err == nil {
+		t.Error("HTTP was disabled without a configured HTTPS certificate")
+	}
+	env, err := readPanelEnv(writeEnv(t,
+		"GRE_PANEL_HTTP_ENABLED=false\nGRE_PANEL_TLS_CERT_FILE=/panel.crt\nGRE_PANEL_TLS_KEY_FILE=/panel.key\n"))
+	if err != nil {
+		t.Fatalf("reading valid HTTPS-only configuration: %v", err)
+	}
+	if env.HTTPEnabled {
+		t.Error("HTTPEnabled = true, want false from the environment")
 	}
 }
 
@@ -144,6 +165,52 @@ func TestAnInvalidWebPathIsReportedRatherThanIgnored(t *testing.T) {
 	path := writeEnv(t, "GRE_PANEL_WEB_PATH=has/slash\n")
 	if _, err := readPanelEnv(path); err == nil {
 		t.Error("a web path the router cannot serve was accepted")
+	}
+}
+
+func TestPanelEnvRequiresTLSCertificateAndKeyTogether(t *testing.T) {
+	path := writeEnv(t, "GRE_PANEL_TLS_CERT_FILE=/etc/ssl/panel/fullchain.pem\n")
+	if _, err := readPanelEnv(path); err == nil {
+		t.Fatal("a certificate without a key was accepted")
+	}
+}
+
+func TestHealthClientVerifiesAndConnectsToTheConfiguredTLSCertificate(t *testing.T) {
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer server.Close()
+
+	certificate := server.TLS.Certificates[0]
+	certPath := filepath.Join(t.TempDir(), "cert.pem")
+	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate.Certificate[0]})
+	if err := os.WriteFile(certPath, certPEM, 0o600); err != nil {
+		t.Fatalf("writing test certificate: %v", err)
+	}
+	keyPath := filepath.Join(t.TempDir(), "key.pem")
+	keyDER, err := x509.MarshalPKCS8PrivateKey(certificate.PrivateKey)
+	if err != nil {
+		t.Fatalf("encoding test private key: %v", err)
+	}
+	if err := os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: keyDER}), 0o600); err != nil {
+		t.Fatalf("writing test private key: %v", err)
+	}
+
+	env := &panelEnv{TLSCertFile: certPath, TLSKeyFile: keyPath}
+	if env.URLScheme() != "https" {
+		t.Fatalf("URL scheme = %q, want https", env.URLScheme())
+	}
+	client, err := env.healthClient()
+	if err != nil {
+		t.Fatalf("creating health client: %v", err)
+	}
+	response, err := client.Get(server.URL)
+	if err != nil {
+		t.Fatalf("health client rejected its configured certificate: %v", err)
+	}
+	defer response.Body.Close()
+	if response.StatusCode != http.StatusNoContent {
+		t.Errorf("health request returned HTTP %d, want 204", response.StatusCode)
 	}
 }
 

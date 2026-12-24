@@ -5,6 +5,8 @@ import (
 	"errors"
 
 	"github.com/drs/gre-panel/internal/i18n"
+	"github.com/drs/gre-panel/internal/link"
+	"github.com/drs/gre-panel/internal/model"
 	"github.com/drs/gre-panel/internal/tunnel"
 	"github.com/drs/gre-panel/internal/validate"
 )
@@ -128,6 +130,17 @@ type tunnelPatch struct {
 	TrafficClass  *string     `json:"traffic_class,omitempty"`
 	FlowLabel     *string     `json:"flow_label,omitempty"`
 
+	// ERSPAN tunnel modes only.
+	ErspanVersion    nullableInt `json:"erspan_version"`
+	ErspanIndex      nullableInt `json:"erspan_index"`
+	ErspanDirection  *string     `json:"erspan_direction,omitempty"`
+	ErspanHardwareID nullableInt `json:"erspan_hardware_id"`
+
+	// BareUDP tunnel modes only.
+	BareUDPPort      nullableInt `json:"bareudp_port"`
+	BareUDPSrcPort   nullableInt `json:"bareudp_src_port"`
+	BareUDPEtherType *string     `json:"bareudp_ethertype,omitempty"`
+
 	// The per-tunnel monitoring overrides, where null means inherit the global.
 	MonitorIntervalSeconds     nullableFloat `json:"monitor_interval_seconds,omitempty"`
 	MonitorTimeoutSeconds      nullableFloat `json:"monitor_timeout_seconds,omitempty"`
@@ -196,6 +209,17 @@ func (p tunnelPatch) applyTo(in *validate.TunnelInput) {
 	setNullable(&in.IKey, p.IKey)
 	setNullable(&in.OKey, p.OKey)
 
+	// A GRE key exists for the GRE family and for ERSPAN, which is a GRE
+	// variant. The other types never carry one, so a key the form sent for them
+	// would reach neither the kernel nor verification and leave a stored value
+	// that described nothing. Clearing it here, once the type is known, keeps
+	// the record and the link in agreement.
+	if kind := model.TunnelTypeKind(in.TunnelTypeID); kind != "" &&
+		!link.IsGREFamilyKind(kind) && !link.IsERSPANKind(kind) {
+		in.IKey = nil
+		in.OKey = nil
+	}
+
 	setBool(&in.HasInputChecksum, p.HasInputChecksum)
 	setBool(&in.HasOutputChecksum, p.HasOutputChecksum)
 	setBool(&in.HasInputSequence, p.HasInputSequence)
@@ -209,6 +233,14 @@ func (p tunnelPatch) applyTo(in *validate.TunnelInput) {
 	setNullable(&in.EncapLimit, p.EncapLimit)
 	setString(&in.TrafficClass, p.TrafficClass)
 	setString(&in.FlowLabel, p.FlowLabel)
+
+	setNullable(&in.ErspanVersion, p.ErspanVersion)
+	setNullable(&in.ErspanIndex, p.ErspanIndex)
+	setString(&in.ErspanDirection, p.ErspanDirection)
+	setNullable(&in.ErspanHardwareID, p.ErspanHardwareID)
+	setNullable(&in.BareUDPPort, p.BareUDPPort)
+	setNullable(&in.BareUDPSrcPort, p.BareUDPSrcPort)
+	setString(&in.BareUDPEtherType, p.BareUDPEtherType)
 
 	setNullableFloat(&in.MonitorIntervalSeconds, p.MonitorIntervalSeconds)
 	setNullableFloat(&in.MonitorTimeoutSeconds, p.MonitorTimeoutSeconds)

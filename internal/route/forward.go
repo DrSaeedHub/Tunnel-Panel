@@ -1,7 +1,10 @@
 package route
 
 import (
+	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -62,6 +65,11 @@ type Forwarding struct {
 	// it on, the panel raises the limit within a minute, and a warning telling
 	// them to raise it describes work that is already being done.
 	ConntrackManaged func() bool
+}
+
+type kernelSettingSnapshot struct {
+	path  string
+	value []byte
 }
 
 // NewForwarding returns a forwarding manager rooted at the real filesystem.
@@ -253,12 +261,27 @@ func (f *Forwarding) Enable(ctx context.Context, needIPv6, countBytes bool) erro
 		})
 	}
 
+	var sysctlBefore sysctlSnapshot
+	persistSysctl := f.Store != nil && f.Renderer != nil
+	if persistSysctl {
+		var err error
+		sysctlBefore, err = snapshotSysctl(f.sysctlFile())
+		if err != nil {
+			return i18n.Errorf(ctx, "reading %s: %w", f.sysctlFile(), err)
+		}
+	}
+
 	for _, v := range values {
 		if f.Guard != nil {
 			if err := f.Guard.CheckSysctl(v.Key); err != nil {
 				return err
 			}
 		}
+	}
+
+	settings := []kernelSettingSnapshot{{path: procIPv4Forward}}
+	if needIPv6 {
+		settings = append(settings, kernelSettingSnapshot{path: procIPv6Forward})
 	}
 
 	path := f.sysctlFile()
@@ -269,18 +292,25 @@ func (f *Forwarding) Enable(ctx context.Context, needIPv6, countBytes bool) erro
 	}
 	if f.Store != nil && f.Renderer != nil {
 		if _, err := f.Store.Write(ctx, path, f.Renderer.SysctlFile(values), false); err != nil {
-			return i18n.Errorf(ctx, "writing %s: %w", path, err)
+			return f.rollbackEnable(ctx, path, sysctlBefore, nil,
+				i18n.Errorf(ctx, "writing %s: %w", path, err))
 		}
 	}
 
 	// The file makes it survive a reboot; this makes it true now. Writing the
 	// /proc file is exactly what sysctl -w does, without spawning a process.
-	if err := f.writeFlag(ctx, procIPv4Forward, "1"); err != nil {
-		return err
-	}
-	if needIPv6 {
-		if err := f.writeFlag(ctx, procIPv6Forward, "1"); err != nil {
-			return err
+	var changed []kernelSettingSnapshot
+	for _, setting := range settings {
+		full := f.path(setting.path)
+		raw, err := os.ReadFile(full)
+		if err != nil {
+			return f.rollbackEnable(ctx, path, sysctlBefore, changed,
+				i18n.Errorf(ctx, "reading %s: %w", full, err))
+		}
+		setting.value = raw
+		changed = append(changed, setting)
+		if err := f.writeFlag(ctx, setting.path, "1"); err != nil {
+			return f.rollbackEnable(ctx, path, sysctlBefore, changed, err)
 		}
 	}
 	// The counting applies to connections opened after it, so an operator who
@@ -292,6 +322,65 @@ func (f *Forwarding) Enable(ctx context.Context, needIPv6, countBytes bool) erro
 		}
 	}
 	return nil
+}
+
+type sysctlSnapshot struct {
+	tracked bool
+	existed bool
+	content []byte
+}
+
+func snapshotSysctl(path string) (sysctlSnapshot, error) {
+	raw, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return sysctlSnapshot{tracked: true}, nil
+	}
+	if err != nil {
+		return sysctlSnapshot{}, err
+	}
+	return sysctlSnapshot{tracked: true, existed: true, content: raw}, nil
+}
+
+func (f *Forwarding) rollbackEnable(ctx context.Context, path string, before sysctlSnapshot,
+	changed []kernelSettingSnapshot, cause error) error {
+	var rollbackErrors []error
+	for i := len(changed) - 1; i >= 0; i-- {
+		full := f.path(changed[i].path)
+		if err := os.WriteFile(full, changed[i].value, 0o644); err != nil {
+			rollbackErrors = append(rollbackErrors,
+				i18n.Errorf(ctx, "restoring %s: %w", full, err))
+		}
+	}
+
+	if f.Store != nil && before.tracked {
+		current, err := os.ReadFile(path)
+		if before.existed {
+			switch {
+			case err == nil && bytes.Equal(current, before.content):
+			case err != nil:
+				rollbackErrors = append(rollbackErrors, i18n.Errorf(ctx, "reading %s: %w", path, err))
+			default:
+				if _, err := f.Store.Write(ctx, path, string(before.content), false); err != nil {
+					rollbackErrors = append(rollbackErrors, i18n.Errorf(ctx, "restoring %s: %w", path, err))
+				}
+			}
+		} else {
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+			case err != nil:
+				rollbackErrors = append(rollbackErrors, i18n.Errorf(ctx, "reading %s: %w", path, err))
+			default:
+				if _, err := f.Store.Remove(ctx, path, false); err != nil {
+					rollbackErrors = append(rollbackErrors, i18n.Errorf(ctx, "removing %s: %w", path, err))
+				}
+			}
+		}
+	}
+
+	if len(rollbackErrors) == 0 {
+		return cause
+	}
+	return fmt.Errorf("%w; rollback failed: %w", cause, errors.Join(rollbackErrors...))
 }
 
 // logSkipped notes a kernel parameter that could not be written but is not

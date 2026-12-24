@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/go-chi/chi/v5"
@@ -33,6 +34,7 @@ import (
 	"github.com/drs/gre-panel/internal/safety"
 	"github.com/drs/gre-panel/internal/settings"
 	"github.com/drs/gre-panel/internal/sourcelist"
+	"github.com/drs/gre-panel/internal/telegram"
 	"github.com/drs/gre-panel/internal/tuning"
 	"github.com/drs/gre-panel/internal/tunnel"
 	"github.com/drs/gre-panel/internal/update"
@@ -98,6 +100,9 @@ type Deps struct {
 	// without it the update endpoints report the feature as unavailable, which
 	// is the honest answer for a server built without the plumbing.
 	Updates *Updates
+	// Notifications delivers Telegram messages. Optional: without it the test
+	// endpoint reports the feature as unavailable rather than disappearing.
+	Notifications *telegram.Notifier
 	// RuleBackend is what startup concluded about this host's netfilter
 	// interface. It is reported through the capabilities endpoint so the
 	// frontend can explain which one is carrying the forwarding rules.
@@ -123,42 +128,54 @@ type Deps struct {
 	Restart func(reason string)
 	// UnderSystemd gates that: without it, exiting would simply stop the panel.
 	UnderSystemd bool
+	// EnvFilePath is the systemd EnvironmentFile whose TLS paths can be
+	// changed from the panel. Empty uses config.EnvFilePath.
+	EnvFilePath string
 }
 
 // Server owns the router and the handler dependencies.
 type Server struct {
-	cfg          *config.Config
-	db           *db.DB
-	settings     *settings.Store
-	auth         *auth.Service
-	audit        *audit.Writer
-	cookies      *auth.CookieWriter
-	log          *slog.Logger
-	build        BuildInfo
-	health       *HealthRegistry
-	static       *StaticHandler
-	tunnels      *tunnel.Service
-	reconcile    *reconcile.Service
-	routes       *route.Service
-	accounting   *route.Accounting
-	routeDiag    *route.Diagnostics
-	routeMonitor *route.Monitor
-	sourceLists  *sourcelist.Repo
-	tuning       *tuning.Manager
-	quota        *quota.Checker
-	monitor      *monitor.Supervisor
-	metrics      *metrics.Sampler
-	diag         *diag.Service
-	persist      *persist.Store
-	updates      *Updates
-	ruleBackend  rules.Detection
-	started      time.Time
+	cfg                    *config.Config
+	db                     *db.DB
+	settings               *settings.Store
+	auth                   *auth.Service
+	audit                  *audit.Writer
+	cookies                *auth.CookieWriter
+	log                    *slog.Logger
+	build                  BuildInfo
+	health                 *HealthRegistry
+	static                 *StaticHandler
+	certificateHosts       []string
+	certificateExpiresAt   *time.Time
+	certificateExpiryError bool
+	tunnels                *tunnel.Service
+	reconcile              *reconcile.Service
+	routes                 *route.Service
+	accounting             *route.Accounting
+	routeDiag              *route.Diagnostics
+	routeMonitor           *route.Monitor
+	sourceLists            *sourcelist.Repo
+	tuning                 *tuning.Manager
+	quota                  *quota.Checker
+	monitor                *monitor.Supervisor
+	metrics                *metrics.Sampler
+	diag                   *diag.Service
+	persist                *persist.Store
+	updates                *Updates
+	notifications          *telegram.Notifier
+	ruleBackend            rules.Detection
+	started                time.Time
+
+	// notifyMu guards notifyLast, the per-account test-message timestamps.
+	notifyMu   sync.Mutex
+	notifyLast map[int64]time.Time
 
 	routeGuard      *safety.RouteGuard
 	addressFallback *address.Fallback
 	addressSources  AddressSources
 	restart         func(reason string)
 	underSystemd    bool
+	envFilePath     string
 
 	// restoreState is the progress of the last database restore, which is the
 	// only long operation the browser cannot measure for itself: it can see its
@@ -166,7 +183,13 @@ type Server struct {
 	// ends by restarting the process, so this is gone by the time the panel
 	// answers again, and the client stops asking here and starts watching
 	// health instead.
-	restoreState *restoreState
+	//
+	// restoreMu guards the pointer and restoreActive: status polls run
+	// concurrently with the upload handler, and two restores must never write
+	// the database at once.
+	restoreMu     sync.Mutex
+	restoreState  *restoreState
+	restoreActive bool
 
 	// router is the application router, kept so the API description can be
 	// walked off what is actually served rather than maintained by hand.
@@ -197,6 +220,25 @@ func New(d Deps) (*Server, error) {
 	if health == nil {
 		health = NewHealthRegistry()
 	}
+	if d.EnvFilePath == "" {
+		d.EnvFilePath = config.EnvFilePath
+	}
+	certificateHosts := []string{}
+	var certificateExpiresAt *time.Time
+	certificateExpiryError := false
+	if d.Config.TLSEnabled() {
+		if hosts, hostErr := address.CertificateHosts(d.Config.TLSCertFile); hostErr != nil {
+			log.Warn("reading panel certificate host names failed", "error", hostErr)
+		} else {
+			certificateHosts = hosts
+		}
+		if expiresAt, expiryErr := address.CertificateExpiry(d.Config.TLSCertFile); expiryErr != nil {
+			log.Warn("reading panel certificate expiry failed", "error", expiryErr)
+			certificateExpiryError = true
+		} else {
+			certificateExpiresAt = &expiresAt
+		}
+	}
 
 	static, err := NewStaticHandler(d.Config.BasePath(), d.Config.APIBasePath(), d.Build.Version)
 	if err != nil {
@@ -204,38 +246,44 @@ func New(d Deps) (*Server, error) {
 	}
 
 	s := &Server{
-		cfg:          d.Config,
-		db:           d.DB,
-		settings:     d.Settings,
-		auth:         d.Auth,
-		audit:        d.Audit,
-		cookies:      auth.NewCookieWriter(d.Config.BasePath()),
-		log:          log,
-		build:        d.Build,
-		health:       health,
-		static:       static,
-		tunnels:      d.Tunnels,
-		reconcile:    d.Reconcile,
-		routes:       d.Routes,
-		accounting:   d.RouteAccounting,
-		routeDiag:    d.RouteDiag,
-		routeMonitor: d.RouteMonitor,
-		sourceLists:  d.SourceLists,
-		tuning:       d.Tuning,
-		quota:        d.Quota,
-		monitor:      d.Monitor,
-		metrics:      d.Metrics,
-		diag:         d.Diag,
-		persist:      d.Persist,
-		updates:      d.Updates,
-		ruleBackend:  d.RuleBackend,
-		started:      time.Now(),
+		cfg:                    d.Config,
+		db:                     d.DB,
+		settings:               d.Settings,
+		auth:                   d.Auth,
+		audit:                  d.Audit,
+		cookies:                auth.NewCookieWriterWithTrustedProxies(d.Config.BasePath(), d.Settings.StringSlice("security.trusted_proxies")),
+		log:                    log,
+		build:                  d.Build,
+		health:                 health,
+		static:                 static,
+		certificateHosts:       certificateHosts,
+		certificateExpiresAt:   certificateExpiresAt,
+		certificateExpiryError: certificateExpiryError,
+		tunnels:                d.Tunnels,
+		reconcile:              d.Reconcile,
+		routes:                 d.Routes,
+		accounting:             d.RouteAccounting,
+		routeDiag:              d.RouteDiag,
+		routeMonitor:           d.RouteMonitor,
+		sourceLists:            d.SourceLists,
+		tuning:                 d.Tuning,
+		quota:                  d.Quota,
+		monitor:                d.Monitor,
+		metrics:                d.Metrics,
+		diag:                   d.Diag,
+		persist:                d.Persist,
+		updates:                d.Updates,
+		notifications:          d.Notifications,
+		ruleBackend:            d.RuleBackend,
+		started:                time.Now(),
+		notifyLast:             map[int64]time.Time{},
 
 		routeGuard:      d.RouteGuard,
 		addressFallback: d.AddressFallback,
 		addressSources:  d.AddressSources,
 		restart:         d.Restart,
 		underSystemd:    d.UnderSystemd,
+		envFilePath:     d.EnvFilePath,
 	}
 	// Login is reached before the frontend has a token, and has no session to
 	// protect. Setup is routed outside the guard entirely, and is listed here
@@ -270,6 +318,7 @@ func (s *Server) buildRouter() http.Handler {
 	app.Route("/api/v1", func(r chi.Router) {
 		r.Use(s.noStore)
 		r.Use(s.language)
+		r.Use(s.requireSecureTransport)
 
 		r.NotFound(func(w http.ResponseWriter, r *http.Request) {
 			writeError(w, http.StatusNotFound, CodeNotFound,
@@ -329,6 +378,7 @@ func (s *Server) buildRouter() http.Handler {
 				// configured and is unreachable at the next boot.
 				r.Get("/system/address", s.handleGetAddress)
 				r.Post("/system/address", s.handleSetAddress)
+				r.Post("/system/address/certificate-hosts", s.handleGetCertificateHosts)
 
 				// Whether the release host is serving something newer, and
 				// installing it. The status is separate from /system/info
@@ -338,6 +388,7 @@ func (s *Server) buildRouter() http.Handler {
 					r.Use(s.requireUpdates)
 
 					r.Get("/system/update", s.handleUpdateStatus)
+					r.Get("/system/update/releases", s.handleUpdateReleases)
 					r.Post("/system/update/check", s.handleUpdateCheck)
 					r.Post("/system/update", s.handleUpdateStart)
 				})
@@ -400,6 +451,7 @@ func (s *Server) buildRouter() http.Handler {
 					r.Group(func(r chi.Router) {
 						r.Use(s.requireDiag)
 
+						r.Post("/tunnels/{id}/diagnostics/ping-once", s.handleDiagPingOnce)
 						r.Post("/tunnels/{id}/diagnostics/ping", s.handleDiagPing)
 						r.Post("/tunnels/{id}/diagnostics/mtu-probe", s.handleDiagMtuProbe)
 						r.Post("/tunnels/{id}/diagnostics/tcp", s.handleDiagTcpCheck)
@@ -524,6 +576,7 @@ func (s *Server) buildRouter() http.Handler {
 						r.Get("/system/tuning", s.handleTuning)
 						r.Post("/system/tuning/apply", s.handleApplyTuning)
 						r.Post("/system/tuning/set", s.handleSetTuning)
+						r.Post("/system/tuning/revert", s.handleRevertTuning)
 					})
 
 					// Traffic limits (quotas) on tunnels, rules and their
@@ -533,7 +586,6 @@ func (s *Server) buildRouter() http.Handler {
 						r.Get("/quota", s.handleQuotaStatuses)
 						r.Put("/quota", s.handleSetQuota)
 						r.Post("/quota/reset", s.handleResetQuota)
-						r.Post("/system/tuning/revert", s.handleRevertTuning)
 					})
 
 					r.Get("/system/forwarding", s.handleForwarding)
@@ -549,6 +601,15 @@ func (s *Server) buildRouter() http.Handler {
 					r.Get("/system/metrics/history", s.handleMetricsHistory)
 				})
 
+				// Telegram notifications: a manual test message so an operator
+				// can confirm the token, chat and API base before relying on
+				// them. Gated like everything else; without the notifier the
+				// endpoint says so rather than disappearing.
+				r.Group(func(r chi.Router) {
+					r.Use(s.requireNotifications)
+					r.Post("/notifications/telegram/test", s.handleTelegramTest)
+				})
+
 				r.Get("/audit", s.handleAudit)
 			})
 		})
@@ -559,6 +620,7 @@ func (s *Server) buildRouter() http.Handler {
 	app.Route("/api/docs", func(r chi.Router) {
 		r.Use(s.noStore)
 		r.Use(s.language)
+		r.Use(s.requireSecureTransport)
 		r.Use(s.requireSetup)
 		r.Use(s.csrfGuard)
 		r.Use(s.requireAuth)

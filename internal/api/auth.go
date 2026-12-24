@@ -36,20 +36,24 @@ type updateMeRequest struct {
 // userResponse is the public view of an operator account. The password hash is
 // not part of it, by construction rather than by omission.
 type userResponse struct {
-	UserID        int64   `json:"user_id"`
-	Username      string  `json:"username"`
-	IsActive      bool    `json:"is_active"`
-	LastLoginDate *string `json:"last_login_date"`
-	CreatedDate   string  `json:"created_date"`
+	UserID           int64   `json:"user_id"`
+	Username         string  `json:"username"`
+	IsActive         bool    `json:"is_active"`
+	LastLoginDate    *string `json:"last_login_date"`
+	FailedLoginCount int     `json:"failed_login_count"`
+	LockedUntilDate  *string `json:"locked_until_date"`
+	CreatedDate      string  `json:"created_date"`
 }
 
 func toUserResponse(u *model.AppUser) userResponse {
 	return userResponse{
-		UserID:        u.UserID,
-		Username:      u.Username,
-		IsActive:      u.IsActive,
-		LastLoginDate: u.LastLoginDate,
-		CreatedDate:   u.CreatedDate,
+		UserID:           u.UserID,
+		Username:         u.Username,
+		IsActive:         u.IsActive,
+		LastLoginDate:    u.LastLoginDate,
+		FailedLoginCount: u.FailedLoginCount,
+		LockedUntilDate:  u.LockedUntilDate,
+		CreatedDate:      u.CreatedDate,
 	}
 }
 
@@ -94,7 +98,7 @@ func (s *Server) handleSetup(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	s.log.Info("first operator account created", "username", user.Username, "user_id", user.UserID)
+	s.log.Info("first operator account created", "user_id", user.UserID)
 	s.writeSession(w, r, user, http.StatusCreated)
 	s.audit.Write(r.Context(), audit.Entry{
 		ActionID: model.AuditActionLogin, UserID: &user.UserID,
@@ -130,7 +134,7 @@ func (s *Server) handleLogin(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, auth.ErrAccountInactive):
 			writeError(w, http.StatusForbidden, CodeAccountInactive,
 				i18n.T(ctx, "This account is not active."), "", nil)
-		case errors.Is(err, auth.ErrInvalidCredentials):
+		case errors.Is(err, auth.ErrHoneyPotAttempt), errors.Is(err, auth.ErrLockoutStateCorrupt), errors.Is(err, auth.ErrInvalidCredentials):
 			// Deliberately identical for an unknown username and a wrong
 			// password: telling them apart would enumerate accounts (§18).
 			writeError(w, http.StatusUnauthorized, CodeInvalidCredentials,
@@ -189,13 +193,29 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	user, _, err := s.auth.ResolveToken(ctx, token, auth.UseRefresh)
+	user, access, accessExpiry, refresh, refreshExpiry, err := s.auth.RefreshSession(ctx, token)
 	if err != nil {
-		s.cookies.Clear(w, r)
+		// Clear the cookies only when the session really is unusable. A reuse
+		// race between two tabs, or a transient server failure, must not sign
+		// the browser out while a valid session may still exist (CR-003).
+		invalid := errors.Is(err, auth.ErrTokenSuperseded) ||
+			errors.Is(err, auth.ErrSessionExpired) ||
+			errors.Is(err, auth.ErrAccountInactive) ||
+			errors.Is(err, auth.ErrTokenInvalid) ||
+			errors.Is(err, auth.ErrTokenWrongUse)
+		if invalid {
+			s.cookies.Clear(w, r)
+		}
 		switch {
 		case errors.Is(err, auth.ErrTokenSuperseded):
 			writeError(w, http.StatusUnauthorized, CodeUnauthenticated,
 				i18n.T(ctx, "This session ended when the password was changed. Sign in again."), "", nil)
+		case errors.Is(err, auth.ErrRefreshReused):
+			writeError(w, http.StatusUnauthorized, CodeUnauthenticated,
+				i18n.T(ctx, "This refresh token has already been used. Sign in again."), "", nil)
+		case errors.Is(err, auth.ErrSessionExpired):
+			writeError(w, http.StatusUnauthorized, CodeUnauthenticated,
+				i18n.T(ctx, "This session has reached its maximum lifetime. Sign in again."), "", nil)
 		case errors.Is(err, auth.ErrAccountInactive):
 			writeError(w, http.StatusForbidden, CodeAccountInactive,
 				i18n.T(ctx, "This account is not active."), "", nil)
@@ -209,7 +229,7 @@ func (s *Server) handleRefresh(w http.ResponseWriter, r *http.Request) {
 		}
 		return
 	}
-	s.writeSession(w, r, user, http.StatusOK)
+	s.writeIssuedSession(w, r, user, access, accessExpiry, refresh, refreshExpiry, http.StatusOK)
 }
 
 // handleLogout clears the session cookies. It succeeds even without a valid
@@ -219,6 +239,15 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 	if token := auth.CookieValue(r, auth.CookieAccess); token != "" {
 		if user, _, err := s.auth.ResolveToken(r.Context(), token, auth.UseAccess); err == nil {
 			userID = &user.UserID
+		}
+	}
+	// Clearing the cookies ends the session only in this browser. The refresh
+	// family lives on the server, and a copied refresh token would keep
+	// exchanging for the rest of its absolute lifetime unless it is revoked
+	// here (A3-006).
+	if refresh := auth.CookieValue(r, auth.CookieRefresh); refresh != "" {
+		if err := s.auth.RevokeRefresh(refresh, r.Context()); err != nil {
+			s.log.Error("revoking refresh session during sign-out failed", "error", err)
 		}
 	}
 	s.cookies.Clear(w, r)
@@ -254,43 +283,15 @@ func (s *Server) handleUpdateMe(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	// Re-authenticating protects against a hijacked session being used to lock
-	// the real operator out.
-	ok, err := auth.VerifyPassword(user.PasswordHash, req.CurrentPassword)
+	action := accountUpdateAction(&req)
+	updated, err := s.auth.UpdateAccount(ctx, user.UserID, req.CurrentPassword, req.Username, req.NewPassword)
 	if err != nil {
-		s.log.Error("verifying current password failed", "error", err, "user_id", user.UserID)
-		writeError(w, http.StatusInternalServerError, CodeInternal,
-			i18n.T(ctx, "The change could not be completed."), "", nil)
+		s.auditAccountUpdateFailure(ctx, r, user, &req, action, err, time.Since(start))
+		s.writeCredentialPolicyError(w, r, err)
 		return
 	}
-	if !ok {
-		writeError(w, http.StatusUnauthorized, CodeInvalidCredentials,
-			i18n.T(ctx, "The current password is not correct."), "current_password", nil)
-		return
-	}
+	passwordChanged := req.NewPassword != nil
 
-	updated := user
-	if req.Username != nil {
-		updated, err = s.auth.ChangeUsername(ctx, user.UserID, *req.Username)
-		if err != nil {
-			s.writeCredentialPolicyError(w, r, err)
-			return
-		}
-	}
-	passwordChanged := false
-	if req.NewPassword != nil {
-		updated, err = s.auth.ChangePassword(ctx, user.UserID, req.CurrentPassword, *req.NewPassword)
-		if err != nil {
-			s.writeCredentialPolicyError(w, r, err)
-			return
-		}
-		passwordChanged = true
-	}
-
-	action := model.AuditActionSettingUpdate
-	if passwordChanged {
-		action = model.AuditActionPasswordChange
-	}
 	s.audit.Write(r.Context(), audit.Entry{
 		ActionID: action, UserID: &updated.UserID,
 		TargetType: "AppUser", TargetID: itoa(updated.UserID),
@@ -305,15 +306,52 @@ func (s *Server) handleUpdateMe(w http.ResponseWriter, r *http.Request) {
 	s.writeSession(w, r, updated, http.StatusOK)
 }
 
+// accountUpdateAction names the audit action for a change that may touch the
+// username, the password, or both.
+func accountUpdateAction(req *updateMeRequest) int64 {
+	if req.NewPassword != nil {
+		return model.AuditActionPasswordChange
+	}
+	if req.Username != nil {
+		return model.AuditActionUsernameChange
+	}
+	return model.AuditActionSettingUpdate
+}
+
+// auditAccountUpdateFailure records a refused account change, so an attempt
+// that changed nothing still leaves a trace (CR-025).
+func (s *Server) auditAccountUpdateFailure(ctx context.Context, r *http.Request, user *model.AppUser,
+	req *updateMeRequest, action int64, cause error, took time.Duration) {
+
+	s.audit.Write(ctx, audit.Entry{
+		ActionID: action, UserID: &user.UserID,
+		TargetType: "AppUser", TargetID: itoa(user.UserID),
+		Request: map[string]any{
+			"username_changed": req.Username != nil,
+			"password_changed": req.NewPassword != nil,
+		},
+		IsSuccess:    false,
+		ErrorMessage: i18n.Tr(ctx, cause.Error()),
+		Duration:     took, ClientIP: ClientIP(r),
+	})
+}
+
 // writeSession issues tokens, sets the cookies, and returns the session body.
 func (s *Server) writeSession(w http.ResponseWriter, r *http.Request, user *model.AppUser, status int) {
-	access, accessExpiry, refresh, refreshExpiry, err := s.auth.IssueSession(user)
+	access, accessExpiry, refresh, refreshExpiry, err := s.auth.IssueSession(user, r.Context())
 	if err != nil {
 		s.log.Error("issuing session failed", "error", err, "user_id", user.UserID)
 		writeError(w, http.StatusInternalServerError, CodeInternal,
 			i18n.T(r.Context(), "The session could not be created."), "", nil)
 		return
 	}
+	s.writeIssuedSession(w, r, user, access, accessExpiry, refresh, refreshExpiry, status)
+}
+
+// writeIssuedSession sets the cookies and writes the body for tokens that have
+// already been issued, so login and refresh return exactly the same shape.
+func (s *Server) writeIssuedSession(w http.ResponseWriter, r *http.Request, user *model.AppUser,
+	access string, accessExpiry time.Time, refresh string, refreshExpiry time.Time, status int) {
 	csrf, err := auth.NewCSRFToken()
 	if err != nil {
 		s.log.Error("generating CSRF token failed", "error", err)

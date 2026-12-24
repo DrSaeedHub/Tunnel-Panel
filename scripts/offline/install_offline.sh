@@ -345,6 +345,7 @@ offline_apt() {
 ensure_packages() {
   local missing=()
   command -v ip >/dev/null 2>&1 || missing+=(iproute2)
+  dpkg-query -W -f='${Status}' ca-certificates 2>/dev/null | grep -q 'install ok installed' || missing+=(ca-certificates)
   if ! command -v curl >/dev/null 2>&1 && ! command -v wget >/dev/null 2>&1; then
     missing+=(curl)
   fi

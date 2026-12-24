@@ -10,44 +10,60 @@ import (
 	"github.com/drs/gre-panel/internal/model"
 )
 
-// Init creates the schema and applies the seeds. It is safe to call on a fresh
-// database and on an existing one, and safe to call repeatedly: every table is
-// created IF NOT EXISTS, every index is guarded, and every seed is written with
-// ON CONFLICT DO NOTHING.
-//
-// Seeds run on every startup rather than only when a table is empty. Seeding
-// only-when-empty is a trap: values added in a later release would silently
-// never reach an installation that already has rows (§6).
+// dbex is the subset of *sql.DB and *sql.Tx that initialisation needs, so the
+// same helpers run inside Init's transaction or standalone against a pool in
+// tests without changing their signatures.
+type dbex interface {
+	ExecContext(context.Context, string, ...interface{}) (sql.Result, error)
+	QueryContext(context.Context, string, ...interface{}) (*sql.Rows, error)
+	QueryRowContext(context.Context, string, ...interface{}) *sql.Row
+	PrepareContext(context.Context, string) (*sql.Stmt, error)
+}
+
+// Init creates the schema and applies the seeds in a single transaction, so a
+// partial upgrade never leaves the database half-migrated. It is safe to call
+// on a fresh database and on an existing one, and safe to call repeatedly: every
+// table is created IF NOT EXISTS, every index is guarded, and every seed is
+// written with ON CONFLICT DO NOTHING.
 func Init(ctx context.Context, d *DB) error {
-	if err := createLookupTables(ctx, d.Write); err != nil {
+	tx, err := d.Write.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("beginning initialisation transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op once the commit succeeds
+
+	if err := createLookupTables(ctx, tx); err != nil {
 		return err
 	}
 	for _, stmt := range entityDDL {
-		if _, err := d.Write.ExecContext(ctx, stmt); err != nil {
+		if _, err := tx.ExecContext(ctx, stmt); err != nil {
 			return fmt.Errorf("applying schema: %w\nstatement: %s", err, stmt)
 		}
 	}
-	if err := applyColumnAdditions(ctx, d.Write); err != nil {
+	if err := applyColumnAdditions(ctx, tx); err != nil {
 		return err
 	}
-	if err := recordSchemaVersion(ctx, d.Write); err != nil {
+	if err := recordSchemaVersion(ctx, tx); err != nil {
 		return err
 	}
-	if err := seedLookups(ctx, d.Write); err != nil {
+	if err := seedLookups(ctx, tx); err != nil {
 		return err
 	}
-	if err := seedAddressPools(ctx, d.Write); err != nil {
+	if err := seedAddressPools(ctx, tx); err != nil {
 		return err
 	}
-	// The WAL sidecars only exist after the first write, so harden again now
-	// that initialisation has certainly written something.
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("committing initialisation: %w", err)
+	}
+	// The WAL sidecars only exist after the first write, so harden now that
+	// initialisation has certainly written something.
 	return d.Harden()
 }
 
 // createLookupTables generates the DDL for every lookup table declared in
 // internal/model, so the shape of a lookup table is defined in exactly one
 // place and a new one needs no hand-written SQL.
-func createLookupTables(ctx context.Context, x *sql.DB) error {
+func createLookupTables(ctx context.Context, x dbex) error {
 	for _, t := range model.LookupTables() {
 		stmt := fmt.Sprintf(`CREATE TABLE IF NOT EXISTS %s (
 	%s        INTEGER PRIMARY KEY,
@@ -73,30 +89,28 @@ func createLookupTables(ctx context.Context, x *sql.DB) error {
 // seedLookups inserts every declared lookup value. A row an operator has
 // renamed or deactivated keeps its customisation, because the conflict clause
 // does nothing rather than overwriting.
-func seedLookups(ctx context.Context, x *sql.DB) error {
+func seedLookups(ctx context.Context, x dbex) error {
 	now := model.NowUTC()
-	tx, err := x.BeginTx(ctx, nil)
-	if err != nil {
-		return fmt.Errorf("beginning seed transaction: %w", err)
-	}
-	defer tx.Rollback() //nolint:errcheck // no-op once the commit succeeds
-
 	for _, t := range model.LookupTables() {
 		stmt := fmt.Sprintf(
 			`INSERT INTO %s (%s, %s, SortOrder, IsActive, CreatedDate, UpdatedDate, IsDeleted)
 			 VALUES (?, ?, ?, 1, ?, ?, 0)
 			 ON CONFLICT (%s) DO NOTHING`,
 			t.Name, t.IDColumn(), t.TitleColumn(), t.IDColumn())
+		prepared, err := x.PrepareContext(ctx, stmt)
+		if err != nil {
+			return fmt.Errorf("preparing seed statement for %s: %w", t.Name, err)
+		}
 		for _, v := range t.Values {
 			// SortOrder mirrors the identifier, so the natural display order is
 			// the declared order without a second thing to keep in sync.
-			if _, err := tx.ExecContext(ctx, stmt, v.ID, v.Title, v.ID, now, now); err != nil {
+			if _, err := prepared.ExecContext(ctx, v.ID, v.Title, v.ID, now, now); err != nil {
 				return fmt.Errorf("seeding %s.%d (%s): %w", t.Name, v.ID, v.Title, err)
 			}
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("committing lookup seeds: %w", err)
+		if err := prepared.Close(); err != nil {
+			return fmt.Errorf("closing seed statement for %s: %w", t.Name, err)
+		}
 	}
 	return nil
 }
@@ -167,7 +181,7 @@ func IsSeededPoolText(text string) bool {
 	return false
 }
 
-func seedAddressPools(ctx context.Context, x *sql.DB) error {
+func seedAddressPools(ctx context.Context, x dbex) error {
 	now := model.NowUTC()
 	const stmt = `
 		INSERT INTO AddressPool
@@ -175,21 +189,17 @@ func seedAddressPools(ctx context.Context, x *sql.DB) error {
 			 Description, CreatedDate, UpdatedDate, IsDeleted)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
 		ON CONFLICT (AddressPoolID) DO NOTHING`
-
-	tx, err := x.BeginTx(ctx, nil)
+	prepared, err := x.PrepareContext(ctx, stmt)
 	if err != nil {
-		return fmt.Errorf("beginning pool seed transaction: %w", err)
+		return fmt.Errorf("preparing pool seed statement: %w", err)
 	}
-	defer tx.Rollback() //nolint:errcheck // no-op once the commit succeeds
+	defer prepared.Close() //nolint:errcheck // no-op once the inserts succeed
 
 	for _, p := range SeededPools {
-		if _, err := tx.ExecContext(ctx, stmt, p.id, p.title, p.cidr, p.prefixLength,
+		if _, err := prepared.ExecContext(ctx, p.id, p.title, p.cidr, p.prefixLength,
 			boolToInt(p.isPublicRange), boolToInt(p.isEnabled), p.description, now, now); err != nil {
 			return fmt.Errorf("seeding address pool %s: %w", p.cidr, err)
 		}
-	}
-	if err := tx.Commit(); err != nil {
-		return fmt.Errorf("committing address pool seeds: %w", err)
 	}
 	return nil
 }
@@ -208,6 +218,17 @@ type columnAddition struct {
 
 var columnAdditions = []columnAddition{
 	{"Tunnel", "DisplayName", "TEXT"},
+
+	// ERSPAN and BareUDP tunnel attributes. Every one is optional and only set
+	// for the tunnel type that carries it, so an installation that predates them
+	// reads NULL and behaves exactly as it did.
+	{"Tunnel", "ErspanVersion", "INTEGER"},
+	{"Tunnel", "ErspanIndex", "INTEGER"},
+	{"Tunnel", "ErspanDirection", "TEXT"},
+	{"Tunnel", "ErspanHardwareID", "INTEGER"},
+	{"Tunnel", "BareUDPPort", "INTEGER"},
+	{"Tunnel", "BareUDPSrcPort", "INTEGER"},
+	{"Tunnel", "BareUDPEtherType", "TEXT"},
 
 	// Monitoring a forwarding rule's destinations. Every one is optional and
 	// inherits from the rule, which inherits from the panel-wide setting, so
@@ -234,8 +255,8 @@ var columnAdditions = []columnAddition{
 }
 
 // applyColumnAdditions adds every column in columnAdditions that is missing
-// from its table.
-func applyColumnAdditions(ctx context.Context, x *sql.DB) error {
+// from its table, inside the caller's transaction.
+func applyColumnAdditions(ctx context.Context, x dbex) error {
 	for _, c := range columnAdditions {
 		has, err := hasColumn(ctx, x, c.table, c.column)
 		if err != nil {
@@ -253,7 +274,7 @@ func applyColumnAdditions(ctx context.Context, x *sql.DB) error {
 }
 
 // hasColumn reports whether table already has the given column.
-func hasColumn(ctx context.Context, x *sql.DB, table, column string) (bool, error) {
+func hasColumn(ctx context.Context, x dbex, table, column string) (bool, error) {
 	rows, err := x.QueryContext(ctx, fmt.Sprintf(`PRAGMA table_info(%s)`, table))
 	if err != nil {
 		return false, fmt.Errorf("reading the columns of %s: %w", table, err)
@@ -276,7 +297,7 @@ func hasColumn(ctx context.Context, x *sql.DB, table, column string) (bool, erro
 
 // recordSchemaVersion writes the single SchemaVersion row, advancing it when
 // this build is newer than what the file records.
-func recordSchemaVersion(ctx context.Context, x *sql.DB) error {
+func recordSchemaVersion(ctx context.Context, x dbex) error {
 	now := model.NowUTC()
 	if _, err := x.ExecContext(ctx,
 		`INSERT INTO SchemaVersion (SchemaVersionID, Version, AppliedDate)
@@ -296,7 +317,7 @@ func CurrentSchemaVersion(ctx context.Context, d *DB) (int, error) {
 	var v int
 	err := d.Read.QueryRowContext(ctx, `SELECT Version FROM SchemaVersion WHERE SchemaVersionID = 1`).Scan(&v)
 	if err != nil {
-		return 0, err
+		return -1, err
 	}
 	return v, nil
 }

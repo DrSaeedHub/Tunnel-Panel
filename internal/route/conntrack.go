@@ -370,6 +370,13 @@ type conntrackState struct {
 	at   time.Time
 }
 
+type connectionRuleState struct {
+	count    ConnectionCount
+	keys     map[string]flowBytes
+	previous map[string]flowBytes
+	load     *destinationTally
+}
+
 // maxTrackedFlows caps what one rule's flow set costs to remember. A relay busy
 // enough to exceed it gets a new-connection rate derived from a truncated set,
 // which is reported as an approximation rather than silently wrong: the active
@@ -384,6 +391,9 @@ func newConntrackState() *conntrackState {
 func (c *conntrackState) observe(specs []rules.RouteSpec, flows []Flow, now time.Time) map[int64]ConnectionCount {
 	out := make(map[int64]ConnectionCount, len(specs))
 	next := make(map[int64]map[string]flowBytes, len(specs))
+	exact := make(map[string]map[int][]rules.RouteSpec, 2)
+	ranged := make(map[string][]rules.RouteSpec, 2)
+	states := make(map[int64]*connectionRuleState, len(specs))
 
 	// A gap outside the window is not a measurement: below the floor the
 	// counters have barely moved and the division amplifies the noise, and
@@ -396,45 +406,80 @@ func (c *conntrackState) observe(specs []rules.RouteSpec, flows []Flow, now time
 		}
 	}
 
-	for _, spec := range specs {
-		count := ConnectionCount{RouteRuleID: spec.RouteRuleID, BySource: map[string]int{}}
-		previous := c.seen[spec.RouteRuleID]
-		keys := make(map[string]flowBytes, len(previous))
-		load := newDestinationTally()
-
-		for _, flow := range flows {
-			if !flow.Belongs(spec) {
-				continue
-			}
-			count.Active++
-			count.BySource[flow.SourceAddress]++
-			key := flow.Key()
-			if len(keys) < maxTrackedFlows {
-				keys[key] = flowBytes{rx: flow.RxBytes, tx: flow.TxBytes}
-			}
-			was, seen := previous[key]
-			if previous != nil && !seen {
-				count.New++
-			}
-			load.add(flow, was, seen, previous != nil)
+	addProtocol := func(spec rules.RouteSpec, protocol string) {
+		if spec.BindPorts.IsRange() {
+			ranged[protocol] = append(ranged[protocol], spec)
+			return
 		}
-		// The first reading has nothing to compare against, so every flow would
-		// look new. Reporting zero is right: they are not new, they are the
-		// first thing that was seen.
-		if previous == nil {
-			count.New = 0
+		byPort := exact[protocol]
+		if byPort == nil {
+			byPort = map[int][]rules.RouteSpec{}
+			exact[protocol] = byPort
 		}
-		if previous != nil && gap > 0 {
-			count.RateIntervalSeconds = gap
-		}
-		count.ByDestination, count.MovedByDestination = load.result(count.RateIntervalSeconds)
-		next[spec.RouteRuleID] = keys
-		out[spec.RouteRuleID] = count
+		byPort[spec.BindPorts.Port] = append(byPort[spec.BindPorts.Port], spec)
 	}
 
+	for _, spec := range specs {
+		state := &connectionRuleState{
+			count:    ConnectionCount{RouteRuleID: spec.RouteRuleID, BySource: map[string]int{}},
+			previous: c.seen[spec.RouteRuleID],
+			keys:     make(map[string]flowBytes, len(c.seen[spec.RouteRuleID])),
+			load:     newDestinationTally(),
+		}
+		states[spec.RouteRuleID] = state
+		next[spec.RouteRuleID] = state.keys
+		switch spec.Protocol {
+		case rules.ProtocolTCP:
+			addProtocol(spec, "tcp")
+		case rules.ProtocolUDP:
+			addProtocol(spec, "udp")
+		case rules.ProtocolBoth:
+			addProtocol(spec, "tcp")
+			addProtocol(spec, "udp")
+		}
+	}
+
+	for _, flow := range flows {
+		protocol := strings.ToLower(flow.Protocol)
+		candidates := exact[protocol][flow.BindPort]
+		for _, spec := range candidates {
+			if flow.Belongs(spec) {
+				observeFlow(states[spec.RouteRuleID], flow)
+			}
+		}
+		for _, spec := range ranged[protocol] {
+			if flow.Belongs(spec) {
+				observeFlow(states[spec.RouteRuleID], flow)
+			}
+		}
+	}
+
+	for _, spec := range specs {
+		state := states[spec.RouteRuleID]
+		if state.previous != nil && gap > 0 {
+			state.count.RateIntervalSeconds = gap
+		}
+		state.count.ByDestination, state.count.MovedByDestination =
+			state.load.result(state.count.RateIntervalSeconds)
+		out[spec.RouteRuleID] = state.count
+	}
 	c.seen = next
 	c.at = now
 	return out
+}
+
+func observeFlow(state *connectionRuleState, flow Flow) {
+	state.count.Active++
+	state.count.BySource[flow.SourceAddress]++
+	key := flow.Key()
+	if len(state.keys) < maxTrackedFlows {
+		state.keys[key] = flowBytes{rx: flow.RxBytes, tx: flow.TxBytes}
+	}
+	was, seen := state.previous[key]
+	if state.previous != nil && !seen {
+		state.count.New++
+	}
+	state.load.add(flow, was, seen, state.previous != nil)
 }
 
 // forget drops a rule's remembered flows.

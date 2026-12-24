@@ -7,6 +7,7 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -44,6 +45,7 @@ import (
 	"github.com/drs/gre-panel/internal/safety"
 	"github.com/drs/gre-panel/internal/settings"
 	"github.com/drs/gre-panel/internal/sourcelist"
+	"github.com/drs/gre-panel/internal/telegram"
 	"github.com/drs/gre-panel/internal/tuning"
 	"github.com/drs/gre-panel/internal/tunnel"
 	"github.com/drs/gre-panel/internal/update"
@@ -105,6 +107,18 @@ func run() error {
 	// longer authoritative.
 	if cfg.PrintAddress {
 		return printAddress(cfg)
+	}
+
+	var certificate *tls.Certificate
+	if cfg.TLSEnabled() {
+		if err := address.ValidatePrivateKeyFile(cfg.TLSKeyFile); err != nil {
+			return fmt.Errorf("validating TLS private key: %w", err)
+		}
+		loaded, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
+		if err != nil {
+			return fmt.Errorf("loading TLS certificate and key: %w", err)
+		}
+		certificate = &loaded
 	}
 
 	log := newLogger(cfg.LogLevel)
@@ -208,17 +222,32 @@ func run() error {
 	// What the panel says with no request behind it -- a monitor's reason, a
 	// background apply's error -- is said in the language the operator chose.
 	i18n.SetPanelLanguage(func() string { return store.String("display.language") })
-	authService, err := auth.NewService(startupCtx, database, store, signer)
+	authService, err := auth.NewService(startupCtx, database, store, signer, log)
 	if err != nil {
 		return err
 	}
 	auditWriter := audit.New(database, log)
+
+	// Telegram notifications. Constructed early so the monitor, the quota
+	// checker and the destination monitor can be told about state changes; it
+	// only ever enqueues, so wiring it into their hot paths never blocks them.
+	notifier := telegram.New(telegram.Deps{Settings: store, Log: log})
 
 	// The system interaction layer. In development mode the fake link manager
 	// stands in for the kernel, so the panel can be run and demonstrated without
 	// root and without touching the host.
 	runner := exec.NewRunner()
 	links := link.Select(link.Options{IPBin: cfg.IPBin, Runner: runner, DevMode: cfg.DevMode})
+	if fallback, ok := links.(*link.Fallback); ok {
+		if command, ok := fallback.Secondary.(*link.IPCommand); ok {
+			if version := command.DetectVersion(startupCtx); version != "" {
+				log.Info("detected iproute2", "version", version, "path", cfg.IPBin)
+			} else if cfg.IPBin != "" {
+				log.Warn("iproute2 version could not be detected", "path", cfg.IPBin)
+			}
+			command.DetectCapabilities(startupCtx)
+		}
+	}
 	renderer := persist.NewRenderer(cfg.IPBin, lookupBinary("modprobe", persist.DefaultModprobeBin),
 		lookupBinary("ping", persist.DefaultPingBin))
 	persistStore := persist.NewStore(cfg.SystemdDir, cfg.NetworkdDir, cfg.SystemctlBin, runner)
@@ -319,6 +348,7 @@ func run() error {
 	// ruleset from the records is what takes a dead backend out of it.
 	routeMonitor := route.NewMonitor(route.MonitorDeps{
 		Repo: routeRepo, Settings: store, Store: routeRepo, Log: log,
+		OnDestinationChange: notifier.RouteDestinationChanged,
 		Reapply: func(ctx context.Context) error {
 			_, err := routeService.ApplyAll(ctx, route.Request{})
 			return err
@@ -406,7 +436,8 @@ func run() error {
 			_, err := routeService.ApplyAll(ctx, route.Request{})
 			return err
 		},
-		Log: log,
+		OnLimit: notifier.QuotaExhausted,
+		Log:     log,
 	})
 	diagService := diag.New(diag.Deps{
 		DB: database, Repo: repo, Links: links, Runner: runner, Settings: store, Log: log,
@@ -436,6 +467,10 @@ func run() error {
 	// A settings change reconfigures live workers without a process restart
 	// (§5.3).
 	store.Subscribe(func(changed []string) { monitorSupervisor.SettingsChanged(changed) })
+	// A tunnel state change raises a Telegram notification, if the operator
+	// turned the feature on. The notifier only enqueues, so the prober never
+	// waits on it.
+	monitorSupervisor.SetTransitionNotifier(notifier.TunnelStateChanged)
 
 	// Whether a newer panel exists, and installing it from the panel itself.
 	// The checker keeps its answer for as long as the interval setting says;
@@ -481,6 +516,7 @@ func run() error {
 		Diag:            diagService,
 		Persist:         persistStore,
 		Updates:         updates,
+		Notifications:   notifier,
 		RuleBackend:     ruleBackend,
 		RouteGuard:      routeGuard,
 		AddressFallback: fallback,
@@ -508,6 +544,12 @@ func run() error {
 		return fmt.Errorf("starting the monitoring supervisor: %w", err)
 	}
 	defer monitorSupervisor.Stop()
+
+	// The Telegram notifier drains its queue on its own goroutine until the
+	// context ends; queued messages are dropped at shutdown, since there is no
+	// one left to deliver to.
+	notifier.Start(ctx)
+	defer notifier.Stop()
 
 	if err := metricsSampler.Start(ctx); err != nil {
 		return fmt.Errorf("starting the metrics sampler: %w", err)
@@ -610,9 +652,8 @@ func run() error {
 	go pruneRetention(pruneCtx, store, auditWriter, diagService, routeAccounting, log)
 
 	if hasUser, err := authService.HasUser(startupCtx); err == nil && !hasUser {
-		log.Warn("no operator account exists yet; the panel serves only setup and health "+
-			"until the first account is created",
-			"setup_url", fmt.Sprintf("http://%s%s/auth/setup", cfg.ListenAddress(), cfg.APIBasePath()))
+		log.Warn("no operator account exists yet; the panel serves only setup and health " +
+			"until the first account is created")
 	}
 	warnIfExposed(cfg, log)
 	warnIfUnitsAreUnreachable(cfg, log)
@@ -628,13 +669,10 @@ func run() error {
 		IdleTimeout:       120 * time.Second,
 		ErrorLog:          slog.NewLogLogger(log.Handler(), slog.LevelWarn),
 	}
-
 	serveErr := make(chan error, 1)
 	go func() {
 		log.Info("listening",
 			"address", cfg.ListenAddress(),
-			"url", fmt.Sprintf("http://%s%s", cfg.ListenAddress(), cfg.BasePath()),
-			"web_path", cfg.WebPath,
 			"port_from", effective.PortSource,
 			"web_path_from", effective.WebPathSource,
 			"version", version,
@@ -642,7 +680,8 @@ func run() error {
 		// Serve rather than ListenAndServe: the socket was opened before any of
 		// this was built, because which port it landed on decides what the
 		// safety guard protects and what the served page says its base is.
-		if err := httpServer.Serve(listener); err != nil && !errors.Is(err, http.ErrServerClosed) {
+		err := serveHTTP(httpServer, listener, certificate, cfg.HTTPEnabled)
+		if err != nil && !errors.Is(err, http.ErrServerClosed) {
 			serveErr <- err
 			return
 		}
@@ -747,17 +786,24 @@ func printAddress(cfg *config.Config) error {
 		effective = address.Resolve(stored, seed)
 	}
 
-	host := cfg.BindHost
-	if host == "0.0.0.0" || host == "::" || host == "" {
-		host = "127.0.0.1"
+	var certificateHosts []string
+	if cfg.TLSCertFile != "" {
+		if hosts, err := address.CertificateHosts(cfg.TLSCertFile); err == nil {
+			certificateHosts = hosts
+		}
+	}
+	host := address.PublicHost(cfg.PublicHost, certificateHosts, cfg.BindHost)
+	healthHost := cfg.BindHost
+	if healthHost == "0.0.0.0" || healthHost == "::" || healthHost == "" {
+		healthHost = "127.0.0.1"
 	}
 	out, err := json.MarshalIndent(map[string]any{
 		"bind_host":       cfg.BindHost,
 		"port":            effective.Port,
 		"web_path":        effective.WebPath,
 		"base_path":       basePathFor(effective.WebPath),
-		"url":             address.URL("http", host, effective.Port, effective.WebPath),
-		"health_url":      address.HealthURL("http", host, effective.Port, effective.WebPath),
+		"url":             address.URL(cfg.URLScheme(), host, effective.Port, effective.WebPath),
+		"health_url":      address.HealthURL(cfg.URLScheme(), healthHost, effective.Port, effective.WebPath),
 		"port_source":     string(effective.PortSource),
 		"web_path_source": string(effective.WebPathSource),
 	}, "", "  ")
@@ -928,10 +974,10 @@ func warnIfUnitsAreUnreachable(cfg *config.Config, log *slog.Logger) {
 }
 
 // warnIfExposed complains loudly about a panel reachable from the network
-// without TLS in front of it (§18). It runs as root and configures kernel
+// without TLS enabled (§18). It runs as root and configures kernel
 // networking; credentials crossing a network in the clear is not acceptable.
 func warnIfExposed(cfg *config.Config, log *slog.Logger) {
-	if cfg.IsLoopbackBind() {
+	if cfg.IsLoopbackBind() || cfg.TLSEnabled() {
 		return
 	}
 	log.Warn("SECURITY: the panel is bound to a non-loopback address and serves plain HTTP. "+

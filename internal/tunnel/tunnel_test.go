@@ -25,7 +25,7 @@ func TestCreateAppliesVerifiesAndPersists(t *testing.T) {
 	result := h.mustCreate(t, request())
 
 	// The defaults of §5.3 filled everything in: the name from the template, the
-	// subnet from the first enabled pool, the key, the MTU and the TTL.
+	// subnet from the first enabled pool, a generated key, the MTU and the TTL.
 	rec := result.Tunnel
 	if rec.InterfaceName != "gre-a-1" {
 		t.Fatalf("interface name = %q, want gre-a-1 from the naming template", rec.InterfaceName)
@@ -33,8 +33,8 @@ func TestCreateAppliesVerifiesAndPersists(t *testing.T) {
 	if rec.Mtu != 1472 || rec.Ttl != 255 {
 		t.Fatalf("defaults were not applied: mtu %d, ttl %d", rec.Mtu, rec.Ttl)
 	}
-	if rec.IKey == nil || *rec.IKey != 2749365187 {
-		t.Fatalf("the default key was not applied: %v", rec.IKey)
+	if rec.IKey == nil || *rec.IKey == 0 || *rec.IKey != *rec.OKey {
+		t.Fatalf("a random GRE key was not applied to both directions: ikey=%v okey=%v", rec.IKey, rec.OKey)
 	}
 	if len(rec.Addresses) != 1 || rec.Addresses[0].Address != "172.17.1.1" {
 		t.Fatalf("the address was not allocated: %+v", rec.Addresses)
@@ -314,6 +314,85 @@ func TestUpdateThatChangesAnEndpointNeedsConfirmation(t *testing.T) {
 	if observed.Tunnel.Remote != "198.51.100.99" {
 		t.Fatalf("the remote endpoint is %s", observed.Tunnel.Remote)
 	}
+}
+
+// The type-specific fields used to be dropped when an update wrote the row
+// back: mergedInput copied the GRE columns but not the ERSPAN or BareUDP ones,
+// so editing a display name silently cleared the version, index, direction,
+// hardware identifier, port, source port and ethertype. The next apply then
+// built the tunnel without them.
+func TestUpdateKeepsErspanAndBareUDPFields(t *testing.T) {
+	t.Run("erspan", func(t *testing.T) {
+		h := newHarness(t)
+		ctx := context.Background()
+
+		version, index := int64(1), int64(42)
+		req := request()
+		req.TunnelInput.TunnelTypeID = model.TunnelTypeERSPAN
+		req.TunnelInput.InterfaceName = "erspan-a-1"
+		req.ErspanVersion = &version
+		req.ErspanIndex = &index
+		req.ErspanDirection = "ingress"
+
+		created := h.mustCreate(t, req)
+
+		update := request()
+		update.TunnelInput = mergedInput(created.Tunnel)
+		update.DisplayName = "renamed"
+		if _, err := h.service.Update(ctx, created.Tunnel.TunnelID, update); err != nil {
+			t.Fatalf("the update failed: %v", err)
+		}
+
+		stored, err := h.repo.ByID(ctx, created.Tunnel.TunnelID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.ErspanVersion == nil || *stored.ErspanVersion != version {
+			t.Errorf("erspan version = %v, want %d", stored.ErspanVersion, version)
+		}
+		if stored.ErspanIndex == nil || *stored.ErspanIndex != index {
+			t.Errorf("erspan index = %v, want %d", stored.ErspanIndex, index)
+		}
+		if stored.ErspanDirection == nil || *stored.ErspanDirection != "ingress" {
+			t.Errorf("erspan direction = %v, want ingress", stored.ErspanDirection)
+		}
+	})
+
+	t.Run("bareudp", func(t *testing.T) {
+		h := newHarness(t)
+		ctx := context.Background()
+
+		port, srcPort := int64(4556), int64(4557)
+		req := request()
+		req.TunnelInput.TunnelTypeID = model.TunnelTypeBareUDP
+		req.TunnelInput.InterfaceName = "bareudp-a-1"
+		req.BareUDPPort = &port
+		req.BareUDPSrcPort = &srcPort
+		req.BareUDPEtherType = "0x88be"
+
+		created := h.mustCreate(t, req)
+
+		update := request()
+		update.TunnelInput = mergedInput(created.Tunnel)
+		update.DisplayName = "renamed"
+		if _, err := h.service.Update(ctx, created.Tunnel.TunnelID, update); err != nil {
+			t.Fatalf("the update failed: %v", err)
+		}
+
+		stored, err := h.repo.ByID(ctx, created.Tunnel.TunnelID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if stored.BareUDPPort == nil || *stored.BareUDPPort != port {
+			t.Errorf("bareudp port = %v, want %d", stored.BareUDPPort, port)
+		}
+		if stored.BareUDPSrcPort == nil || *stored.BareUDPSrcPort != srcPort {
+			t.Errorf("bareudp source port = %v, want %d", stored.BareUDPSrcPort, srcPort)
+		}
+		if stored.BareUDPEtherType == nil || *stored.BareUDPEtherType != "0x88be" {
+			t.Errorf("bareudp ethertype = %v, want 0x88be", stored.BareUDPEtherType)
+		}
+	})
 }
 
 func TestUpdateWithNoChangesDoesNothing(t *testing.T) {
@@ -888,5 +967,70 @@ func TestDeleteIsGuardedToo(t *testing.T) {
 	}
 	if persist.Exists(path) {
 		t.Fatal("the unit file was not removed after the takeover")
+	}
+}
+
+// The non-GRE kinds are created, verified and persisted through the same path,
+// carrying their own attributes end to end.
+func TestCreateBareUDPTunnelCarriesItsAttributes(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+
+	req := request()
+	req.TunnelTypeID = model.TunnelTypeBareUDP
+	req.InterfaceName = "bareudp-a-1"
+	req.BareUDPPort = i64(4556)
+	req.BareUDPSrcPort = i64(4557)
+	req.BareUDPEtherType = "0x88be"
+
+	result := h.mustCreate(t, req)
+	if !result.Verify.Ok {
+		t.Fatalf("verification failed: %+v", result.Verify.Failures)
+	}
+
+	observed, err := h.links.Get(ctx, "bareudp-a-1")
+	if err != nil {
+		t.Fatalf("the interface was not created: %v", err)
+	}
+	if observed.Kind != link.KindBareUDP {
+		t.Fatalf("kind = %q, want bareudp", observed.Kind)
+	}
+	if observed.Tunnel == nil || observed.Tunnel.BareUDPPort == nil || *observed.Tunnel.BareUDPPort != 4556 {
+		t.Fatalf("the BareUDP port was not carried through: %+v", observed.Tunnel)
+	}
+	if observed.Tunnel.BareUDPEtherType != "0x88be" {
+		t.Fatalf("the ethertype was not carried through: %+v", observed.Tunnel)
+	}
+}
+
+func TestCreateErspanTunnelCarriesItsAttributes(t *testing.T) {
+	h := newHarness(t)
+	ctx := context.Background()
+
+	req := request()
+	req.TunnelTypeID = model.TunnelTypeERSPAN
+	req.InterfaceName = "erspan-a-1"
+	req.ErspanVersion = i64(2)
+	req.ErspanIndex = i64(7)
+	req.ErspanDirection = "egress"
+	req.ErspanHardwareID = i64(3)
+
+	result := h.mustCreate(t, req)
+	if !result.Verify.Ok {
+		t.Fatalf("verification failed: %+v", result.Verify.Failures)
+	}
+
+	observed, err := h.links.Get(ctx, "erspan-a-1")
+	if err != nil {
+		t.Fatalf("the interface was not created: %v", err)
+	}
+	if observed.Kind != link.KindERSPAN {
+		t.Fatalf("kind = %q, want erspan", observed.Kind)
+	}
+	if observed.Tunnel == nil || observed.Tunnel.ErspanVersion == nil || *observed.Tunnel.ErspanVersion != 2 {
+		t.Fatalf("the ERSPAN version was not carried through: %+v", observed.Tunnel)
+	}
+	if observed.Tunnel.ErspanDirection != "egress" {
+		t.Fatalf("the ERSPAN direction was not carried through: %+v", observed.Tunnel)
 	}
 }

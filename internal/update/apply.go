@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime"
 	"strings"
 	"sync"
 	"time"
@@ -211,7 +212,11 @@ func (a *Applier) Start(ctx context.Context, version, startedBy string) (State, 
 	a.mu.Lock()
 	defer a.mu.Unlock()
 
-	if current := a.resolve(ctx, a.read()); current.Running() {
+	stored, err := a.read()
+	if err != nil {
+		return State{}, i18n.Errorf(ctx, "reading the update state: %w", err)
+	}
+	if current := a.resolve(ctx, stored); current.Running() {
 		return current, ErrUpdateRunning
 	}
 
@@ -313,7 +318,14 @@ func (a *Applier) installArgs(target string) []string {
 func (a *Applier) State(ctx context.Context) State {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	return a.withLog(ctx, a.resolve(ctx, a.read()))
+	state, err := a.read()
+	if err != nil {
+		return a.withLog(ctx, State{
+			Stage: StageFailed,
+			Error: i18n.T(ctx, "The recorded update state could not be read (%s). Check the file, then try again.", a.statePath),
+		})
+	}
+	return a.withLog(ctx, a.resolve(ctx, state))
 }
 
 // resolve decides what became of a run that was still marked running. The
@@ -506,29 +518,94 @@ func lastLines(body string, n int) []string {
 	return lines
 }
 
-// read returns the stored state, or an idle one. A state file that cannot be
-// parsed is treated as no state at all: it is a progress record, and refusing
-// to work because a progress record is corrupt would be the wrong trade.
-func (a *Applier) read() State {
+// errCorruptState is the state file existing but not describing a run. It is
+// kept distinct from "no file": a panel that cannot read its own progress must
+// not conclude that nothing was happening.
+var errCorruptState = errors.New("the recorded update state is unreadable")
+
+// read returns the stored state. A missing file is an idle panel; a file that
+// is present but cannot be parsed is an error, never an idle one.
+func (a *Applier) read() (State, error) {
 	body, err := os.ReadFile(a.statePath)
+	if errors.Is(err, os.ErrNotExist) {
+		return State{Stage: StageIdle}, nil
+	}
 	if err != nil {
-		return State{Stage: StageIdle}
+		return State{}, i18n.Errorf(context.Background(), "reading the update state: %w", err)
 	}
 	var state State
-	if err := json.Unmarshal(body, &state); err != nil || state.Stage == "" {
-		return State{Stage: StageIdle}
+	if err := json.Unmarshal(body, &state); err != nil {
+		return State{}, fmt.Errorf("%w: %v", errCorruptState, err)
 	}
-	return state
+	if state.Stage == "" {
+		return State{}, errCorruptState
+	}
+	return state, nil
 }
 
+// write replaces the state file atomically: a temporary sibling is written and
+// synced, renamed over the target, and the directory entry is flushed. A crash
+// at any point leaves either the old state or the new one, never a truncated
+// record that read would have to guess at.
 func (a *Applier) write(state State) {
 	body, err := json.MarshalIndent(state, "", "  ")
 	if err != nil {
 		return
 	}
-	if err := os.WriteFile(a.statePath, append(body, '\n'), 0o600); err != nil {
+	dir := filepath.Dir(a.statePath)
+	temp, err := os.CreateTemp(dir, filepath.Base(a.statePath)+".tmp-*")
+	if err != nil {
 		a.log.Warn("the update state could not be recorded", "path", a.statePath, "error", err)
+		return
 	}
+	tempPath := temp.Name()
+	installed := false
+	defer func() {
+		if installed {
+			return
+		}
+		_ = temp.Close()
+		_ = os.Remove(tempPath)
+	}()
+
+	if _, err := temp.Write(append(body, '\n')); err != nil {
+		a.log.Warn("the update state could not be recorded", "path", a.statePath, "error", err)
+		return
+	}
+	if err := temp.Chmod(0o600); err != nil {
+		a.log.Warn("the update state's permissions could not be set", "path", a.statePath, "error", err)
+		return
+	}
+	if err := temp.Sync(); err != nil {
+		a.log.Warn("the update state could not be synced", "path", a.statePath, "error", err)
+		return
+	}
+	if err := temp.Close(); err != nil {
+		a.log.Warn("the update state could not be recorded", "path", a.statePath, "error", err)
+		return
+	}
+	if err := os.Rename(tempPath, a.statePath); err != nil {
+		a.log.Warn("the update state could not be installed", "path", a.statePath, "error", err)
+		return
+	}
+	installed = true
+	if err := syncStateDir(dir); err != nil {
+		a.log.Warn("the update state's directory could not be synced", "path", dir, "error", err)
+	}
+}
+
+// syncStateDir flushes the directory entry that names the renamed state file.
+// Windows has no equivalent and its rename is atomic without it.
+func syncStateDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close() //nolint:errcheck // read-only directory handle
+	return d.Sync()
 }
 
 // truncateLog starts each run with an empty log, so what an operator reads

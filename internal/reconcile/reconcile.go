@@ -129,17 +129,24 @@ type Item struct {
 
 // Observed is the live state of an interface, reduced to what the report shows.
 type Observed struct {
-	Kind           string   `json:"kind"`
-	Mtu            int      `json:"mtu"`
-	OperState      string   `json:"oper_state"`
-	IsUp           bool     `json:"is_up"`
-	IsLowerUp      bool     `json:"is_lower_up"`
-	LocalEndpoint  string   `json:"local_endpoint,omitempty"`
-	RemoteEndpoint string   `json:"remote_endpoint,omitempty"`
-	Ttl            int      `json:"ttl,omitempty"`
-	IKey           *int64   `json:"ikey,omitempty"`
-	OKey           *int64   `json:"okey,omitempty"`
-	Addresses      []string `json:"addresses,omitempty"`
+	Kind             string   `json:"kind"`
+	Mtu              int      `json:"mtu"`
+	OperState        string   `json:"oper_state"`
+	IsUp             bool     `json:"is_up"`
+	IsLowerUp        bool     `json:"is_lower_up"`
+	LocalEndpoint    string   `json:"local_endpoint,omitempty"`
+	RemoteEndpoint   string   `json:"remote_endpoint,omitempty"`
+	Ttl              int      `json:"ttl,omitempty"`
+	IKey             *int64   `json:"ikey,omitempty"`
+	OKey             *int64   `json:"okey,omitempty"`
+	ErspanVersion    *int64   `json:"erspan_version,omitempty"`
+	ErspanIndex      *int64   `json:"erspan_index,omitempty"`
+	ErspanDirection  string   `json:"erspan_direction,omitempty"`
+	ErspanHardwareID *int64   `json:"erspan_hardware_id,omitempty"`
+	BareUDPPort      *int64   `json:"bareudp_port,omitempty"`
+	BareUDPSrcPort   *int64   `json:"bareudp_src_port,omitempty"`
+	BareUDPEtherType string   `json:"bareudp_ethertype,omitempty"`
+	Addresses        []string `json:"addresses,omitempty"`
 }
 
 // Report is the whole comparison.
@@ -395,6 +402,13 @@ func summarise(l link.Link) *Observed {
 		out.Ttl = l.Tunnel.Ttl
 		out.IKey = keyInt(l.Tunnel.IKey)
 		out.OKey = keyInt(l.Tunnel.OKey)
+		out.ErspanVersion = intPtr(l.Tunnel.ErspanVersion)
+		out.ErspanIndex = intPtr(l.Tunnel.ErspanIndex)
+		out.ErspanDirection = l.Tunnel.ErspanDirection
+		out.ErspanHardwareID = intPtr(l.Tunnel.ErspanHardwareID)
+		out.BareUDPPort = intPtr(l.Tunnel.BareUDPPort)
+		out.BareUDPSrcPort = intPtr(l.Tunnel.BareUDPSrcPort)
+		out.BareUDPEtherType = l.Tunnel.BareUDPEtherType
 	}
 	for _, a := range l.Addresses {
 		out.Addresses = append(out.Addresses, a.String())
@@ -407,6 +421,25 @@ func keyInt(v *uint32) *int64 {
 		return nil
 	}
 	n := int64(*v)
+	return &n
+}
+
+// intPtr converts a link-layer *int to the report's *int64, or nil.
+func intPtr(v *int) *int64 {
+	if v == nil {
+		return nil
+	}
+	n := int64(*v)
+	return &n
+}
+
+// intPtrToU32 adapts a link-layer *int to the *uint32 keyText expects, so the
+// optional ERSPAN and BareUDP parameters reuse the same "none" rendering.
+func intPtrToU32(v *int) *uint32 {
+	if v == nil {
+		return nil
+	}
+	n := uint32(*v)
 	return &n
 }
 
@@ -439,6 +472,13 @@ func compare(ctx context.Context, rec tunnel.Record, observed link.Link) []Field
 		add("has_output_checksum", yesNo(ctx, desired.HasOutputChecksum), yesNo(ctx, t.HasOutputChecksum))
 		add("has_input_sequence", yesNo(ctx, desired.HasInputSequence), yesNo(ctx, t.HasInputSequence))
 		add("has_output_sequence", yesNo(ctx, desired.HasOutputSequence), yesNo(ctx, t.HasOutputSequence))
+		add("erspan_version", keyText(ctx, intPtrToU32(desired.ErspanVersion)), keyText(ctx, intPtrToU32(t.ErspanVersion)))
+		add("erspan_index", keyText(ctx, intPtrToU32(desired.ErspanIndex)), keyText(ctx, intPtrToU32(t.ErspanIndex)))
+		add("erspan_direction", desired.ErspanDirection, t.ErspanDirection)
+		add("erspan_hardware_id", keyText(ctx, intPtrToU32(desired.ErspanHardwareID)), keyText(ctx, intPtrToU32(t.ErspanHardwareID)))
+		add("bareudp_port", keyText(ctx, intPtrToU32(desired.BareUDPPort)), keyText(ctx, intPtrToU32(t.BareUDPPort)))
+		add("bareudp_src_port", keyText(ctx, intPtrToU32(desired.BareUDPSrcPort)), keyText(ctx, intPtrToU32(t.BareUDPSrcPort)))
+		add("bareudp_ethertype", desired.BareUDPEtherType, t.BareUDPEtherType)
 	}
 
 	// The administrative state is compared through the flags, never through the

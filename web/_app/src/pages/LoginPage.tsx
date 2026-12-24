@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { TFunction } from 'i18next'
 import { Navigate, useLocation, useNavigate } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { Eye, EyeOff, Network } from 'lucide-react'
@@ -10,13 +11,14 @@ import { usePreferences } from '@/providers/PreferencesProvider'
 import { Button } from '@/components/ui/button'
 import { Field, Input } from '@/components/ui/form'
 import { describeError } from '@/components/ui/feedback'
-import { LanguageMenu } from '@/components/layout/LanguageMenu'
+import { languages } from '@/i18n'
+import { cn } from '@/lib/utils'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 
 export default function LoginPage() {
   const { t } = useTranslation()
   const { status, login, sessionExpired, clearExpiry } = useAuth()
-  const { language } = usePreferences()
+  const { language, setLanguage } = usePreferences()
   const navigate = useNavigate()
   const location = useLocation()
 
@@ -55,11 +57,7 @@ export default function LoginPage() {
 
   return (
     <div className="flex min-h-screen flex-col bg-background">
-      <div className="flex justify-end p-4">
-        <LanguageMenu />
-      </div>
-
-      <div className="flex flex-1 items-start justify-center px-4 pb-16 pt-4 sm:items-center sm:pt-0">
+      <div className="flex flex-1 items-start justify-center px-4 pb-16 pt-10 sm:items-center sm:pt-0">
         <div className="w-full max-w-sm">
           <div className="mb-8 flex flex-col items-center gap-4 text-center">
             <div className="grid size-14 place-items-center rounded-full bg-ink text-ink-foreground shadow-slab">
@@ -79,6 +77,31 @@ export default function LoginPage() {
               <circle cx="233" cy="12" r="3.5" fill="currentColor" />
             </svg>
           </div>
+
+          <nav
+            aria-label={t('a11y.languageToggle')}
+            className="mb-3 flex flex-wrap justify-center gap-2"
+          >
+            {languages.map((entry) => (
+              <button
+                key={entry.code}
+                type="button"
+                lang={entry.code}
+                dir={entry.dir}
+                onClick={() => setLanguage(entry.code)}
+                aria-pressed={language === entry.code}
+                className={cn(
+                  'inline-flex min-h-9 items-center rounded-full border px-4 text-xs font-medium transition-colors',
+                  'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                  language === entry.code
+                    ? 'border-ink/20 bg-ink text-ink-foreground shadow-sm'
+                    : 'border-border bg-surface text-muted-foreground hover:text-foreground',
+                )}
+              >
+                {entry.nativeName}
+              </button>
+            ))}
+          </nav>
 
           <form onSubmit={submit} className="card-surface space-y-4 rounded-xl p-6 shadow-pop">
             {sessionExpired ? (
@@ -158,7 +181,7 @@ export default function LoginPage() {
  */
 export function describeLoginFailure(
   error: unknown,
-  t: (key: string, options?: Record<string, unknown>) => string,
+  t: TFunction,
   language: string,
 ): string {
   if (error instanceof NetworkError) return t('errors.network')

@@ -80,6 +80,30 @@ func TestNormalizeWebPath(t *testing.T) {
 	}
 }
 
+func TestNormalizePublicHost(t *testing.T) {
+	tests := []struct {
+		input string
+		want  string
+	}{
+		{input: "", want: ""},
+		{input: " Panel.Example.COM. ", want: "panel.example.com"},
+		{input: "[2001:0db8::1]", want: "2001:db8::1"},
+		{input: "203.0.113.7", want: "203.0.113.7"},
+	}
+	for _, tc := range tests {
+		got, err := NormalizePublicHost(tc.input)
+		if err != nil || got != tc.want {
+			t.Errorf("NormalizePublicHost(%q) = %q, %v; want %q", tc.input, got, err, tc.want)
+		}
+	}
+
+	for _, input := range []string{"https://panel.example", "panel.example:8443", "panel.example/path", "-bad.example", "bad..example", "[2001:db8::1"} {
+		if got, err := NormalizePublicHost(input); err == nil {
+			t.Errorf("NormalizePublicHost(%q) = %q, want an error", input, got)
+		}
+	}
+}
+
 func TestLoadDefaults(t *testing.T) {
 	c, err := Load(nil, envFunc(nil), io.Discard)
 	if err != nil {
@@ -99,6 +123,12 @@ func TestLoadDefaults(t *testing.T) {
 	}
 	if c.WebPath != "" {
 		t.Errorf("WebPath = %q, want it empty by default", c.WebPath)
+	}
+	if c.PublicHost != "" {
+		t.Errorf("PublicHost = %q, want it empty by default", c.PublicHost)
+	}
+	if !c.HTTPEnabled {
+		t.Error("HTTPEnabled = false, want HTTP available by default")
 	}
 	if c.SystemdDir != DefaultSystemdDir {
 		t.Errorf("SystemdDir = %q, want %q", c.SystemdDir, DefaultSystemdDir)
@@ -121,6 +151,10 @@ func TestLoadFromEnvironment(t *testing.T) {
 		EnvBindHost:     "127.0.0.1",
 		EnvBindPort:     "9000",
 		EnvWebPath:      "/secret/",
+		EnvTLSCertFile:  "/etc/ssl/panel/fullchain.pem",
+		EnvTLSKeyFile:   "/etc/ssl/panel/privkey.pem",
+		EnvPublicHost:   "panel.example.org",
+		EnvHTTPEnabled:  "false",
 		EnvSystemdDir:   "/tmp/units",
 		EnvNetworkdDir:  "/tmp/networkd",
 		EnvIPBin:        "/opt/bin/ip",
@@ -137,6 +171,9 @@ func TestLoadFromEnvironment(t *testing.T) {
 		"DBPath":       {c.DBPath, "/srv/panel/custom.db"},
 		"BindHost":     {c.BindHost, "127.0.0.1"},
 		"WebPath":      {c.WebPath, "secret"},
+		"TLSCertFile":  {c.TLSCertFile, "/etc/ssl/panel/fullchain.pem"},
+		"TLSKeyFile":   {c.TLSKeyFile, "/etc/ssl/panel/privkey.pem"},
+		"PublicHost":   {c.PublicHost, "panel.example.org"},
 		"SystemdDir":   {c.SystemdDir, "/tmp/units"},
 		"NetworkdDir":  {c.NetworkdDir, "/tmp/networkd"},
 		"IPBin":        {c.IPBin, "/opt/bin/ip"},
@@ -151,8 +188,18 @@ func TestLoadFromEnvironment(t *testing.T) {
 	if c.BindPort != 9000 {
 		t.Errorf("BindPort = %d, want 9000", c.BindPort)
 	}
+	if c.HTTPEnabled {
+		t.Error("HTTPEnabled = true, want false from the environment")
+	}
 	if !c.DevMode {
 		t.Error("DevMode = false, want true")
+	}
+}
+
+func TestDisablingHTTPRequiresHTTPS(t *testing.T) {
+	_, err := Load(nil, envFunc(map[string]string{EnvHTTPEnabled: "false"}), io.Discard)
+	if err == nil || !strings.Contains(err.Error(), "HTTP cannot be disabled unless HTTPS is enabled") {
+		t.Errorf("Load without HTTPS returned %v, want explicit HTTP/HTTPS validation error", err)
 	}
 }
 
@@ -176,6 +223,8 @@ func TestFlagsTakePrecedenceOverEnvironment(t *testing.T) {
 		"--bind-host=127.0.0.1",
 		"--bind-port=2222",
 		"--web-path=fromflag",
+		"--tls-cert-file=/flag/fullchain.pem",
+		"--tls-key-file=/flag/privkey.pem",
 		"--systemd-dir=/flag/units",
 		"--networkd-dir=/flag/networkd",
 		"--ip-bin=/flag/ip",
@@ -192,6 +241,8 @@ func TestFlagsTakePrecedenceOverEnvironment(t *testing.T) {
 		"DataDir":      {c.DataDir, "/from/flag"},
 		"BindHost":     {c.BindHost, "127.0.0.1"},
 		"WebPath":      {c.WebPath, "fromflag"},
+		"TLSCertFile":  {c.TLSCertFile, "/flag/fullchain.pem"},
+		"TLSKeyFile":   {c.TLSKeyFile, "/flag/privkey.pem"},
 		"SystemdDir":   {c.SystemdDir, "/flag/units"},
 		"NetworkdDir":  {c.NetworkdDir, "/flag/networkd"},
 		"IPBin":        {c.IPBin, "/flag/ip"},
@@ -230,6 +281,8 @@ func TestLoadRejectsInvalidInput(t *testing.T) {
 		{"web path traversal", []string{"--web-path=../etc"}, nil, "traversal"},
 		{"web path bad character", []string{"--web-path=a b"}, nil, "not allowed"},
 		{"empty bind host", []string{"--bind-host= "}, nil, "must not be empty"},
+		{"certificate without key", []string{"--tls-cert-file=/etc/panel.crt"}, nil, "configured together"},
+		{"key without certificate", []string{"--tls-key-file=/etc/panel.key"}, nil, "configured together"},
 		{"stray positional argument", []string{"unexpected"}, nil, "unexpected argument"},
 	}
 	for _, tc := range cases {
@@ -242,6 +295,29 @@ func TestLoadRejectsInvalidInput(t *testing.T) {
 				t.Fatalf("Load(%v) error = %q, want it to mention %q", tc.args, err, tc.wantFragment)
 			}
 		})
+	}
+}
+
+func TestTLSConfigurationSelectsHTTPS(t *testing.T) {
+	c, err := Load(nil, envFunc(map[string]string{
+		EnvTLSCertFile: "/etc/ssl/panel/fullchain.pem",
+		EnvTLSKeyFile:  "/etc/ssl/panel/privkey.pem",
+	}), io.Discard)
+	if err != nil {
+		t.Fatalf("Load returned an unexpected error: %v", err)
+	}
+	if !c.TLSEnabled() || c.URLScheme() != "https" {
+		t.Errorf("TLS config = %q/%q; enabled=%v scheme=%q, want enabled HTTPS",
+			c.TLSCertFile, c.TLSKeyFile, c.TLSEnabled(), c.URLScheme())
+	}
+
+	plain, err := Load(nil, envFunc(nil), io.Discard)
+	if err != nil {
+		t.Fatalf("Load defaults: %v", err)
+	}
+	if plain.TLSEnabled() || plain.URLScheme() != "http" {
+		t.Errorf("default TLS state enabled=%v scheme=%q, want disabled HTTP",
+			plain.TLSEnabled(), plain.URLScheme())
 	}
 }
 

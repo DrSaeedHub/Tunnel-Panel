@@ -3,8 +3,10 @@ package monitor
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"net"
 	"os"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -67,6 +69,8 @@ type prober struct {
 	// one.
 	peer *peerWatch
 
+	log *slog.Logger
+
 	mu        sync.Mutex
 	since     time.Time
 	updatedAt time.Time
@@ -79,7 +83,10 @@ type prober struct {
 // the tunnel identifier so that replies can never be miscounted across tunnels
 // sharing a raw socket's view of the network (§10.1).
 func newProber(cfg Config, dialer Dialer, publisher Publisher, transitions TransitionSink,
-	agg *aggregator, peer PeerChecker) *prober {
+	agg *aggregator, peer PeerChecker, log *slog.Logger) *prober {
+	if log == nil {
+		log = slog.Default()
+	}
 	p := &prober{
 		dialer:      dialer,
 		window:      NewWindow(cfg.WindowSize),
@@ -91,6 +98,7 @@ func newProber(cfg Config, dialer Dialer, publisher Publisher, transitions Trans
 		since:       time.Now(),
 		lastState:   model.MonitorStateUnknown,
 		peer:        &peerWatch{checker: peer},
+		log:         log,
 	}
 	p.cfg.Store(&cfg)
 	return p
@@ -227,6 +235,14 @@ func (p *prober) send(ctx context.Context, conn PacketConn, target net.Addr) err
 			if isClosed(err) || ctx.Err() != nil {
 				return nil
 			}
+			// Temporary network errors (ENETUNREACH, EHOSTUNREACH, etc.) are not
+			// probe losses — the network is temporarily unavailable. Skip recording
+			// and continue to the next interval.
+			if isTemporaryNetError(err) {
+				p.log.Debug("probe send failed, transient network error", "error", err)
+				sequence = (sequence + 1) % maxSequence
+				continue
+			}
 			// A send failure is recorded against the probe rather than killing
 			// the prober: a transient ENETUNREACH while an interface is being
 			// rebuilt is a loss, not a fault.
@@ -289,9 +305,17 @@ func (p *prober) receive(ctx context.Context, conn PacketConn) error {
 		case ReplyEcho:
 			rtt := now.Sub(reply.SentAt)
 			if rtt < 0 {
-				// The echoed timestamp cannot be in the future; if it is, the
-				// payload was not one of ours after all.
-				continue
+				// The echoed timestamp can be a little ahead of this clock
+				// because the two ends are not synchronised. parsePayload
+				// allows that skew, so a negative round trip here means the
+				// reply is still ours: fall back to when the probe was sent
+				// locally rather than counting a valid answer as a loss.
+				if sentAt, ok := p.window.SentAt(reply.Sequence); ok {
+					rtt = now.Sub(sentAt)
+				}
+				if rtt < 0 {
+					continue
+				}
 			}
 			p.window.Reply(reply.Sequence, rtt, now)
 		default:
@@ -428,4 +452,21 @@ func isTimeout(err error) bool {
 
 func isClosed(err error) bool {
 	return errors.Is(err, net.ErrClosed) || errors.Is(err, os.ErrClosed)
+}
+
+// isTemporaryNetError reports whether an error is a temporary network condition
+// that should not be counted as a probe loss. These are conditions where the
+// network is temporarily unavailable but the probe itself was valid.
+func isTemporaryNetError(err error) bool {
+	var netErr net.Error
+	if errors.As(err, &netErr) && netErr.Temporary() {
+		return true
+	}
+	// Common temporary errors that may not implement net.Error
+	errStr := err.Error()
+	return strings.Contains(errStr, "ENETUNREACH") ||
+		strings.Contains(errStr, "EHOSTUNREACH") ||
+		strings.Contains(errStr, "ENETDOWN") ||
+		strings.Contains(errStr, "network is unreachable") ||
+		strings.Contains(errStr, "host is unreachable")
 }

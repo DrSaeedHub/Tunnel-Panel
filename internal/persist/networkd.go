@@ -24,6 +24,26 @@ func NetworkName(interfaceName string) string { return interfaceName + NetworkSu
 // spells the IPv6 variants the same way iproute2 does.
 func networkdKind(kind string) string { return kind }
 
+// netdevEtherType spells the ethertype the way systemd.netdev(5) accepts it in
+// the [BareUDP] section: one of the protocol names, not the hexadecimal number
+// iproute2 takes. Those four names are the whole vocabulary systemd accepts;
+// anything else reports false, because a value systemd cannot parse would make
+// it ignore the assignment and drop the netdev, and one the netdev lacks makes
+// it do the same. No value is guessed at.
+func netdevEtherType(ether string) (string, bool) {
+	switch strings.ToLower(strings.TrimSpace(ether)) {
+	case "0x0800", "ipv4":
+		return "ipv4", true
+	case "0x86dd", "ipv6":
+		return "ipv6", true
+	case "0x8847", "mpls-uc":
+		return "mpls-uc", true
+	case "0x8848", "mpls-mc":
+		return "mpls-mc", true
+	}
+	return strings.TrimSpace(ether), false
+}
+
 // Netdev renders the <name>.netdev file, which declares the tunnel device
 // itself (§9.4).
 func (r *Renderer) Netdev(spec link.TunnelSpec) string {
@@ -41,6 +61,34 @@ func (r *Renderer) Netdev(spec link.TunnelSpec) string {
 		fmt.Fprintf(&b, "MTUBytes=%d\n", spec.Mtu)
 	}
 
+	// BareUDP has no endpoints, TTL or TOS: systemd.netdev(5) documents its
+	// attributes in a [BareUDP] section and the [Tunnel] section does not apply
+	// to Kind=bareudp at all.
+	if link.IsBareUDPKind(spec.Kind) {
+		b.WriteString("\n[BareUDP]\n")
+		if spec.BareUDPPort != nil {
+			fmt.Fprintf(&b, "DestinationPort=%d\n", *spec.BareUDPPort)
+		}
+		if spec.BareUDPEtherType != "" {
+			if ether, ok := netdevEtherType(spec.BareUDPEtherType); ok {
+				fmt.Fprintf(&b, "EtherType=%s\n", ether)
+			} else {
+				// Writing the value as-is would make systemd ignore the whole
+				// netdev, so the file states the problem instead. The tunnel
+				// itself is still created at runtime through the ip command.
+				fmt.Fprintf(&b, "# gre-panel: the ethertype %q is not one systemd-networkd accepts in\n"+
+					"# EtherType= (ipv4, ipv6, mpls-uc, mpls-mc), so no EtherType= is written\n"+
+					"# here and this .netdev will not create the device. Set the ethertype to\n"+
+					"# one of those four, or run the tunnel through a unit file instead.\n",
+					strings.TrimSpace(spec.BareUDPEtherType))
+			}
+		}
+		if spec.BareUDPSrcPort != nil {
+			fmt.Fprintf(&b, "MinSourcePort=%d\n", *spec.BareUDPSrcPort)
+		}
+		return b.String()
+	}
+
 	b.WriteString("\n[Tunnel]\n")
 	if spec.Local != "" {
 		fmt.Fprintf(&b, "Local=%s\n", spec.Local)
@@ -53,23 +101,83 @@ func (r *Renderer) Netdev(spec link.TunnelSpec) string {
 	if spec.BindDevice == "" {
 		b.WriteString("Independent=yes\n")
 	}
+
+	switch {
+	case link.IsERSPANKind(spec.Kind):
+		// ERSPAN is a GRE variant: the kernel's erspan_validate requires the GRE
+		// key and sequence flags for v1 and v2. systemd raises GRE_KEY only when
+		// a key is configured and GRE_SEQ only when SerializeTunneledPackets is
+		// on, so the key fields are written exactly as GRE writes them and
+		// SerializeTunneledPackets=yes is always stated. The version decides
+		// which ERSPAN attributes exist: the index belongs to v1, direction and
+		// hardware identifier to v2.
+		version := 1
+		if spec.ErspanVersion != nil {
+			version = *spec.ErspanVersion
+			fmt.Fprintf(&b, "ERSPANVersion=%d\n", version)
+		}
+		if version == 2 {
+			if spec.ErspanDirection != "" {
+				fmt.Fprintf(&b, "ERSPANDirection=%s\n", spec.ErspanDirection)
+			}
+			if spec.ErspanHardwareID != nil {
+				fmt.Fprintf(&b, "ERSPANHardwareId=%d\n", *spec.ErspanHardwareID)
+			}
+		} else if spec.ErspanIndex != nil {
+			fmt.Fprintf(&b, "ERSPANIndex=%d\n", *spec.ErspanIndex)
+		}
+		writeCommonTunnelTTLTOS(&b, spec)
+		writeTunnelKeys(&b, spec)
+		fmt.Fprintf(&b, "DiscoverPathMTU=%s\n", yesNo(spec.IsPathMtuDiscovery))
+		b.WriteString("SerializeTunneledPackets=yes\n")
+		if spec.IsIgnoreDf {
+			b.WriteString("IgnoreDontFragment=yes\n")
+		}
+	case link.IsGREFamilyKind(spec.Kind):
+		writeGRETunnel(&b, spec)
+	default:
+		// IPIP and SIT: a plain tunnel with TTL, TOS and path MTU discovery.
+		writeCommonTunnelTTLTOS(&b, spec)
+		fmt.Fprintf(&b, "DiscoverPathMTU=%s\n", yesNo(spec.IsPathMtuDiscovery))
+	}
+
+	return b.String()
+}
+
+// writeCommonTunnelTTLTOS writes the TTL and TOS lines shared by the non-GRE
+// tunnel kinds, spelling a TTL of zero "inherit" the way the kernel does.
+func writeCommonTunnelTTLTOS(b *strings.Builder, spec link.TunnelSpec) {
+	if spec.Ttl > 0 {
+		fmt.Fprintf(b, "TTL=%d\n", spec.Ttl)
+	} else {
+		b.WriteString("TTL=inherit\n")
+	}
+	if spec.Tos != "" && spec.Tos != "inherit" {
+		fmt.Fprintf(b, "TOS=%s\n", spec.Tos)
+	} else {
+		b.WriteString("TOS=inherit\n")
+	}
+}
+
+// writeGRETunnel writes the GRE-family [Tunnel] attributes.
+func writeGRETunnel(b *strings.Builder, spec link.TunnelSpec) {
 	if link.IsIPv6Kind(spec.Kind) {
 		hop := spec.Ttl
 		if spec.HopLimit != nil {
 			hop = *spec.HopLimit
 		}
 		if hop > 0 {
-			fmt.Fprintf(&b, "TTL=%d\n", hop)
+			fmt.Fprintf(b, "TTL=%d\n", hop)
 		}
 		if spec.EncapLimit != nil {
-			fmt.Fprintf(&b, "EncapsulationLimit=%d\n", *spec.EncapLimit)
+			fmt.Fprintf(b, "EncapsulationLimit=%d\n", *spec.EncapLimit)
 		}
 		if spec.FlowLabel != "" && spec.FlowLabel != "inherit" {
-			fmt.Fprintf(&b, "IPv6FlowLabel=%s\n", spec.FlowLabel)
+			fmt.Fprintf(b, "IPv6FlowLabel=%s\n", spec.FlowLabel)
 		}
 	} else {
 		if spec.Ttl > 0 {
-			fmt.Fprintf(&b, "TTL=%d\n", spec.Ttl)
+			fmt.Fprintf(b, "TTL=%d\n", spec.Ttl)
 		} else {
 			// networkd spells a TTL of zero "inherit", matching the kernel.
 			b.WriteString("TTL=inherit\n")
@@ -79,7 +187,7 @@ func (r *Renderer) Netdev(spec link.TunnelSpec) string {
 	// is a value, not an absence, and leaving it out would mean a fixed TOS of
 	// zero on a tunnel configured to copy the inner one.
 	if spec.Tos != "" && spec.Tos != "inherit" {
-		fmt.Fprintf(&b, "TOS=%s\n", spec.Tos)
+		fmt.Fprintf(b, "TOS=%s\n", spec.Tos)
 	} else {
 		b.WriteString("TOS=inherit\n")
 	}
@@ -87,26 +195,31 @@ func (r *Renderer) Netdev(spec link.TunnelSpec) string {
 	// The keys are written as separate input and output values whenever they
 	// differ, because they are independent attributes and collapsing them would
 	// quietly change an asymmetric tunnel into a symmetric one.
-	switch {
-	case spec.IKey != nil && spec.OKey != nil && *spec.IKey == *spec.OKey:
-		fmt.Fprintf(&b, "Key=%s\n", strconv.FormatUint(uint64(*spec.IKey), 10))
-	default:
-		if spec.IKey != nil {
-			fmt.Fprintf(&b, "InputKey=%s\n", strconv.FormatUint(uint64(*spec.IKey), 10))
-		}
-		if spec.OKey != nil {
-			fmt.Fprintf(&b, "OutputKey=%s\n", strconv.FormatUint(uint64(*spec.OKey), 10))
-		}
-	}
+	writeTunnelKeys(b, spec)
 
-	fmt.Fprintf(&b, "DiscoverPathMTU=%s\n", yesNo(spec.IsPathMtuDiscovery))
+	fmt.Fprintf(b, "DiscoverPathMTU=%s\n", yesNo(spec.IsPathMtuDiscovery))
 	if spec.HasInputSequence || spec.HasOutputSequence {
 		b.WriteString("SerializeTunneledPackets=yes\n")
 	}
 	if spec.IsIgnoreDf {
 		b.WriteString("IgnoreDontFragment=yes\n")
 	}
-	return b.String()
+}
+
+// writeTunnelKeys writes the GRE key attributes shared by GRE and ERSPAN. A
+// symmetric pair is one Key=, an asymmetric pair is InputKey=/OutputKey=.
+func writeTunnelKeys(b *strings.Builder, spec link.TunnelSpec) {
+	switch {
+	case spec.IKey != nil && spec.OKey != nil && *spec.IKey == *spec.OKey:
+		fmt.Fprintf(b, "Key=%s\n", strconv.FormatUint(uint64(*spec.IKey), 10))
+	default:
+		if spec.IKey != nil {
+			fmt.Fprintf(b, "InputKey=%s\n", strconv.FormatUint(uint64(*spec.IKey), 10))
+		}
+		if spec.OKey != nil {
+			fmt.Fprintf(b, "OutputKey=%s\n", strconv.FormatUint(uint64(*spec.OKey), 10))
+		}
+	}
 }
 
 // Network renders the <name>.network file, which configures the addresses on

@@ -63,6 +63,13 @@ func (s *Server) handleUpdateCheck(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, s.buildUpdateResponse(r, status))
 }
 
+// handleUpdateReleases lists the repository's releases, newest first, for the
+// rollback picker. It is a separate endpoint from the status because the list
+// is only needed when an operator opens the picker, and the status is polled.
+func (s *Server) handleUpdateReleases(w http.ResponseWriter, r *http.Request) {
+	writeJSON(w, http.StatusOK, map[string]any{"releases": s.updates.Checker.Releases(r.Context())})
+}
+
 // updateRequest is the optional body of POST /system/update.
 type updateRequest struct {
 	// Version is a release tag, or empty for whatever the release host is

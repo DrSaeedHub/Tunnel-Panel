@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/drs/gre-panel/internal/exec"
 	"github.com/drs/gre-panel/internal/model"
@@ -738,16 +739,14 @@ func TestRouteTrafficRidesTheMetricsStream(t *testing.T) {
 	createRoute(t, c, api, routePayload("Web relay", 2044, nil))
 
 	// Two readings, so there is a rate and not only a total.
-	ctx := context.Background()
-	h.nft.SetCounters(map[int64]rules.Counter{
+	firstAt := time.Now()
+	h.accounting.Observe(map[int64]rules.Counter{
 		1: {RouteRuleID: 1, RxBytes: 1_000, TxBytes: 2_000, RxPackets: 10, TxPackets: 20},
-	})
-	h.accounting.Sample(ctx)
-	h.nft.SetCounters(map[int64]rules.Counter{
+	}, firstAt)
+	h.accounting.Observe(map[int64]rules.Counter{
 		1: {RouteRuleID: 1, RxBytes: 5_000, TxBytes: 9_000, RxPackets: 50, TxPackets: 90},
-	})
-	h.accounting.Sample(ctx)
-	h.metrics.Sample(ctx)
+	}, firstAt.Add(time.Second))
+	h.metrics.Sample(context.Background())
 
 	resp, body := c.request(http.MethodGet, api+"/system/metrics", nil)
 	if resp.StatusCode != http.StatusOK {

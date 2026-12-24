@@ -37,7 +37,7 @@ import { usePreferences } from '@/providers/PreferencesProvider'
 import { formatMs, hasDisplayName, tunnelLabel } from '@/lib/format'
 import { FORCEABLE_ROUTE_CODES, describeRouteWarning } from '@/lib/routeWarnings'
 import { describeError } from '../ui/feedback'
-import { routeVerificationFailures, routeVerificationPassed } from '@/hooks/useRouteActions'
+import { verificationFailures, verificationPassed } from '@/lib/verification'
 import { Button } from '../ui/button'
 import { Checkbox, Field, Input, Select, SwitchField, TechnicalInput } from '../ui/form'
 import { DisclosurePanel } from '../ui/disclosure'
@@ -75,6 +75,7 @@ interface FormState {
   destination_weight: string
   /** The primary destination's own monitor port, when it needs one. */
   destination_monitor_port: string
+  destination_monitoring: DestinationMonitorDraft
   /** The shared address lists this rule allows, by identifier. */
   source_list_ids: number[]
   /** What this dialog does not edit about the primary destination. */
@@ -84,6 +85,7 @@ interface FormState {
     port: string
     weight: string
     monitor_port: string
+    monitoring: DestinationMonitorDraft
     carried?: CarriedDestination
   }[]
 
@@ -102,29 +104,31 @@ interface FormState {
  * The parts of a destination this dialog does not edit, carried through it.
  *
  * Saving a rule rewrites its whole destination list, so anything this form does
- * not send is a thing this form deletes. Taking a destination out of rotation
- * and setting its monitoring both happen on the rule's own page rather than
- * here, and neither should survive only until the next time somebody corrects
- * a title.
+ * not send is a thing this form deletes. The destination's enabled state stays
+ * carried through; its monitoring policy is editable here.
  */
-type CarriedDestination = {
-  is_enabled: boolean
+type CarriedDestination = { is_enabled: boolean }
+
+type DestinationMonitorDraft = {
   is_monitor_enabled: boolean | null
-  monitor_interval_seconds: number | null
-  monitor_timeout_seconds: number | null
-  monitor_failure_threshold: number | null
-  monitor_recovery_threshold: number | null
+  monitor_interval_seconds: string
+  monitor_timeout_seconds: string
+  monitor_failure_threshold: string
+  monitor_recovery_threshold: string
 }
 
 function carriedFrom(destination: RouteDestination | undefined): CarriedDestination | undefined {
   if (!destination) return undefined
+  return { is_enabled: destination.is_enabled }
+}
+
+function destinationMonitorFrom(destination?: RouteDestination): DestinationMonitorDraft {
   return {
-    is_enabled: destination.is_enabled,
-    is_monitor_enabled: destination.is_monitor_enabled ?? null,
-    monitor_interval_seconds: destination.monitor_interval_seconds ?? null,
-    monitor_timeout_seconds: destination.monitor_timeout_seconds ?? null,
-    monitor_failure_threshold: destination.monitor_failure_threshold ?? null,
-    monitor_recovery_threshold: destination.monitor_recovery_threshold ?? null,
+    is_monitor_enabled: destination?.is_monitor_enabled ?? null,
+    monitor_interval_seconds: numberField(destination?.monitor_interval_seconds),
+    monitor_timeout_seconds: numberField(destination?.monitor_timeout_seconds),
+    monitor_failure_threshold: numberField(destination?.monitor_failure_threshold),
+    monitor_recovery_threshold: numberField(destination?.monitor_recovery_threshold),
   }
 }
 
@@ -268,8 +272,8 @@ export function RouteFormDialog({
     },
     onSuccess: async (result) => {
       // Success is reported only once the backend's read-back agrees.
-      if (!routeVerificationPassed(result.verification)) {
-        const detail = routeVerificationFailures(result.verification).join(' · ')
+      if (!verificationPassed(result.verification)) {
+        const detail = verificationFailures(result.verification).join(' · ')
         toast({
           tone: 'error',
           title: route ? t('routeForm.updatedTitle') : t('routeForm.createdTitle'),
@@ -501,6 +505,9 @@ export function RouteFormDialog({
                   <TechnicalInput
                     {...props}
                     inputMode="numeric"
+                    type="number"
+                    min={1}
+                    max={65535}
                     value={form.bind_port}
                     onChange={(event) => set('bind_port', event.target.value)}
                     placeholder="2044"
@@ -611,6 +618,7 @@ export function RouteFormDialog({
                 <Field
                   label={t('routeForm.fields.monitorMode')}
                   description={t(`routeForm.help.monitorMode.${form.monitor_mode_id}`)}
+                  error={fieldErrors['monitor_mode_id']}
                 >
                   {(props) => (
                     <Select
@@ -628,33 +636,53 @@ export function RouteFormDialog({
                 {/* Every one of these is optional: an empty box inherits the
                     panel-wide setting, which is what most rules want. */}
                 <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  <Field label={t('routeForm.fields.monitorInterval')}>
+                  <Field
+                    label={t('routeForm.fields.monitorInterval')}
+                    error={fieldErrors['monitor_interval_seconds']}
+                  >
                     {(props) => (
                       <TechnicalInput
                         {...props}
                         inputMode="numeric"
+                        type="number"
+                        min={1}
+                        max={3600}
+                        step="any"
                         value={form.monitor_interval_seconds}
                         onChange={(event) => set('monitor_interval_seconds', event.target.value)}
                         placeholder={t('routeForm.inherited')}
                       />
                     )}
                   </Field>
-                  <Field label={t('routeForm.fields.monitorTimeout')}>
+                  <Field
+                    label={t('routeForm.fields.monitorTimeout')}
+                    error={fieldErrors['monitor_timeout_seconds']}
+                  >
                     {(props) => (
                       <TechnicalInput
                         {...props}
                         inputMode="numeric"
+                        type="number"
+                        min={0.1}
+                        max={60}
+                        step="any"
                         value={form.monitor_timeout_seconds}
                         onChange={(event) => set('monitor_timeout_seconds', event.target.value)}
                         placeholder={t('routeForm.inherited')}
                       />
                     )}
                   </Field>
-                  <Field label={t('routeForm.fields.monitorFailures')}>
+                  <Field
+                    label={t('routeForm.fields.monitorFailures')}
+                    error={fieldErrors['monitor_failure_threshold']}
+                  >
                     {(props) => (
                       <TechnicalInput
                         {...props}
                         inputMode="numeric"
+                        type="number"
+                        min={1}
+                        max={100}
                         value={form.monitor_failure_threshold}
                         onChange={(event) => set('monitor_failure_threshold', event.target.value)}
                         placeholder={t('routeForm.inherited')}
@@ -664,11 +692,15 @@ export function RouteFormDialog({
                   <Field
                     label={t('routeForm.fields.monitorRecoveries')}
                     description={t('routeForm.help.monitorRecoveries')}
+                    error={fieldErrors['monitor_recovery_threshold']}
                   >
                     {(props) => (
                       <TechnicalInput
                         {...props}
                         inputMode="numeric"
+                        type="number"
+                        min={1}
+                        max={100}
                         value={form.monitor_recovery_threshold}
                         onChange={(event) => set('monitor_recovery_threshold', event.target.value)}
                         placeholder={t('routeForm.inherited')}
@@ -751,6 +783,9 @@ export function RouteFormDialog({
                   <TechnicalInput
                     {...props}
                     inputMode="numeric"
+                    type="number"
+                    min={1}
+                    max={65535}
                     value={form.bind_port_range_end}
                     onChange={(event) => set('bind_port_range_end', event.target.value)}
                     placeholder="20100"
@@ -769,6 +804,9 @@ export function RouteFormDialog({
                   <TechnicalInput
                     {...props}
                     inputMode="numeric"
+                    type="number"
+                    min={1}
+                    max={65535}
                     disabled={form.destinations.length > 0}
                     value={form.destinations.length ? '' : form.destination_port_range_end}
                     onChange={(event) => set('destination_port_range_end', event.target.value)}
@@ -805,6 +843,9 @@ export function RouteFormDialog({
                   <TechnicalInput
                     {...props}
                     inputMode="numeric"
+                    type="number"
+                    min={0}
+                    max={4294967295}
                     value={form.fwmark}
                     onChange={(event) => set('fwmark', event.target.value)}
                     placeholder="100"
@@ -821,6 +862,9 @@ export function RouteFormDialog({
                   <TechnicalInput
                     {...props}
                     inputMode="numeric"
+                    type="number"
+                    min={1}
+                    max={1000000}
                     value={form.max_connections_per_source}
                     onChange={(event) => set('max_connections_per_source', event.target.value)}
                   />
@@ -837,6 +881,9 @@ export function RouteFormDialog({
                   <TechnicalInput
                     {...props}
                     inputMode="numeric"
+                    type="number"
+                    min={1}
+                    max={1000000}
                     value={form.connection_rate_limit}
                     onChange={(event) => set('connection_rate_limit', event.target.value)}
                   />
@@ -986,7 +1033,7 @@ function cnRadio(active: boolean): string {
 }
 
 /** "Through a tunnel": pick one, and the destination prefills with its peer. */
-function TunnelDestination({
+export function TunnelDestination({
   tunnels,
   tunnelId,
   onPick,
@@ -1006,10 +1053,21 @@ function TunnelDestination({
     staleTime: 60_000,
   })
 
+  // The peer prefills the destination only for a tunnel picked here in the
+  // dialog. A rule opened for editing already carries the destination it was
+  // saved with, and applying the tunnel's current peer to it rewrote the
+  // relay target silently: opening the edit and pressing save was enough to
+  // move the rule when the peer changed after the rule was created.
+  const mountedTunnelIdRef = useRef(tunnelId)
+
+  const peerAddress = peerQuery.data?.peer_address
+
   useEffect(() => {
-    if (tunnelId && peerQuery.data?.peer_address) onPick(tunnelId, peerQuery.data.peer_address)
+    if (tunnelId === mountedTunnelIdRef.current) return
+    if (!tunnelId || !peerAddress) return
+    onPick(tunnelId, peerAddress)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [peerQuery.data?.peer_address])
+  }, [tunnelId, peerAddress])
 
   if (!tunnels.length) {
     return <p className="text-xs text-muted-foreground">{t('routeForm.destination.noTunnels')}</p>
@@ -1099,9 +1157,14 @@ function DestinationList({
           port={form.destination_port}
           weight={form.destination_weight}
           weighted={weighted}
-          monitored={form.is_monitor_enabled}
+          monitored={form.destination_monitoring.is_monitor_enabled ?? form.is_monitor_enabled}
           monitorPort={form.destination_monitor_port}
           onMonitorPortChange={(value) => set('destination_monitor_port', value)}
+          monitoring={form.destination_monitoring}
+          onMonitorChange={(patch) =>
+            set('destination_monitoring', { ...form.destination_monitoring, ...patch })
+          }
+          monitorErrors={destinationMonitoringErrors(0, fieldErrors)}
           protocol={form.route_protocol_id}
           digits={digits}
           labelled
@@ -1121,9 +1184,14 @@ function DestinationList({
             port={destination.port}
             weight={destination.weight}
             weighted={weighted}
-            monitored={form.is_monitor_enabled}
+            monitored={destination.monitoring.is_monitor_enabled ?? form.is_monitor_enabled}
             monitorPort={destination.monitor_port}
             onMonitorPortChange={(value) => update(index, { monitor_port: value })}
+            monitoring={destination.monitoring}
+            onMonitorChange={(patch) =>
+              update(index, { monitoring: { ...destination.monitoring, ...patch } })
+            }
+            monitorErrors={destinationMonitoringErrors(index + 1, fieldErrors)}
             protocol={form.route_protocol_id}
             digits={digits}
             onAddressChange={(value) => update(index, { address: value })}
@@ -1156,7 +1224,16 @@ function DestinationList({
           variant="secondary"
           size="sm"
           onClick={() => {
-            set('destinations', [...extras, { address: '', port: '', weight: '1', monitor_port: '' }])
+            set('destinations', [
+              ...extras,
+              {
+                address: '',
+                port: '',
+                weight: '1',
+                monitor_port: '',
+                monitoring: destinationMonitorFrom(),
+              },
+            ])
             // A second destination is distributed whatever the mode says:
             // the ruleset falls back to round robin rather than sending
             // everything to the first. Saying so beats leaving a control
@@ -1199,6 +1276,17 @@ function DestinationList({
   )
 }
 
+function destinationMonitoringErrors(index: number, errors: Record<string, string>) {
+  const prefix = `destinations.${index}.`
+  return {
+    monitor_interval_seconds: errors[`${prefix}monitor_interval_seconds`],
+    monitor_timeout_seconds: errors[`${prefix}monitor_timeout_seconds`],
+    monitor_failure_threshold: errors[`${prefix}monitor_failure_threshold`],
+    monitor_recovery_threshold: errors[`${prefix}monitor_recovery_threshold`],
+    monitor_port: errors[`${prefix}monitor_port`],
+  }
+}
+
 /**
  * One destination: an address, a port, a weight where the rule distributes by
  * weight, and the probe that says whether anything is listening there.
@@ -1217,6 +1305,9 @@ function DestinationRow({
   monitored,
   monitorPort,
   onMonitorPortChange,
+  monitoring,
+  onMonitorChange,
+  monitorErrors,
   protocol,
   digits,
   labelled,
@@ -1238,6 +1329,9 @@ function DestinationRow({
   monitored: boolean
   monitorPort: string
   onMonitorPortChange: (value: string) => void
+  monitoring: DestinationMonitorDraft
+  onMonitorChange: (patch: Partial<DestinationMonitorDraft>) => void
+  monitorErrors: ReturnType<typeof destinationMonitoringErrors>
   protocol: number
   digits: 'latin' | 'persian'
   labelled?: boolean
@@ -1297,6 +1391,9 @@ function DestinationRow({
                 <TechnicalInput
                   {...props}
                   inputMode="numeric"
+                  type="number"
+                  min={1}
+                  max={65535}
                   value={port}
                   onChange={(event) => onPortChange(event.target.value)}
                   placeholder="2044"
@@ -1306,6 +1403,9 @@ function DestinationRow({
           ) : (
             <TechnicalInput
               inputMode="numeric"
+              type="number"
+              min={1}
+              max={65535}
               value={port}
               onChange={(event) => onPortChange(event.target.value)}
               placeholder="2044"
@@ -1343,11 +1443,14 @@ function DestinationRow({
         {monitored ? (
           <div className="w-24 shrink-0">
             {labelled ? (
-              <Field label={t('routeForm.fields.monitorPort')}>
+              <Field label={t('routeForm.fields.monitorPort')} error={monitorErrors.monitor_port}>
                 {(props) => (
                   <TechnicalInput
                     {...props}
                     inputMode="numeric"
+                    type="number"
+                    min={1}
+                    max={65535}
                     value={monitorPort}
                     onChange={(event) => onMonitorPortChange(event.target.value)}
                     placeholder={port || '2044'}
@@ -1357,6 +1460,9 @@ function DestinationRow({
             ) : (
               <TechnicalInput
                 inputMode="numeric"
+                type="number"
+                min={1}
+                max={65535}
                 value={monitorPort}
                 onChange={(event) => onMonitorPortChange(event.target.value)}
                 placeholder={port || '2044'}
@@ -1395,29 +1501,154 @@ function DestinationRow({
         ) : null}
       </div>
 
+      <details className="rounded-md border border-border/70 bg-surface-sunken/40">
+        <summary className="cursor-pointer px-3 py-2 text-xs font-medium text-muted-foreground">
+          {t('routeForm.destination.monitorOverrides')}
+        </summary>
+        <div className="grid gap-3 border-t border-border/70 p-3 sm:grid-cols-2 lg:grid-cols-4">
+          <Field
+            label={t('routeForm.destination.fields.monitorPolicy')}
+            description={t('routeForm.destination.help.monitorPolicy')}
+          >
+            {(props) => (
+              <Select
+                id={props.id}
+                value={
+                  monitoring.is_monitor_enabled === null
+                    ? 'inherit'
+                    : monitoring.is_monitor_enabled
+                      ? 'enabled'
+                      : 'disabled'
+                }
+                onValueChange={(value) =>
+                  onMonitorChange({
+                    is_monitor_enabled: value === 'inherit' ? null : value === 'enabled',
+                  })
+                }
+                options={[
+                  { value: 'inherit', label: t('routeForm.destination.inheritRule') },
+                  { value: 'enabled', label: t('states.enabled') },
+                  { value: 'disabled', label: t('states.disabled') },
+                ]}
+              />
+            )}
+          </Field>
+          <Field
+            label={t('routeForm.fields.monitorInterval')}
+            description={t('routeForm.destination.help.monitorOverride')}
+            error={monitorErrors.monitor_interval_seconds}
+          >
+            {(props) => (
+              <TechnicalInput
+                {...props}
+                type="number"
+                inputMode="decimal"
+                min={1}
+                max={3600}
+                step="any"
+                value={monitoring.monitor_interval_seconds}
+                onChange={(event) =>
+                  onMonitorChange({ monitor_interval_seconds: event.target.value })
+                }
+                placeholder={t('routeForm.inherited')}
+              />
+            )}
+          </Field>
+          <Field
+            label={t('routeForm.fields.monitorTimeout')}
+            description={t('routeForm.destination.help.monitorOverride')}
+            error={monitorErrors.monitor_timeout_seconds}
+          >
+            {(props) => (
+              <TechnicalInput
+                {...props}
+                type="number"
+                inputMode="decimal"
+                min={0.1}
+                max={60}
+                step="any"
+                value={monitoring.monitor_timeout_seconds}
+                onChange={(event) =>
+                  onMonitorChange({ monitor_timeout_seconds: event.target.value })
+                }
+                placeholder={t('routeForm.inherited')}
+              />
+            )}
+          </Field>
+          <Field
+            label={t('routeForm.fields.monitorFailures')}
+            error={monitorErrors.monitor_failure_threshold}
+          >
+            {(props) => (
+              <TechnicalInput
+                {...props}
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={100}
+                value={monitoring.monitor_failure_threshold}
+                onChange={(event) =>
+                  onMonitorChange({ monitor_failure_threshold: event.target.value })
+                }
+                placeholder={t('routeForm.inherited')}
+              />
+            )}
+          </Field>
+          <Field
+            label={t('routeForm.fields.monitorRecoveries')}
+            error={monitorErrors.monitor_recovery_threshold}
+          >
+            {(props) => (
+              <TechnicalInput
+                {...props}
+                type="number"
+                inputMode="numeric"
+                min={1}
+                max={100}
+                value={monitoring.monitor_recovery_threshold}
+                onChange={(event) =>
+                  onMonitorChange({ monitor_recovery_threshold: event.target.value })
+                }
+                placeholder={t('routeForm.inherited')}
+              />
+            )}
+          </Field>
+        </div>
+      </details>
+
       {/* The probe's answer under the row it belongs to: a refusal explains
           itself in a sentence, and a sentence does not fit inside the row. */}
-      {probe.result ? (
+      {probe.results.map(({ protocol: checkedProtocol, result }) => (
         <p
+          key={checkedProtocol}
           role="status"
           className={
-            probe.result.reachable
+            result.reachable
               ? 'flex items-start gap-1 text-2xs text-ok'
-              : probe.result.conclusive
+              : result.conclusive
                 ? 'flex items-start gap-1 text-2xs text-danger'
                 : 'flex items-start gap-1 text-2xs text-muted-foreground'
           }
         >
-          {probe.result.reachable ? (
-            <Check className="mt-0.5 size-3 shrink-0" aria-hidden="true" />
-          ) : null}
-          {probe.result.reachable ? (
+          {result.reachable ? <Check className="mt-0.5 size-3 shrink-0" aria-hidden="true" /> : null}
+          <span className="font-medium">{checkedProtocol.toUpperCase()}</span>
+          {result.reachable ? (
             t('routeForm.preflight.reachable', {
-              latency: formatMs(probe.result.latency_ms ?? 0, digits) ?? '',
+              latency: formatMs(result.latency_ms ?? 0, digits) ?? '',
             })
           ) : (
-            <span dir="auto">{probe.result.detail}</span>
+            <span dir="auto">{result.detail}</span>
           )}
+        </p>
+      ))}
+      {probe.error ? (
+        <p role="status" dir="auto" className="text-2xs text-danger">
+          {probe.error}
+        </p>
+      ) : null}
+      {(!monitored || !labelled) && monitorErrors.monitor_port ? (
+        <p role="alert" dir="auto" className="text-2xs text-danger">
+          {monitorErrors.monitor_port}
         </p>
       ) : null}
     </div>
@@ -1426,28 +1657,39 @@ function DestinationRow({
 
 /** The reachability probe, run from this server before the rule exists. */
 function useDestinationProbe(address: string, port: number, protocol: number) {
-  const [result, setResult] = useState<RouteReachabilityResult | null>(null)
+  const { t } = useTranslation()
+  const [results, setResults] = useState<Array<{ protocol: 'tcp' | 'udp'; result: RouteReachabilityResult }>>([])
   const [busy, setBusy] = useState(false)
+  const [error, setError] = useState<string | null>(null)
 
   const run = async () => {
     setBusy(true)
-    setResult(null)
-    try {
-      setResult(
-        await api.post<RouteReachabilityResult>('/routes/diagnostics/test', {
+    setResults([])
+    setError(null)
+    const protocols: Array<'tcp' | 'udp'> =
+      protocol === RouteProtocol.Both
+        ? ['tcp', 'udp']
+        : [protocol === RouteProtocol.UDP ? 'udp' : 'tcp']
+    const nextResults: Array<{ protocol: 'tcp' | 'udp'; result: RouteReachabilityResult }> = []
+    const errors: string[] = []
+    for (const checkedProtocol of protocols) {
+      try {
+        const result = await api.post<RouteReachabilityResult>('/routes/diagnostics/test', {
           address,
           port,
-          protocol: protocol === RouteProtocol.UDP ? 'udp' : 'tcp',
-        }),
-      )
-    } catch {
-      setResult(null)
-    } finally {
-      setBusy(false)
+          protocol: checkedProtocol,
+        })
+        nextResults.push({ protocol: checkedProtocol, result })
+      } catch (requestError) {
+        errors.push(describeError(requestError, t).message)
+      }
     }
+    setResults(nextResults)
+    setError(errors.length ? errors.join(' · ') : null)
+    setBusy(false)
   }
 
-  return { result, busy, run }
+  return { results, error, busy, run }
 }
 
 /** The port-conflict answer, as you type. */
@@ -1560,6 +1802,7 @@ function defaultsFrom(settings: Record<string, unknown>): FormState {
     is_enabled: true,
     destination_weight: '1',
     destination_monitor_port: '',
+    destination_monitoring: destinationMonitorFrom(),
     source_list_ids: [],
     destinations: [],
     is_monitor_enabled: settings['routes.monitor_enabled'] === true,
@@ -1619,6 +1862,7 @@ export function formFromRoute(route: RouteRule, monitorsByDefault = false): Form
     // down rather than opening the dialog.
     destination_weight: String((route.destinations ?? [])[0]?.weight ?? 1),
     destination_monitor_port: numberField((route.destinations ?? [])[0]?.monitor_port),
+    destination_monitoring: destinationMonitorFrom((route.destinations ?? [])[0]),
     destination_carried: carriedFrom((route.destinations ?? [])[0]),
     source_list_ids: (route.source_lists ?? []).map((list) => list.source_list_id),
     destinations: (route.destinations ?? []).slice(1).map((destination) => ({
@@ -1626,6 +1870,7 @@ export function formFromRoute(route: RouteRule, monitorsByDefault = false): Form
       port: String(destination.port),
       weight: String(destination.weight),
       monitor_port: numberField(destination.monitor_port),
+      monitoring: destinationMonitorFrom(destination),
       carried: carriedFrom(destination),
     })),
     is_monitor_enabled: route.is_monitor_enabled ?? monitorsByDefault,
@@ -1720,6 +1965,7 @@ export function toPatch(form: FormState): Record<string, unknown> {
       port: form.destination_port,
       weight: form.destination_weight,
       monitorPort: form.destination_monitor_port,
+      monitoring: form.destination_monitoring,
       carried: form.destination_carried,
       portRangeEnd: destinationEnd,
     }),
@@ -1729,6 +1975,7 @@ export function toPatch(form: FormState): Record<string, unknown> {
         port: destination.port,
         weight: destination.weight,
         monitorPort: destination.monitor_port,
+        monitoring: destination.monitoring,
         carried: destination.carried,
       }),
     ),
@@ -1739,16 +1986,15 @@ export function toPatch(form: FormState): Record<string, unknown> {
   /**
    * One destination as the backend takes it.
    *
-   * The carried fields ride along unchanged. Whether a destination is in
-   * rotation, and how it is monitored, are decided on the rule's own page; this
-   * dialog rewrites the list on every save and would erase both if it sent only
-   * what it happens to show.
+   * The enabled state rides along unchanged; monitoring settings are editable
+   * here. The dialog rewrites the full list, so every field must be represented.
    */
   function entry(row: {
     address: string
     port: string
     weight: string
     monitorPort: string
+    monitoring: DestinationMonitorDraft
     carried?: CarriedDestination
     portRangeEnd?: number
   }) {
@@ -1759,11 +2005,11 @@ export function toPatch(form: FormState): Record<string, unknown> {
       weight: number(row.weight) ?? 1,
       is_enabled: row.carried?.is_enabled ?? true,
       monitor_port: number(row.monitorPort) ?? null,
-      is_monitor_enabled: row.carried?.is_monitor_enabled ?? null,
-      monitor_interval_seconds: row.carried?.monitor_interval_seconds ?? null,
-      monitor_timeout_seconds: row.carried?.monitor_timeout_seconds ?? null,
-      monitor_failure_threshold: row.carried?.monitor_failure_threshold ?? null,
-      monitor_recovery_threshold: row.carried?.monitor_recovery_threshold ?? null,
+      is_monitor_enabled: row.monitoring.is_monitor_enabled,
+      monitor_interval_seconds: number(row.monitoring.monitor_interval_seconds) ?? null,
+      monitor_timeout_seconds: number(row.monitoring.monitor_timeout_seconds) ?? null,
+      monitor_failure_threshold: number(row.monitoring.monitor_failure_threshold) ?? null,
+      monitor_recovery_threshold: number(row.monitoring.monitor_recovery_threshold) ?? null,
     }
   }
 }

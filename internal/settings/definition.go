@@ -12,6 +12,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"math"
+	"net/netip"
 	"net/url"
 	"regexp"
 	"strings"
@@ -30,6 +31,12 @@ const (
 	KindString Kind = "string"
 	KindEnum   Kind = "enum"
 	KindJSON   Kind = "json"
+	// KindSecret is a string that is write-only: it is never returned to a
+	// client once stored. A read shows the empty string, and an update that
+	// carries the empty string leaves the stored value untouched, so a form
+	// that round-trips every setting cannot silently erase a secret. Reset is
+	// the one way to clear one, by falling back to the declared default.
+	KindSecret Kind = "secret"
 	// KindLookup is an integer referencing a row of a lookup table (§6). The
 	// referenced table is named by Definition.LookupTable so the frontend can
 	// render a select box without hardcoding the options.
@@ -38,16 +45,17 @@ const (
 
 // Categories group settings in the UI.
 const (
-	CategoryTunnel      = "tunnel"
-	CategoryAddressing  = "addressing"
-	CategoryKeepalive   = "keepalive"
-	CategoryMonitor     = "monitor"
-	CategoryDiagnostics = "diagnostics"
-	CategoryMetrics     = "metrics"
-	CategoryRoutes      = "routes"
-	CategoryDisplay     = "display"
-	CategorySecurity    = "security"
-	CategorySystem      = "system"
+	CategoryTunnel        = "tunnel"
+	CategoryAddressing    = "addressing"
+	CategoryKeepalive     = "keepalive"
+	CategoryMonitor       = "monitor"
+	CategoryDiagnostics   = "diagnostics"
+	CategoryMetrics       = "metrics"
+	CategoryRoutes        = "routes"
+	CategoryDisplay       = "display"
+	CategorySecurity      = "security"
+	CategorySystem        = "system"
+	CategoryNotifications = "notifications"
 )
 
 // Constraints is the machine-readable validation contract for one setting.
@@ -139,6 +147,7 @@ var (
 	languageRe  = regexp.MustCompile(`^[a-z]{2}(-[A-Za-z0-9]{2,8})?$`)
 	tosRe       = regexp.MustCompile(`^(inherit|0x[0-9a-fA-F]{1,2}|[0-9]{1,3})$`)
 	sideLabelRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,7}$`)
+	usernameRe  = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 	// Interface names are capped at 15 characters by Linux (IFNAMSIZ is 16
 	// including the NUL); §7.1 spells out the full rule.
 	ifNameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9_.-]{0,14}$`)
@@ -157,15 +166,6 @@ var definitions = []Definition{
 		Description: i18n.N("Tunnel technology preselected when creating a tunnel."),
 		Default:     model.TunnelTypeGRE,
 		Constraints: Constraints{LookupTable: "TunnelType"},
-	},
-	{
-		Key: "tunnel.default_key", Type: KindInt, Category: CategoryTunnel,
-		Label: i18n.N("Default GRE key"),
-		Description: i18n.N("Default GRE key. Both ends of a tunnel must use the same key. " +
-			"Null creates tunnels with no key. Change this from the shipped default: " +
-			"the script this panel replaces used one key for every one of its users."),
-		Default:     int64(2749365187),
-		Constraints: Constraints{Min: f64(0), Max: f64(4294967295), Nullable: true},
 	},
 	{
 		Key: "tunnel.default_mtu", Type: KindInt, Category: CategoryTunnel, Unit: unitBytes,
@@ -630,11 +630,11 @@ var definitions = []Definition{
 
 	// --------------------------------------------------------------- display
 	{
-		Key: "display.language", Type: KindString, Category: CategoryDisplay,
+		Key: "display.language", Type: KindEnum, Category: CategoryDisplay,
 		Label:       i18n.N("Interface language"),
 		Description: i18n.N("Interface language as a BCP 47 tag, for example en or fa."),
 		Default:     "en",
-		Constraints: Constraints{Pattern: `^[a-z]{2}(-[A-Za-z0-9]{2,8})?$`},
+		Constraints: Constraints{EnumValues: []string{"en", "fa", "ru"}},
 		validate: func(ctx context.Context, v any) error {
 			s, _ := v.(string)
 			if !languageRe.MatchString(s) {
@@ -718,6 +718,45 @@ var definitions = []Definition{
 		Constraints: Constraints{Min: f64(1), Max: f64(43200)},
 	},
 	{
+		Key: "security.login_ip_attempt_limit", Type: KindInt, Category: CategorySecurity, Unit: unitAttempts,
+		Label: i18n.N("Failed login attempts per address"),
+		Description: i18n.N("Failed sign-in attempts allowed from one client address in the configured window. " +
+			"Further attempts from that address are refused even with valid credentials."),
+		Default:     int64(5),
+		Constraints: Constraints{Min: f64(1), Max: f64(1000)},
+	},
+	{
+		Key: "security.login_ip_window_minutes", Type: KindInt, Category: CategorySecurity, Unit: unitMinutes,
+		Label:       i18n.N("Failed login counting window"),
+		Description: i18n.N("Time window used to count failed sign-in attempts from one client address."),
+		Default:     int64(15),
+		Constraints: Constraints{Min: f64(1), Max: f64(1440)},
+	},
+	{
+		Key: "security.login_ip_block_minutes", Type: KindInt, Category: CategorySecurity, Unit: unitMinutes,
+		Label:       i18n.N("Client address block duration"),
+		Description: i18n.N("How long an address is refused after exceeding the failed sign-in limit or using a HoneyPot username."),
+		Default:     int64(15),
+		Constraints: Constraints{Min: f64(1), Max: f64(43200)},
+	},
+	{
+		Key: "security.login_honeypot_usernames", Type: KindJSON, Category: CategorySecurity,
+		Label:       i18n.N("HoneyPot usernames"),
+		Description: i18n.N("Comma-free list of decoy usernames. A sign-in attempt using one immediately blocks only that client address."),
+		Default:     []any{},
+		Constraints: Constraints{JsonShape: "array", Pattern: "list of usernames"},
+		validate:    validateHoneyPotUsernames,
+	},
+	{
+		Key: "security.trusted_proxies", Type: KindJSON, Category: CategorySecurity,
+		Label: i18n.N("Trusted reverse proxies"),
+		Description: i18n.N("IP addresses or CIDR ranges of reverse proxies allowed to set X-Forwarded-Proto. " +
+			"Empty means forwarded headers are ignored."),
+		Default:     []any{},
+		Constraints: Constraints{JsonShape: "array", Pattern: "IP address or CIDR range"},
+		validate:    validateTrustedProxies,
+	},
+	{
 		Key: "security.allowed_origins", Type: KindJSON, Category: CategorySecurity,
 		Label: i18n.N("Allowed cross-origin origins"),
 		Description: i18n.N("Cross-origin request origins allowed to call the API, for example " +
@@ -778,6 +817,106 @@ var definitions = []Definition{
 		Default:     int64(6),
 		Constraints: Constraints{Min: f64(1), Max: f64(168)},
 	},
+
+	// --------------------------------------------------------- notifications
+	{
+		Key: "notifications.telegram.enabled", Type: KindBool, Category: CategoryNotifications,
+		Label: i18n.N("Enable Telegram notifications"),
+		Description: i18n.N("Send a Telegram message when a monitored tunnel, a forwarding destination " +
+			"or a traffic limit changes state. The panel talks to the Telegram Bot API directly over " +
+			"HTTPS; nothing else is contacted."),
+		Default: false,
+	},
+	{
+		Key: "notifications.telegram.bot_token", Type: KindSecret, Category: CategoryNotifications,
+		Label: i18n.N("Bot token"),
+		Description: i18n.N("The token BotFather gave for the bot. It is write-only: the panel never " +
+			"shows it again after it is saved. Leave the field empty to keep the current token."),
+		Default:     "",
+		Constraints: Constraints{Pattern: "the token from BotFather, kept secret"},
+	},
+	{
+		Key: "notifications.telegram.chat_id", Type: KindString, Category: CategoryNotifications,
+		Label: i18n.N("Chat id"),
+		Description: i18n.N("The chat, channel or group the messages go to. Send one message to the chat " +
+			"first so the bot is able to reach it."),
+		Default:     "",
+		Constraints: Constraints{Pattern: "a chat id such as 123456789 or -1001234567890"},
+	},
+	{
+		Key: "notifications.telegram.api_base", Type: KindString, Category: CategoryNotifications,
+		Label: i18n.N("API base URL"),
+		Description: i18n.N("Base URL of the Telegram Bot API. It must be an https URL on a public host; " +
+			"a private or loopback address is refused. Change it only to use a local Bot API server."),
+		Default:     "https://api.telegram.org",
+		Constraints: Constraints{Pattern: "https://host[:443][/path]"},
+		validate: func(ctx context.Context, v any) error {
+			s, _ := v.(string)
+			_, err := ValidateAPIBaseSyntax(ctx, s)
+			return err
+		},
+	},
+	{
+		Key: "notifications.telegram.template", Type: KindString, Category: CategoryNotifications,
+		Label: i18n.N("Message template"),
+		Description: i18n.N("Plain-text message. Placeholders: {event}, {tunnel}, {interface}, {state}, " +
+			"{from}, {to}, {reason}, {detail}, {scope}, {used}, {limit}, {time}."),
+		Default:     "Tunnel {tunnel} ({interface}) is {state}: {reason}",
+		Constraints: Constraints{Pattern: "known {placeholders} and plain text"},
+		validate:    validateMessageTemplate,
+	},
+	{
+		Key: "notifications.telegram.on_tunnel_down", Type: KindBool, Category: CategoryNotifications,
+		Label:       i18n.N("Notify when a tunnel goes Down"),
+		Description: i18n.N("Send a message when the monitor marks a tunnel Down."),
+		Default:     true,
+	},
+	{
+		Key: "notifications.telegram.on_tunnel_recovery", Type: KindBool, Category: CategoryNotifications,
+		Label:       i18n.N("Notify when a tunnel recovers"),
+		Description: i18n.N("Send a message when a tunnel that was Down or Degraded returns to Up."),
+		Default:     true,
+	},
+	{
+		Key: "notifications.telegram.on_quota", Type: KindBool, Category: CategoryNotifications,
+		Label:       i18n.N("Notify when a traffic limit is reached"),
+		Description: i18n.N("Send a message when the panel stops a tunnel, rule or destination at its traffic limit."),
+		Default:     true,
+	},
+	{
+		Key: "notifications.telegram.on_route_down", Type: KindBool, Category: CategoryNotifications,
+		Label:       i18n.N("Notify when a forwarding destination goes Down"),
+		Description: i18n.N("Send a message when the destination monitor marks a forwarding destination Down."),
+		Default:     true,
+	},
+	{
+		Key: "notifications.telegram.on_route_recovery", Type: KindBool, Category: CategoryNotifications,
+		Label:       i18n.N("Notify when a forwarding destination recovers"),
+		Description: i18n.N("Send a message when a forwarding destination that was Down answers again."),
+		Default:     false,
+	},
+}
+
+// messagePlaceholders is the set of {placeholders} a Telegram message template
+// may use. A template naming anything else is refused at save time rather than
+// rendered with a literal "{placeholder}" in the message an operator reads.
+var messagePlaceholders = map[string]bool{
+	"{event}": true, "{tunnel}": true, "{interface}": true, "{state}": true,
+	"{from}": true, "{to}": true, "{reason}": true, "{detail}": true,
+	"{scope}": true, "{used}": true, "{limit}": true, "{time}": true,
+}
+
+func validateMessageTemplate(ctx context.Context, v any) error {
+	s, _ := v.(string)
+	if strings.TrimSpace(s) == "" {
+		return i18n.Errorf(ctx, "must not be empty")
+	}
+	for _, ph := range templatePlaceholderRe.FindAllString(s, -1) {
+		if !messagePlaceholders[ph] {
+			return i18n.Errorf(ctx, "unknown placeholder %s", ph)
+		}
+	}
+	return nil
 }
 
 func validateInterfaceNameList(ctx context.Context, v any) error {
@@ -948,6 +1087,53 @@ func validateAllowedOrigins(ctx context.Context, v any) error {
 	return nil
 }
 
+func validateHoneyPotUsernames(ctx context.Context, v any) error {
+	list, ok := v.([]any)
+	if !ok {
+		return i18n.Errorf(ctx, "must be a list of usernames")
+	}
+	seen := make(map[string]struct{}, len(list))
+	for i, raw := range list {
+		username, ok := raw.(string)
+		if !ok || !usernameRe.MatchString(username) {
+			return i18n.Errorf(ctx, "entry %d must be a valid username", i)
+		}
+		key := strings.ToLower(username)
+		if _, duplicate := seen[key]; duplicate {
+			return i18n.Errorf(ctx, "entry %d duplicates a username", i)
+		}
+		seen[key] = struct{}{}
+	}
+	return nil
+}
+
+func validateTrustedProxies(ctx context.Context, v any) error {
+	list, ok := v.([]any)
+	if !ok {
+		return i18n.Errorf(ctx, "must be a list of IP addresses or CIDR ranges")
+	}
+	seen := make(map[string]struct{}, len(list))
+	for i, raw := range list {
+		value, ok := raw.(string)
+		if !ok || strings.TrimSpace(value) != value || value == "" {
+			return i18n.Errorf(ctx, "entry %d must be an IP address or CIDR range", i)
+		}
+		canonical := value
+		if prefix, err := netip.ParsePrefix(value); err == nil {
+			canonical = prefix.Masked().String()
+		} else if ip, err := netip.ParseAddr(value); err == nil {
+			canonical = ip.Unmap().String()
+		} else {
+			return i18n.Errorf(ctx, "entry %d must be an IP address or CIDR range", i)
+		}
+		if _, duplicate := seen[canonical]; duplicate {
+			return i18n.Errorf(ctx, "entry %d duplicates a proxy address", i)
+		}
+		seen[canonical] = struct{}{}
+	}
+	return nil
+}
+
 // Coerce converts a value decoded from JSON into the canonical Go type for the
 // definition and validates it against the constraints. It returns a message
 // suitable for showing next to the field, in the panel's language; the store
@@ -1004,7 +1190,7 @@ func (d Definition) coerce(ctx context.Context, raw any) (any, error) {
 		}
 		return n, d.runExtra(ctx, n)
 
-	case KindString:
+	case KindString, KindSecret:
 		s, ok := raw.(string)
 		if !ok {
 			return nil, i18n.Errorf(ctx, "must be a string")

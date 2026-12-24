@@ -1,11 +1,23 @@
+import { useEffect, useState } from 'react'
 import { useTranslation } from 'react-i18next'
-import { AlertTriangle, CheckCircle2, Download, ExternalLink, Loader2, RefreshCw } from 'lucide-react'
+import {
+  AlertTriangle,
+  CheckCircle2,
+  ChevronDown,
+  Download,
+  ExternalLink,
+  History,
+  Loader2,
+  RefreshCw,
+} from 'lucide-react'
 
 import { panelUrl, servedVersion } from '@/lib/bootstrap'
 import { useUpdate } from '@/providers/UpdateProvider'
 import { usePreferences } from '@/providers/PreferencesProvider'
 import { formatDateTime } from '@/lib/format'
+import { cn } from '@/lib/utils'
 import { Button } from '../ui/button'
+import { Select } from '../ui/form'
 import { Badge, describeError } from '../ui/feedback'
 import {
   Dialog,
@@ -78,6 +90,7 @@ export function UpdateDialog() {
           {showDone ? <SucceededBody /> : null}
           {showFailed ? <FailedBody /> : null}
           {showOffer ? <OfferBody /> : null}
+          {!running ? <RollbackSection /> : null}
 
           {/* The panel itself could not be asked — a session that has just
               expired, or a panel that is already restarting. Distinct from a
@@ -216,6 +229,80 @@ function OfferBody() {
         <p dir="auto" className="rounded-md border border-danger/40 bg-danger-muted p-3 text-sm">
           {status.state.error || t('update.dialog.failed')}
         </p>
+      ) : null}
+    </div>
+  )
+}
+
+/**
+ * Rolling back to a specific release, collapsed until asked for.
+ *
+ * The installer already accepts any release tag, so this is only a picker over
+ * the repository's releases: the operator opens the row, chooses one and the
+ * ordinary update flow installs it, exactly as "install latest" does. Kept
+ * collapsed so the dialog stays about the version being offered, and the
+ * rollback is there for the operator who wants it rather than in the way.
+ */
+function RollbackSection() {
+  const { t } = useTranslation()
+  const { status, releases, isLoadingReleases, start, isStarting } = useUpdate()
+  const current = status?.current_version ?? ''
+  const [open, setOpen] = useState(false)
+  const [selected, setSelected] = useState('')
+
+  // Default to the newest release that is not the one already running, so the
+  // button is useful the moment the row is opened.
+  useEffect(() => {
+    if (selected || !releases.length) return
+    const pick = releases.find((r) => r.version !== current) ?? releases[0]
+    setSelected(pick.version)
+  }, [releases, current, selected])
+
+  if (!status?.can_apply) return null
+
+  const options = releases.map((r) => ({
+    value: r.version,
+    label: r.prerelease ? `${r.version} (${t('update.rollback.prerelease')})` : r.version,
+  }))
+
+  return (
+    <div className="border-t border-border/60 pt-3">
+      <button
+        type="button"
+        onClick={() => setOpen((value) => !value)}
+        aria-expanded={open}
+        className="flex w-full items-center justify-between gap-2 text-xs font-medium text-muted-foreground hover:text-foreground focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        <span className="flex items-center gap-1.5">
+          <History className="size-3.5" aria-hidden="true" />
+          {t('update.rollback.title')}
+        </span>
+        <ChevronDown className={cn('size-4 transition-transform', open && 'rotate-180')} aria-hidden="true" />
+      </button>
+
+      {open ? (
+        <div className="mt-2 space-y-2">
+          {isLoadingReleases && !releases.length ? (
+            <p className="text-xs text-muted-foreground">{t('update.rollback.loading')}</p>
+          ) : null}
+          {!isLoadingReleases && !releases.length ? (
+            <p className="text-xs text-muted-foreground">{t('update.rollback.empty')}</p>
+          ) : null}
+          {releases.length ? (
+            <div className="flex flex-wrap items-center gap-2">
+              <Select value={selected} onValueChange={setSelected} options={options} />
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={!selected || selected === current}
+                loading={isStarting}
+                onClick={() => start(selected)}
+              >
+                {t('update.rollback.action', { version: selected })}
+              </Button>
+            </div>
+          ) : null}
+        </div>
       ) : null}
     </div>
   )

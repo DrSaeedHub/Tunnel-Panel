@@ -88,6 +88,212 @@ func TestCreateArgsForIPv6UsesHopLimit(t *testing.T) {
 	}
 }
 
+func TestCreateArgsForNewTunnelKinds(t *testing.T) {
+	t.Run("ipip", func(t *testing.T) {
+		spec := TunnelSpec{
+			Name: "ipip-a-1", Kind: KindIPIP, Local: "203.0.113.10", Remote: "198.51.100.20",
+			Ttl: 64, Tos: "inherit",
+		}
+		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
+		// iproute2 refuses "ttl N" together with "nopmtudisc" for IPIP/SIT,
+		// so the keyword is dropped when a non-zero TTL is requested and PMTUD
+		// is off; the configured TTL is preserved.
+		want := "/sbin/ip link add name ipip-a-1 type ipip local 203.0.113.10 remote 198.51.100.20 " +
+			"ttl 64 tos inherit"
+		if got != want {
+			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
+		}
+	})
+
+	t.Run("ipip inherit ttl keeps nopmtudisc", func(t *testing.T) {
+		spec := TunnelSpec{
+			Name: "ipip-a-2", Kind: KindIPIP, Local: "203.0.113.10", Remote: "198.51.100.20",
+			Ttl: 0, Tos: "inherit",
+		}
+		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
+		// With an inherited TTL there is no conflict, so PMTUD can be turned
+		// off explicitly.
+		want := "/sbin/ip link add name ipip-a-2 type ipip local 203.0.113.10 remote 198.51.100.20 " +
+			"ttl inherit tos inherit nopmtudisc"
+		if got != want {
+			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
+		}
+	})
+
+	t.Run("sit non-zero ttl omits nopmtudisc", func(t *testing.T) {
+		spec := TunnelSpec{
+			Name: "sit-a-2", Kind: KindSIT, Local: "203.0.113.10", Remote: "198.51.100.20",
+			Ttl: 64, Tos: "inherit",
+		}
+		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
+		want := "/sbin/ip link add name sit-a-2 type sit local 203.0.113.10 remote 198.51.100.20 " +
+			"ttl 64 tos inherit"
+		if got != want {
+			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
+		}
+	})
+
+	t.Run("sit", func(t *testing.T) {
+		spec := TunnelSpec{
+			Name: "sit-a-1", Kind: KindSIT, Local: "203.0.113.10", Remote: "198.51.100.20",
+			Ttl: 255, Tos: "inherit", IsPathMtuDiscovery: true,
+		}
+		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
+		want := "/sbin/ip link add name sit-a-1 type sit local 203.0.113.10 remote 198.51.100.20 " +
+			"ttl 255 tos inherit pmtudisc"
+		if got != want {
+			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
+		}
+	})
+
+	t.Run("erspan v2", func(t *testing.T) {
+		version, index, hardware := 2, 7, 3
+		direction := "egress"
+		spec := TunnelSpec{
+			Name: "erspan-a-1", Kind: KindERSPAN, Local: "203.0.113.10", Remote: "198.51.100.20",
+			Ttl: 255, Tos: "inherit", ErspanVersion: &version, ErspanIndex: &index,
+			ErspanDirection: direction, ErspanHardwareID: &hardware,
+		}
+		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
+		// iproute2 accepts erspan_ver/erspan_dir/erspan_hwid; the v2 index is
+		// not a create-time parameter and must not be sent. ERSPAN is a GRE
+		// variant whose kernel validation requires GRE_SEQ|GRE_KEY, so `seq`
+		// and a key are always present; with no configured key the kernel's
+		// zero satisfies the flag.
+		want := "/sbin/ip link add name erspan-a-1 type erspan erspan_ver 2 erspan_dir egress erspan_hwid 3 " +
+			"seq key 0 local 203.0.113.10 remote 198.51.100.20 ttl 255 tos inherit nopmtudisc"
+		if got != want {
+			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
+		}
+	})
+
+	t.Run("erspan v1", func(t *testing.T) {
+		version, index := 1, 1048575
+		spec := TunnelSpec{
+			Name: "erspan-a-2", Kind: KindERSPAN, Local: "203.0.113.10", Remote: "198.51.100.20",
+			Ttl: 255, Tos: "inherit", ErspanVersion: &version, ErspanIndex: &index,
+		}
+		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
+		// Only v1 takes the session index, under the `erspan` keyword.
+		want := "/sbin/ip link add name erspan-a-2 type erspan erspan_ver 1 erspan 1048575 " +
+			"seq key 0 local 203.0.113.10 remote 198.51.100.20 ttl 255 tos inherit nopmtudisc"
+		if got != want {
+			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
+		}
+	})
+
+	t.Run("erspan equal keys", func(t *testing.T) {
+		version, key := 1, 100
+		spec := TunnelSpec{
+			Name: "erspan-a-3", Kind: KindERSPAN, Local: "203.0.113.10", Remote: "198.51.100.20",
+			Ttl: 255, Tos: "inherit", ErspanVersion: &version,
+			IKey: u32(uint32(key)), OKey: u32(uint32(key)),
+		}
+		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
+		// A symmetric pair is the single `key` word, which ips both directions
+		// and raises GRE_KEY on both.
+		want := "/sbin/ip link add name erspan-a-3 type erspan erspan_ver 1 seq key 100 " +
+			"local 203.0.113.10 remote 198.51.100.20 ttl 255 tos inherit nopmtudisc"
+		if got != want {
+			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
+		}
+	})
+
+	t.Run("erspan asymmetric keys", func(t *testing.T) {
+		version := 2
+		spec := TunnelSpec{
+			Name: "erspan-a-4", Kind: KindERSPAN, Local: "203.0.113.10", Remote: "198.51.100.20",
+			Ttl: 255, Tos: "inherit", ErspanVersion: &version,
+			IKey: u32(11), OKey: u32(22),
+		}
+		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
+		// `iseq`/`oseq` are boolean in link_gre.c and carry no key, so the
+		// distinct keys are spelled `ikey`/`okey`; `seq` raises GRE_SEQ and the
+		// key words raise GRE_KEY on both directions.
+		want := "/sbin/ip link add name erspan-a-4 type erspan erspan_ver 2 seq ikey 11 okey 22 " +
+			"local 203.0.113.10 remote 198.51.100.20 ttl 255 tos inherit nopmtudisc"
+		if got != want {
+			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
+		}
+	})
+
+	t.Run("bareudp", func(t *testing.T) {
+		port, srcPort := 4556, 4557
+		spec := TunnelSpec{
+			Name: "bareudp-a-1", Kind: KindBareUDP, Local: "203.0.113.10", Remote: "198.51.100.20",
+			Ttl: 255, Tos: "inherit", BareUDPPort: &port, BareUDPSrcPort: &srcPort,
+			BareUDPEtherType: "0x88be",
+		}
+		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
+		// BareUDP has no endpoints, TTL, TOS or PMTUD; its model source port is
+		// the minimum of the range, which iproute2 spells srcportmin.
+		want := "/sbin/ip link add name bareudp-a-1 type bareudp dstport 4556 ethertype 0x88be srcportmin 4557"
+		if got != want {
+			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
+		}
+	})
+
+	t.Run("bareudp without source port", func(t *testing.T) {
+		port := 4556
+		spec := TunnelSpec{
+			Name: "bareudp-a-2", Kind: KindBareUDP, BareUDPPort: &port,
+			BareUDPEtherType: "0x8847",
+		}
+		got := strings.Join(CreateArgs("/sbin/ip", spec), " ")
+		want := "/sbin/ip link add name bareudp-a-2 type bareudp dstport 4556 ethertype 0x8847"
+		if got != want {
+			t.Fatalf("create argv\n got: %s\nwant: %s", got, want)
+		}
+	})
+}
+
+func TestTunnelKindsIncludeTheNewTypes(t *testing.T) {
+	for _, kind := range []string{KindIPIP, KindSIT, KindERSPAN, KindBareUDP} {
+		if !IsTunnelKind(kind) {
+			t.Fatalf("%s must be a tunnel kind", kind)
+		}
+		if IsIPv6Kind(kind) {
+			t.Fatalf("%s must not report an IPv6 underlay", kind)
+		}
+		if IsGREFamilyKind(kind) {
+			t.Fatalf("%s must not be in the GRE family", kind)
+		}
+	}
+	if !IsERSPANKind(KindERSPAN) || !IsBareUDPKind(KindBareUDP) {
+		t.Fatal("the ERSPAN and BareUDP predicates must recognise their kinds")
+	}
+}
+
+func TestTunnelManagerCandidateMatrix(t *testing.T) {
+	tests := []struct {
+		kind string
+		want []string
+	}{
+		{KindGRE, []string{ManagerNetlink, ManagerIP}},
+		{KindGRETAP, []string{ManagerNetlink, ManagerIP}},
+		{KindIP6GRE, []string{ManagerIP}},
+		{KindIP6GRETAP, []string{ManagerIP}},
+		{KindIPIP, []string{ManagerNetlink, ManagerIP}},
+		{KindSIT, []string{ManagerNetlink, ManagerIP}},
+		{KindERSPAN, []string{ManagerIP}},
+		{KindBareUDP, []string{ManagerIP}},
+	}
+	for _, tt := range tests {
+		got := TunnelManagerCandidates(tt.kind)
+		if len(got) != len(tt.want) {
+			t.Fatalf("%s candidates = %v, want %v", tt.kind, got, tt.want)
+		}
+		for i := range got {
+			if got[i] != tt.want[i] {
+				t.Fatalf("%s candidates = %v, want %v", tt.kind, got, tt.want)
+			}
+		}
+	}
+	if got := TunnelManagerCandidates("unknown"); len(got) != 0 {
+		t.Fatalf("unknown type candidates = %v, want none", got)
+	}
+}
+
 func TestAddressArgs(t *testing.T) {
 	addr := Address{Address: "172.17.7.1", PrefixLength: 30, Family: FamilyIPv4}
 	if got := strings.Join(AddAddressArgs("/sbin/ip", "gre-a-7", addr), " "); got !=
@@ -355,6 +561,50 @@ func TestFallbackForcedUsesTheSecondary(t *testing.T) {
 	}
 	if _, err := secondary.Get(ctx, "gre-a-1"); err != nil {
 		t.Fatalf("the forced manager was not used: %v", err)
+	}
+}
+
+func TestFallbackCreateRejectsAnExplicitlyUnsupportedKindBeforeMutation(t *testing.T) {
+	primary := NewFake()
+	primary.UnsupportedKinds[KindERSPAN] = true
+	runner := exec.NewFakeRunner()
+	runner.Handler = func(argv []string) (exec.Result, error) {
+		if len(argv) == 4 && argv[1] == "link" && argv[2] == "help" {
+			return exec.Result{Stderr: "Error: Unknown device type"}, errors.New("exit 255")
+		}
+		t.Fatalf("unexpected mutating command after unsupported probe: %v", argv)
+		return exec.Result{}, nil
+	}
+	fallback := NewFallback(primary, NewIPCommand("/sbin/ip", runner))
+	err := fallback.Create(context.Background(), TunnelSpec{Name: "erspan-a-1", Kind: KindERSPAN})
+	if !errors.Is(err, ErrTunnelTypeUnsupported) {
+		t.Fatalf("Create() error = %v, want ErrTunnelTypeUnsupported", err)
+	}
+	if got := len(runner.Calls()); got != 1 {
+		t.Fatalf("ran %d ip commands, want only the read-only capability probe", got)
+	}
+}
+
+func TestFallbackCreateTriesAnUnknownTypeProbe(t *testing.T) {
+	primary := NewFake()
+	primary.UnsupportedKinds[KindERSPAN] = true
+	runner := exec.NewFakeRunner()
+	runner.Handler = func(argv []string) (exec.Result, error) {
+		if len(argv) == 4 && argv[1] == "link" && argv[2] == "help" {
+			return exec.Result{Stdout: "unrecognized help format"}, nil
+		}
+		if len(argv) > 4 && argv[1] == "link" && argv[2] == "add" {
+			return exec.Result{}, nil
+		}
+		t.Fatalf("unexpected command: %v", argv)
+		return exec.Result{}, nil
+	}
+	fallback := NewFallback(primary, NewIPCommand("/sbin/ip", runner))
+	if err := fallback.Create(context.Background(), TunnelSpec{Name: "erspan-a-1", Kind: KindERSPAN}); err != nil {
+		t.Fatalf("Create() should try the backend when support is unknown: %v", err)
+	}
+	if got := len(runner.Calls()); got != 2 {
+		t.Fatalf("ran %d ip commands, want probe and create", got)
 	}
 }
 

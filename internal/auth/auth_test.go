@@ -2,14 +2,18 @@ package auth
 
 import (
 	"context"
+	"database/sql"
 	"errors"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"github.com/drs/gre-panel/internal/db"
+	"github.com/drs/gre-panel/internal/model"
 	"github.com/drs/gre-panel/internal/settings"
 )
 
@@ -110,24 +114,23 @@ func TestVerifyRejectsMalformedHashes(t *testing.T) {
 }
 
 func TestValidatePassword(t *testing.T) {
-	// One is the enforced floor; twelve is advice the interface gives and
-	// nothing rejects. A rule that refuses a password somebody has already
-	// chosen mostly teaches them to append two digits to it.
-	if MinPasswordLength != 1 {
-		t.Fatalf("MinPasswordLength = %d, want the enforced floor of 1", MinPasswordLength)
+	if MinPasswordLength != 4 {
+		t.Fatalf("MinPasswordLength = %d, want the enforced floor of 4", MinPasswordLength)
 	}
 	if RecommendedPasswordLength != 12 {
 		t.Fatalf("RecommendedPasswordLength = %d, want 12", RecommendedPasswordLength)
 	}
-	// Anything at or above the floor is explicitly allowed.
-	if err := ValidatePassword("aB3xY7zQ", "operator"); err != nil {
-		t.Errorf("an 8-character password was refused: %v; 12 is a recommendation, not a rule", err)
+	if err := ValidatePassword("aB3xY7zQ"); err != nil {
+		t.Errorf("an ordinary 8-character password was refused: %v", err)
 	}
-	tooShort := "" // 0 characters, under the floor
-	if err := ValidatePassword(tooShort, "operator"); !errors.Is(err, ErrPasswordTooShort) {
+	if err := ValidatePassword("a2b4"); err != nil {
+		t.Errorf("a four-character password was refused: %v", err)
+	}
+	tooShort := "abc"
+	if err := ValidatePassword(tooShort); !errors.Is(err, ErrPasswordTooShort) {
 		t.Errorf("ValidatePassword(%q) = %v, want ErrPasswordTooShort", tooShort, err)
 	}
-	if err := ValidatePassword(strings.Repeat("a", MaxPasswordLength+1), "operator"); !errors.Is(err, ErrPasswordTooLong) {
+	if err := ValidatePassword(strings.Repeat("a", MaxPasswordLength+1)); !errors.Is(err, ErrPasswordTooLong) {
 		t.Error("an over-long password was accepted")
 	}
 
@@ -139,29 +142,22 @@ func TestValidatePassword(t *testing.T) {
 		"aaaaaaaaaaaa",
 	}
 	for _, pw := range weak {
-		if err := ValidatePassword(pw, "operator"); !errors.Is(err, ErrPasswordWeak) &&
+		if err := ValidatePassword(pw); !errors.Is(err, ErrPasswordWeak) &&
 			!errors.Is(err, ErrPasswordTooShort) {
 			t.Errorf("ValidatePassword(%q) = %v, want it rejected as weak", pw, err)
 		}
 	}
 
-	if err := ValidatePassword("administrator", "administrator"); !errors.Is(err, ErrPasswordWeak) {
+	if err := ValidatePassword("administrator"); !errors.Is(err, ErrPasswordWeak) {
 		t.Error("a password on the weak list was accepted")
 	}
-	// A password identical to the username is allowed, as long as it clears
-	// the other checks: the panel no longer treats username reuse as weak on
-	// its own.
-	if err := ValidatePassword("a", "a"); err != nil {
-		t.Errorf("username equal to password was refused: %v", err)
-	}
-
 	good := []string{
 		testPassword,
 		"Tr0ubador&3-Horse",
 		"a-perfectly-fine-passphrase",
 	}
 	for _, pw := range good {
-		if err := ValidatePassword(pw, "operator"); err != nil {
+		if err := ValidatePassword(pw); err != nil {
 			t.Errorf("ValidatePassword(%q) = %v, want nil", pw, err)
 		}
 	}
@@ -318,13 +314,14 @@ func TestSetupEnforcesThePasswordPolicy(t *testing.T) {
 	if _, err := service.Setup(ctx, "operator", ""); !errors.Is(err, ErrPasswordTooShort) {
 		t.Errorf("Setup with an empty password = %v, want ErrPasswordTooShort", err)
 	}
-	// A short username is allowed now: its length protects nothing. What is
-	// still refused is a shape that would not survive a URL or a log line.
+	if _, err := service.Setup(ctx, "abc", testPassword); !errors.Is(err, ErrInvalidUsername) {
+		t.Errorf("Setup with a three-character username = %v, want ErrInvalidUsername", err)
+	}
 	if _, err := service.Setup(ctx, "bad name", testPassword); !errors.Is(err, ErrInvalidUsername) {
 		t.Errorf("Setup with a username containing a space = %v, want ErrInvalidUsername", err)
 	}
-	if has, _ := service.HasUser(ctx); has {
-		t.Error("a rejected Setup still created a user")
+	if _, err := service.Setup(ctx, "abcd", "a2b4"); err != nil {
+		t.Errorf("Setup with four-character username and password = %v, want success", err)
 	}
 }
 
@@ -386,9 +383,21 @@ func TestAuthenticateSucceedsAndClearsFailures(t *testing.T) {
 }
 
 func TestAccountLocksAfterTheConfiguredNumberOfFailures(t *testing.T) {
-	ctx, _, store, service := newTestService(t)
-	if _, err := service.Setup(ctx, "operator", testPassword); err != nil {
+	ctx, database, store, service := newTestService(t)
+	user, err := service.Setup(ctx, "operator", testPassword)
+	if err != nil {
 		t.Fatalf("Setup returned an unexpected error: %v", err)
+	}
+	// A second active account keeps the lockout available: the sole-account
+	// exception is covered separately (CR-049).
+	now := model.NowUTC()
+	if _, err := database.Write.ExecContext(ctx,
+		`INSERT INTO AppUser
+			(Username, PasswordHash, IsActive, FailedLoginCount, TokenVersion,
+			 CreatedDate, UpdatedDate, IsDeleted)
+		 VALUES (?, ?, 1, 0, 1, ?, ?, 0)`,
+		"second", user.PasswordHash, now, now); err != nil {
+		t.Fatalf("creating the second account failed: %v", err)
 	}
 	// A small threshold and a generous rate limit, so this exercises lockout
 	// rather than throttling.
@@ -406,7 +415,7 @@ func TestAccountLocksAfterTheConfiguredNumberOfFailures(t *testing.T) {
 	}
 
 	// Even the correct password is refused while the account is locked.
-	_, err := service.Authenticate(ctx, "operator", testPassword, "")
+	_, err = service.Authenticate(ctx, "operator", testPassword, "")
 	var locked *LockedError
 	if !errors.As(err, &locked) {
 		t.Fatalf("Authenticate after the threshold = %v, want a LockedError", err)
@@ -416,6 +425,57 @@ func TestAccountLocksAfterTheConfiguredNumberOfFailures(t *testing.T) {
 	}
 	if !locked.Until.After(time.Now()) {
 		t.Errorf("locked until %v, want a time in the future", locked.Until)
+	}
+}
+
+// TestTheOnlyActiveAccountIsNotLockedOut covers CR-049: failures against the
+// sole administrator must not become a denial of service by locking it.
+func TestTheOnlyActiveAccountIsNotLockedOut(t *testing.T) {
+	ctx, database, store, service := newTestService(t)
+	if _, err := service.Setup(ctx, "operator", testPassword); err != nil {
+		t.Fatalf("Setup returned an unexpected error: %v", err)
+	}
+	if _, err := store.Update(ctx, map[string]any{
+		"security.login_rate_limit_per_minute": 3,
+		"security.login_lockout_minutes":       15,
+	}, nil); err != nil {
+		t.Fatalf("configuring the lockout threshold failed: %v", err)
+	}
+
+	for i := 0; i < 3; i++ {
+		if _, err := service.Authenticate(ctx, "operator", "wrong", "203.0.113.5"); err == nil {
+			t.Fatalf("attempt %d with a wrong password succeeded", i+1)
+		}
+	}
+
+	var locked sql.NullString
+	if err := database.Read.QueryRowContext(ctx,
+		`SELECT LockedUntilDate FROM AppUser WHERE Username = 'operator'`).Scan(&locked); err != nil {
+		t.Fatalf("reading the lockout state failed: %v", err)
+	}
+	if locked.Valid {
+		t.Fatalf("the only active account was locked until %s", locked.String)
+	}
+
+	// Clear the per-account throttle so the sign-in reaches the password check
+	// rather than the rate limit; the account itself must still work.
+	service.limiter.Reset("user:operator")
+	if _, err := service.Authenticate(ctx, "operator", testPassword, "203.0.113.6"); err != nil {
+		t.Errorf("the sole administrator could not sign in after failed attempts: %v", err)
+	}
+}
+
+func TestMalformedLockoutDateFailsClosed(t *testing.T) {
+	ctx, database, _, service := newTestService(t)
+	if _, err := service.Setup(ctx, "operator", testPassword); err != nil {
+		t.Fatalf("creating the operator failed: %v", err)
+	}
+	if _, err := database.Write.ExecContext(ctx,
+		`UPDATE AppUser SET LockedUntilDate = ? WHERE Username = ?`, "not-a-time", "operator"); err != nil {
+		t.Fatalf("corrupting the lockout date failed: %v", err)
+	}
+	if _, err := service.Authenticate(ctx, "operator", testPassword, "192.0.2.30"); !errors.Is(err, ErrLockoutStateCorrupt) {
+		t.Fatalf("authentication with malformed lockout date returned %v, want ErrLockoutStateCorrupt", err)
 	}
 }
 
@@ -515,8 +575,62 @@ func TestChangeUsername(t *testing.T) {
 	if updated.Username != "admin.two" {
 		t.Errorf("Username = %q, want admin.two", updated.Username)
 	}
-	if _, err := service.ChangeUsername(ctx, user.UserID, "!!"); !errors.Is(err, ErrInvalidUsername) {
+	if _, err := service.ChangeUsername(ctx, user.UserID, "abc"); !errors.Is(err, ErrInvalidUsername) {
 		t.Errorf("ChangeUsername with an invalid name = %v, want ErrInvalidUsername", err)
+	}
+}
+
+// TestUpdateAccountIsAtomic covers CR-025: a rejected new password must not
+// leave a username change behind, and both changes commit together.
+func TestUpdateAccountIsAtomic(t *testing.T) {
+	ctx, database, _, service := newTestService(t)
+	user, err := service.Setup(ctx, "operator", testPassword)
+	if err != nil {
+		t.Fatalf("Setup returned an unexpected error: %v", err)
+	}
+
+	renamed := "renamed"
+	weak := ""
+	if _, err := service.UpdateAccount(ctx, user.UserID, testPassword, &renamed, &weak); !errors.Is(err, ErrPasswordTooShort) {
+		t.Fatalf("UpdateAccount with a rejected password = %v, want ErrPasswordTooShort", err)
+	}
+	var stored string
+	if err := database.Read.QueryRowContext(ctx,
+		`SELECT Username FROM AppUser WHERE UserID = ?`, user.UserID).Scan(&stored); err != nil {
+		t.Fatalf("reading the username failed: %v", err)
+	}
+	if stored != "operator" {
+		t.Fatalf("the username was changed to %q even though the password was refused", stored)
+	}
+
+	newPassword := "an entirely different passphrase"
+	updated, err := service.UpdateAccount(ctx, user.UserID, testPassword, &renamed, &newPassword)
+	if err != nil {
+		t.Fatalf("UpdateAccount returned an unexpected error: %v", err)
+	}
+	if updated.Username != renamed {
+		t.Errorf("Username = %q, want %q", updated.Username, renamed)
+	}
+	if updated.TokenVersion != user.TokenVersion+1 {
+		t.Errorf("TokenVersion = %d, want %d", updated.TokenVersion, user.TokenVersion+1)
+	}
+	if _, err := service.Authenticate(ctx, renamed, newPassword, ""); err != nil {
+		t.Errorf("authenticating with both new credentials failed: %v", err)
+	}
+}
+
+func TestUpdateAccountRequiresTheCurrentPassword(t *testing.T) {
+	ctx, _, _, service := newTestService(t)
+	user, err := service.Setup(ctx, "operator", testPassword)
+	if err != nil {
+		t.Fatalf("Setup returned an unexpected error: %v", err)
+	}
+	renamed := "renamed"
+	if _, err := service.UpdateAccount(ctx, user.UserID, "wrong", &renamed, nil); !errors.Is(err, ErrInvalidCredentials) {
+		t.Errorf("UpdateAccount with a wrong current password = %v, want ErrInvalidCredentials", err)
+	}
+	if _, err := service.UpdateAccount(ctx, user.UserID, testPassword, nil, nil); err == nil {
+		t.Error("UpdateAccount with no changes succeeded")
 	}
 }
 
@@ -558,6 +672,122 @@ func TestTokenTTLsComeFromSettings(t *testing.T) {
 	}
 	if got, want := service.RefreshTTL(), 24*time.Hour; got != want {
 		t.Errorf("RefreshTTL = %v after the settings change, want %v", got, want)
+	}
+}
+
+// TestRefreshRotationRejectsReuse covers CR-024: a refresh token is exchanged
+// exactly once, and the rotated token takes over from there.
+func TestRefreshRotationRejectsReuse(t *testing.T) {
+	ctx, _, _, service := newTestService(t)
+	user, err := service.Setup(ctx, "operator", testPassword)
+	if err != nil {
+		t.Fatalf("Setup returned an unexpected error: %v", err)
+	}
+	_, _, refresh, _, err := service.IssueSession(user)
+	if err != nil {
+		t.Fatalf("IssueSession returned an unexpected error: %v", err)
+	}
+
+	_, _, _, rotated, _, err := service.RefreshSession(ctx, refresh)
+	if err != nil {
+		t.Fatalf("the first refresh failed: %v", err)
+	}
+	if rotated == refresh {
+		t.Fatal("the refresh token was not rotated")
+	}
+	if _, _, _, _, _, err := service.RefreshSession(ctx, refresh); !errors.Is(err, ErrRefreshReused) {
+		t.Errorf("reusing the old refresh token = %v, want ErrRefreshReused", err)
+	}
+	// Detecting the reuse revokes the whole family, so the rotated token is
+	// gone too (CR-005). A fresh sign-in is required.
+	if _, _, _, _, _, err := service.RefreshSession(ctx, rotated); !errors.Is(err, ErrRefreshReused) {
+		t.Errorf("the rotated refresh token worked after reuse was detected: %v", err)
+	}
+}
+
+// TestRefreshReuseRevokesTheWholeFamily covers CR-005: presenting a token from
+// an older generation is treated as theft, and the successor that was already
+// issued stops working too. Revoking only the presented token would leave the
+// stolen one alive.
+func TestRefreshReuseRevokesTheWholeFamily(t *testing.T) {
+	ctx, _, _, service := newTestService(t)
+	user, err := service.Setup(ctx, "operator", testPassword)
+	if err != nil {
+		t.Fatalf("Setup returned an unexpected error: %v", err)
+	}
+	_, _, original, _, err := service.IssueSession(user)
+	if err != nil {
+		t.Fatalf("IssueSession returned an unexpected error: %v", err)
+	}
+
+	_, _, _, successor, _, err := service.RefreshSession(ctx, original)
+	if err != nil {
+		t.Fatalf("the first refresh failed: %v", err)
+	}
+	if successor == original {
+		t.Fatal("the refresh token was not rotated")
+	}
+
+	// Reusing the presented token is detected...
+	if _, _, _, _, _, err := service.RefreshSession(ctx, original); !errors.Is(err, ErrRefreshReused) {
+		t.Fatalf("reusing the original refresh token = %v, want ErrRefreshReused", err)
+	}
+	// ...and the whole family is revoked, so the successor cannot be used.
+	if _, _, _, _, _, err := service.RefreshSession(ctx, successor); !errors.Is(err, ErrRefreshReused) {
+		t.Errorf("the successor token still worked after reuse was detected: %v", err)
+	}
+	// And the original stays refused.
+	if _, _, _, _, _, err := service.RefreshSession(ctx, original); !errors.Is(err, ErrRefreshReused) {
+		t.Errorf("the original token was accepted after revocation: %v", err)
+	}
+}
+
+// TestRefreshSessionHasAnAbsoluteLifetime covers the other half of CR-024: a
+// session cannot be extended forever by refreshing.
+func TestRefreshSessionHasAnAbsoluteLifetime(t *testing.T) {
+	ctx, _, store, service := newTestService(t)
+	if _, err := store.Update(ctx, map[string]any{"security.refresh_ttl_days": 1}, nil); err != nil {
+		t.Fatalf("configuring the refresh TTL failed: %v", err)
+	}
+	user, err := service.Setup(ctx, "operator", testPassword)
+	if err != nil {
+		t.Fatalf("Setup returned an unexpected error: %v", err)
+	}
+	_, _, refresh, _, err := service.IssueSession(user)
+	if err != nil {
+		t.Fatalf("IssueSession returned an unexpected error: %v", err)
+	}
+
+	service.sessions.now = func() time.Time { return time.Now().Add(72 * time.Hour) }
+	if _, _, _, _, _, err := service.RefreshSession(ctx, refresh); !errors.Is(err, ErrSessionExpired) {
+		t.Errorf("refreshing past the absolute lifetime = %v, want ErrSessionExpired", err)
+	}
+}
+
+// TestLegacyRefreshTokenIsUpgraded covers CR-024's compatibility requirement:
+// a refresh token minted before rotation existed is still accepted once, then
+// replaced by a rotatable one.
+func TestLegacyRefreshTokenIsUpgraded(t *testing.T) {
+	ctx, _, _, service := newTestService(t)
+	user, err := service.Setup(ctx, "operator", testPassword)
+	if err != nil {
+		t.Fatalf("Setup returned an unexpected error: %v", err)
+	}
+	legacy, _, err := service.Signer().Issue(user.UserID, user.Username, user.TokenVersion, UseRefresh, time.Hour)
+	if err != nil {
+		t.Fatalf("issuing the legacy token failed: %v", err)
+	}
+
+	_, _, _, rotated, _, err := service.RefreshSession(ctx, legacy)
+	if err != nil {
+		t.Fatalf("the legacy refresh token was refused: %v", err)
+	}
+	if _, _, _, _, _, err := service.RefreshSession(ctx, legacy); !errors.Is(err, ErrRefreshReused) {
+		t.Errorf("reusing the legacy refresh token = %v, want ErrRefreshReused", err)
+	}
+	// The upgrade belongs to the same family, so detecting the reuse ends it.
+	if _, _, _, _, _, err := service.RefreshSession(ctx, rotated); !errors.Is(err, ErrRefreshReused) {
+		t.Errorf("the upgraded refresh token worked after reuse was detected: %v", err)
 	}
 }
 
@@ -603,5 +833,184 @@ func TestRateLimiterResetAndDisable(t *testing.T) {
 	}
 	if !limiter.Allow("key", 0, time.Minute) {
 		t.Error("a limit of zero should disable the check")
+	}
+}
+
+func TestRateLimiterShortWindowDoesNotPruneLongWindowFailures(t *testing.T) {
+	limiter := NewRateLimiter()
+	now := time.Now()
+	limiter.now = func() time.Time { return now }
+	if got := limiter.RecordFailure("ip", 5, 15*time.Minute); got {
+		t.Fatal("first IP failure reached the limit")
+	}
+	now = now.Add(2 * time.Minute)
+	if !limiter.Allow("account", 1, time.Minute) {
+		t.Fatal("first account attempt should be allowed")
+	}
+	for i := 1; i < 5; i++ {
+		if got := limiter.RecordFailure("ip", 5, 15*time.Minute); got != (i == 4) {
+			t.Fatalf("IP failure %d reached = %v, want %v", i+1, got, i == 4)
+		}
+	}
+}
+
+func TestForwardedHTTPSRequiresExplicitTrustedProxy(t *testing.T) {
+	tests := []struct {
+		name   string
+		remote string
+		trust  []string
+		want   bool
+	}{
+		{name: "loopback TLS terminator", remote: "127.0.0.1:44321", want: true},
+		{name: "IPv6 loopback TLS terminator", remote: "[::1]:44321", want: true},
+		{name: "untrusted private IPv4", remote: "10.0.0.1:44321"},
+		{name: "trusted IPv4", remote: "10.0.0.1:44321", trust: []string{"10.0.0.1"}, want: true},
+		{name: "trusted IPv6 CIDR", remote: "[fd00::1]:44321", trust: []string{"fd00::/8"}, want: true},
+		{name: "outside trusted CIDR", remote: "10.0.1.1:44321", trust: []string{"10.0.0.0/24"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := httptest.NewRequest("GET", "/", nil)
+			r.RemoteAddr = tt.remote
+			r.Header.Set("X-Forwarded-Proto", "https")
+			if got := secureRequestFromTrustedProxy(r, tt.trust); got != tt.want {
+				t.Errorf("secureRequestFromTrustedProxy() = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestLoginFailuresBlockOnlyTheClientIPAfterFiveAttempts(t *testing.T) {
+	ctx, _, store, service := newTestService(t)
+	if _, err := service.Setup(ctx, "operator", testPassword); err != nil {
+		t.Fatalf("creating the operator failed: %v", err)
+	}
+	for i := 0; i < 5; i++ {
+		if _, err := service.Authenticate(ctx, "missing", "wrong", "192.0.2.10"); !errors.Is(err, ErrInvalidCredentials) {
+			t.Fatalf("failed attempt %d returned %v, want invalid credentials", i+1, err)
+		}
+	}
+	if _, err := service.Authenticate(ctx, "operator", testPassword, "192.0.2.10"); !errors.Is(err, ErrIPBlocked) {
+		t.Fatalf("valid credentials from a blocked IP returned %v, want ErrIPBlocked", err)
+	}
+	if _, err := service.Authenticate(ctx, "operator", testPassword, "192.0.2.11"); err != nil {
+		t.Fatalf("valid credentials from another IP returned %v", err)
+	}
+	if got := store.Int("security.login_ip_attempt_limit"); got != 5 {
+		t.Errorf("default IP attempt limit = %d, want 5", got)
+	}
+}
+
+func TestHoneyPotLoginBlocksOnlyTheClientIP(t *testing.T) {
+	ctx, _, store, service := newTestService(t)
+	if _, err := service.Setup(ctx, "operator", testPassword); err != nil {
+		t.Fatalf("creating the operator failed: %v", err)
+	}
+	if _, err := store.Update(ctx, map[string]any{
+		"security.login_honeypot_usernames": []any{"admin", "support"},
+	}, nil); err != nil {
+		t.Fatalf("configuring HoneyPot usernames failed: %v", err)
+	}
+
+	if _, err := service.Authenticate(ctx, "ADMIN", "anything", "198.51.100.20"); !errors.Is(err, ErrHoneyPotAttempt) {
+		t.Fatalf("HoneyPot attempt returned %v, want ErrHoneyPotAttempt", err)
+	}
+	if _, err := service.Authenticate(ctx, "operator", testPassword, "198.51.100.20"); !errors.Is(err, ErrIPBlocked) {
+		t.Fatalf("real login from HoneyPot IP returned %v, want ErrIPBlocked", err)
+	}
+	if _, err := service.Authenticate(ctx, "operator", testPassword, "198.51.100.21"); err != nil {
+		t.Fatalf("real login from another IP returned %v", err)
+	}
+}
+
+// TestConcurrentFailuresAreAllCounted covers A3-011: the failure counter is
+// incremented by the database itself, so parallel attempts against one account
+// cannot each count from the same snapshot and lose increments.
+func TestConcurrentFailuresAreAllCounted(t *testing.T) {
+	ctx, database, store, service := newTestService(t)
+	if _, err := service.Setup(ctx, "operator", testPassword); err != nil {
+		t.Fatalf("Setup returned an unexpected error: %v", err)
+	}
+	// A high limit keeps both the throttle and the lockout out of the way:
+	// what is under test is the counting, not the threshold.
+	if _, err := store.Update(ctx, map[string]any{
+		"security.login_rate_limit_per_minute": 1000,
+	}, nil); err != nil {
+		t.Fatalf("configuring the rate limit failed: %v", err)
+	}
+
+	const attempts = 10
+	start := make(chan struct{})
+	var wg sync.WaitGroup
+	for i := 0; i < attempts; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			service.Authenticate(ctx, "operator", "wrong", "") //nolint:errcheck // counted below
+		}()
+	}
+	close(start)
+	wg.Wait()
+
+	var failures int
+	if err := database.Read.QueryRowContext(ctx,
+		`SELECT FailedLoginCount FROM AppUser WHERE Username = 'operator'`).Scan(&failures); err != nil {
+		t.Fatalf("reading the failure count failed: %v", err)
+	}
+	if failures != attempts {
+		t.Errorf("FailedLoginCount = %d after %d concurrent failures, want %d",
+			failures, attempts, attempts)
+	}
+}
+
+// TestRefreshRotationSurvivesARestart covers A3-012: the refresh families live
+// in the database, so after a restart the token that was already rotated out
+// is still refused instead of starting a fresh family, and its successor still
+// works.
+func TestRefreshRotationSurvivesARestart(t *testing.T) {
+	ctx, database, store, service := newTestService(t)
+	user, err := service.Setup(ctx, "operator", testPassword)
+	if err != nil {
+		t.Fatalf("Setup returned an unexpected error: %v", err)
+	}
+	_, _, original, _, err := service.IssueSession(user)
+	if err != nil {
+		t.Fatalf("IssueSession returned an unexpected error: %v", err)
+	}
+	_, _, _, successor, _, err := service.RefreshSession(ctx, original)
+	if err != nil {
+		t.Fatalf("the first refresh failed: %v", err)
+	}
+
+	// A restart: a new service over the same database, with the same signing
+	// key and none of the in-memory families.
+	signer, err := NewSigner([]byte("0123456789abcdef0123456789abcdef"))
+	if err != nil {
+		t.Fatalf("creating the signer failed: %v", err)
+	}
+	restarted, err := NewService(ctx, database, store, signer)
+	if err != nil {
+		t.Fatalf("restarting the service failed: %v", err)
+	}
+
+	// The successor still works...
+	if _, _, _, _, _, err := restarted.RefreshSession(ctx, successor); err != nil {
+		t.Errorf("the successor token stopped working over a restart: %v", err)
+	}
+	// ...and the token that was already used is refused, not accepted as the
+	// start of a new family.
+	if _, _, _, _, _, err := restarted.RefreshSession(ctx, original); !errors.Is(err, ErrRefreshReused) {
+		t.Errorf("the pre-restart refresh token was accepted after a restart: %v", err)
+	}
+
+	// Detecting the reuse ends the family, and the tombstone survives yet
+	// another restart.
+	third, err := NewService(ctx, database, store, signer)
+	if err != nil {
+		t.Fatalf("restarting the service again failed: %v", err)
+	}
+	if _, _, _, _, _, err := third.RefreshSession(ctx, successor); !errors.Is(err, ErrRefreshReused) {
+		t.Errorf("the successor token worked after the reuse was detected: %v", err)
 	}
 }

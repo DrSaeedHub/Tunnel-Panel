@@ -87,6 +87,23 @@ func TestTheWrapperRunsNoDownloader(t *testing.T) {
 	}
 }
 
+func TestOfflineInstallerEnsuresCACertificatesIndependently(t *testing.T) {
+	script := readOfflineScript(t, "install_offline.sh")
+	if !strings.Contains(script, "dpkg-query -W -f='${Status}' ca-certificates") {
+		t.Fatal("offline installer does not verify the ca-certificates package is installed")
+	}
+	if !strings.Contains(script, "missing+=(ca-certificates)") {
+		t.Fatal("missing ca-certificates is not installed from the offline repository")
+	}
+}
+
+func TestBundleValidatorChecksPerBinarySidecars(t *testing.T) {
+	script := readOfflineScript(t, "validate_bundle.sh")
+	if !strings.Contains(script, `sha256sum --check "$(basename "$BINARY").sha256" "$(basename "$CLI").sha256"`) {
+		t.Fatal("bundle validation only checks that per-binary checksum files exist, not their contents")
+	}
+}
+
 // TestAptIsConfinedToTheBundleRepository: every apt-get the wrapper runs
 // goes through one function that overrides apt's source configuration, so
 // the system's real sources — and the mirrors behind them — cannot be
@@ -216,6 +233,9 @@ func TestTheBuilderRefusesToCrossReleases(t *testing.T) {
 		t.Error("build_bundle.sh no longer refuses to build for a release other than the " +
 			"running one; the package closure would describe the wrong Ubuntu")
 	}
+	if !strings.Contains(script, "22.04|24.04|26.04") {
+		t.Error("the builder does not accept Ubuntu 26.04")
+	}
 	for _, artefact := range []string{"Packages", "Packages.gz", "Release", "checksums.sha256", "manifest.json", "README_OFFLINE.md"} {
 		if !strings.Contains(script, artefact) {
 			t.Errorf("build_bundle.sh no longer produces %s", artefact)
@@ -241,7 +261,7 @@ func TestTheWorkflowBuildsEachReleaseInItsOwnContainer(t *testing.T) {
 	for _, needed := range []struct{ fragment, why string }{
 		{"\non:\n  push:", "the workflow no longer runs on every push"},
 		{"workflow_dispatch:", "the workflow can no longer be started by hand"},
-		{`ubuntu: ["22.04", "24.04"]`, "the matrix no longer covers both supported releases"},
+		{`ubuntu: ["22.04", "24.04", "26.04"]`, "the matrix no longer covers all supported releases"},
 		{"image: ubuntu:${{ matrix.ubuntu }}", "bundles are no longer built inside the target release's own container"},
 		{"permissions:\n  contents: read", "the default permissions are no longer least-privilege"},
 		{"--flavor standard", "the standard bundle is no longer built"},
@@ -249,6 +269,7 @@ func TestTheWorkflowBuildsEachReleaseInItsOwnContainer(t *testing.T) {
 		{"validate_bundle.sh", "bundles are no longer validated before upload"},
 		{"--install-test", "validation no longer performs the in-container offline install"},
 		{"if: startsWith(github.ref, 'refs/tags/')", "release publishing is no longer gated to tags"},
+		{"gh release edit \"$TAG\" --latest", "rerunning an existing release no longer updates the moving latest pointer"},
 	} {
 		if !strings.Contains(workflow, needed.fragment) {
 			t.Errorf("%s (missing %q)", needed.why, needed.fragment)

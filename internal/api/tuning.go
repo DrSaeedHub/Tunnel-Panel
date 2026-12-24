@@ -78,6 +78,11 @@ func (s *Server) handleApplyTuning(w http.ResponseWriter, r *http.Request) {
 // panel first changed them.
 func (s *Server) handleRevertTuning(w http.ResponseWriter, r *http.Request) {
 	start := time.Now()
+	if s.tuning == nil {
+		writeError(w, http.StatusServiceUnavailable, CodeUnavailable,
+			i18n.T(r.Context(), "Kernel tuning is not available on this instance."), "", nil)
+		return
+	}
 	if err := s.tuning.Revert(r.Context()); err != nil {
 		s.auditRoute(r, model.AuditActionSettingUpdate, "tuning", nil, nil, err, start)
 		s.writeRouteError(w, r, err)

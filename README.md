@@ -7,10 +7,10 @@
 One static binary. No interpreter, no virtualenv, no package manager.
 Every change is previewed before it runs and verified against the kernel after it does.
 
-[![release](https://img.shields.io/github/v/release/DrSaeedHub/Tunnel-Panel?style=flat-square&color=6366f1&label=release)](https://github.com/DrSaeedHub/Tunnel-Panel/releases)
-[![downloads](https://img.shields.io/github/downloads/DrSaeedHub/Tunnel-Panel/total?style=flat-square&color=22c55e&label=downloads)](https://github.com/DrSaeedHub/Tunnel-Panel/releases)
+[![release](https://img.shields.io/github/v/release/profazel/Tunnel-Panel?style=flat-square&color=6366f1&label=release)](https://github.com/profazel/Tunnel-Panel/releases)
+[![downloads](https://img.shields.io/github/downloads/profazel/Tunnel-Panel/total?style=flat-square&color=22c55e&label=downloads)](https://github.com/profazel/Tunnel-Panel/releases)
 ![platform](https://img.shields.io/badge/platform-linux%20%C2%B7%20amd64%20%C2%B7%20arm64-334155?style=flat-square)
-![go](https://img.shields.io/badge/go-1.23-00ADD8?style=flat-square)
+![go](https://img.shields.io/badge/go-1.27-00ADD8?style=flat-square)
 ![runtime dependencies](https://img.shields.io/badge/runtime%20dependencies-none-334155?style=flat-square)
 
 [Install](#install) · [The tour](#the-tour) · [Feature reference](#feature-reference) · [Offline install](#offline-installation) · [Configuration](#configuration) · [Build from source](#building-from-source)
@@ -21,26 +21,109 @@ Every change is previewed before it runs and verified against the kernel after i
 
 <div align="center"><em>Every screenshot here is a live panel, loaded with demonstration data.</em></div>
 
+## Fork and updates
+
+This repository remains a GitHub fork of [Shellgate/Tunnel-Panel](https://github.com/Shellgate/Tunnel-Panel);
+its upstream history can be brought in with GitHub's **Sync fork** or locally with
+`git remote add upstream https://github.com/Shellgate/Tunnel-Panel.git`, `git fetch upstream`,
+and `git merge upstream/main`. Releases, installers, and in-panel updates use this fork's
+`profazel/Tunnel-Panel` repository and its `alfa` branch.
+
 ## Install
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/DrSaeedHub/Tunnel-Panel/main/scripts/install.sh)
+bash <(curl -Ls https://raw.githubusercontent.com/profazel/Tunnel-Panel/alfa/scripts/install.sh)
 ```
 
 It asks for an admin username, a password, a port and a web path — proposing a random port and
-a random web path, so accepting the defaults is the safe choice rather than the lazy one. Two
-minutes later the panel is a systemd service at `https://<host>:<port>/<web-path>/`. Everything
-lives under that prefix; anything outside it returns a bare 404 that gives no sign the panel is
-there.
+a random web path, so accepting the defaults is the safe choice rather than the lazy one. Without
+a certificate the panel serves HTTP. HTTPS is optional and can be configured later under
+**Settings → Panel address**, without reinstalling. HTTP remains available on the same port by
+default after HTTPS is enabled; turn on **Block HTTP access** there to require HTTPS. HTTP does
+not encrypt credentials or session traffic, so use HTTPS on untrusted networks. To enable native
+HTTPS during installation, supply both certificate and key:
+
+```bash
+bash <(curl -Ls https://raw.githubusercontent.com/profazel/Tunnel-Panel/alfa/scripts/install.sh) \
+  --tls-cert-file /etc/letsencrypt/live/panel.example.com/fullchain.pem \
+  --tls-key-file /etc/letsencrypt/live/panel.example.com/privkey.pem
+```
+
+Use PEM-encoded certificate files such as `.pem`, `.crt` or `.cert`, and matching private-key
+files such as `.key` or `.pem`; extensions do not control parsing. The private key must be owned
+by the root-run service and have no group or other permissions (for example, mode `0600`).
+The packaged systemd unit makes home directories read-only, so TLS files remain usable without
+allowing the service to modify home data. The installer and panel verify the key permissions and
+that both files form a matching PEM pair.
+Use a hostname covered by the certificate's subject alternative names when accessing the panel.
+The panel reads these names from the certificate and suggests them under **Settings → Panel
+address**; the dashboard also warns when the active certificate expires within 30 days or has
+expired. The panel does not renew certificates; renew them through your existing certificate
+process and restart the service to load the renewed file. You can also enter a DNS name or IP
+manually. The selected public hostname only changes
+the URLs the panel displays, not the interface it listens on. Leave it empty to use a name from
+the certificate, or the server address. The panel refuses a hostname that does not match the TLS
+certificate. With a certificate configured, it serves `https://<host>:<port>/<web-path>/`;
+otherwise it serves HTTP. Everything
+lives under the web-path prefix; anything outside it returns a bare 404. Restart the service after
+certificate renewal.
 
 Running the same line again once the panel is installed opens **`tnp`**, its management CLI,
 instead of installing over the top.
+
+HTTPS can also be enabled later from **Settings → Panel address** by entering the absolute paths
+to a matching PEM certificate chain and private key. Use **Read names from certificate** to
+suggest hostnames from the certificate, or type the public hostname yourself. If changing from an
+IP-based URL to a new domain over HTTP, apply the hostname first, reopen the panel at that domain,
+then enable HTTPS; this avoids the browser's cross-origin security policy interrupting the
+restart check. The panel validates the certificate/hostname pair, stores the paths and host in its
+systemd environment file and restarts the service; certificate renewal still requires a restart.
+The **Block HTTP access** switch appears below the HTTPS settings and is off by default. It can
+only be enabled after HTTPS is configured. The CLI exposes the same setting as
+`tnp set-http-access allow` or `tnp set-http-access block`; `tnp status` reports the current state.
+When HTTP is allowed (the default), the full panel API, including initial setup and sign-in, is
+available over HTTP so a fresh install can be used without a certificate. HTTP does not encrypt
+credentials, cookies, or settings; on an untrusted network, configure HTTPS and block HTTP before
+signing in. A reverse proxy must be listed in **Settings → Security → Trusted proxies** for its
+forwarded HTTPS scheme to be trusted.
+
+## Performance and exposure hardening
+
+The **Monitor**, **Metrics**, **System** and **Security** settings already expose the main
+trade-offs. For a small host, increase monitor and metrics sampling intervals and reduce chart
+history; increase the reconcile interval if the host rarely changes outside the panel. Keep login
+limits enabled: defaults allow 5 attempts per minute, block an address after 5 failed attempts in
+15 minutes, and block it for 15 minutes. Trusted proxy ranges should contain only proxies you
+operate; leaving the list empty makes the panel ignore forwarded client-IP headers.
+Connection tracking can be expensive on busy relays; its sampling interval is separate from the
+per-second byte counters and can be increased under **Settings → Routes**. Exact-port route
+matching is indexed while each connection-tracking snapshot is attributed, avoiding a full scan
+of every route for every live flow.
+
+A secret web path and HTTPS reduce casual discovery and credential exposure, but neither prevents
+port scans or denial-of-service. For an internet-facing panel, restrict its port at the host or
+cloud firewall to your admin IP/VPN, keep the OS and panel updated, use a unique strong password,
+and place it behind a maintained reverse proxy/WAF if you need network-level filtering. Do not
+trust `X-Forwarded-For` or `X-Forwarded-Proto` unless the immediate proxy is listed as trusted.
+The panel sends `X-Robots-Tag: noindex` to discourage search engines from listing its pages; this
+is not an access control and does not stop scanners.
+
+If an older installation still points at `drs/gre-panel`, `Shellgate/Tunnel-Panel`,
+`AirShark/Tunnel-Panel`, or the previous `sageparadax/Tunnel-Panel` fork and its CLI cannot
+move sources itself, run this fork's installer once to migrate it. This upgrades in place and
+preserves the database and tunnels:
+
+```bash
+bash <(curl -Ls https://raw.githubusercontent.com/profazel/Tunnel-Panel/alfa/scripts/install.sh) --upgrade --yes
+```
+
+After that, both the panel's update button and `tnp update` use this repository's releases.
 
 <details>
 <summary><strong>Unattended installation, every flag, and the exit codes</strong></summary>
 
 ```bash
-bash <(curl -Ls https://raw.githubusercontent.com/DrSaeedHub/Tunnel-Panel/main/scripts/install.sh) \
+bash <(curl -Ls https://raw.githubusercontent.com/profazel/Tunnel-Panel/alfa/scripts/install.sh) \
   --non-interactive --json \
   --username admin --password '…' --port 8443 --web-path $(openssl rand -hex 12)
 ```
@@ -51,6 +134,8 @@ bash <(curl -Ls https://raw.githubusercontent.com/DrSaeedHub/Tunnel-Panel/main/s
 | `--password <str>` | Its password |
 | `--port <int>` | Port the panel listens on |
 | `--web-path <str>` | Secret URL prefix; `[A-Za-z0-9._~-]` only |
+| `--tls-cert-file <path>` | PEM certificate chain; enables native HTTPS when paired with the key |
+| `--tls-key-file <path>` | Matching PEM private key; required with the certificate |
 | `--bind <ip>` | Address to bind (default `0.0.0.0`) |
 | `--language <fa\|en>` | Initial interface language |
 | `--version <tag>` | Release to install (default `latest`) |
@@ -293,8 +378,10 @@ per Ubuntu release and installation profile:
 |---|---|
 | `…-ubuntu22.04-amd64-standard.tar.gz` | Ubuntu 22.04, normal server installation |
 | `…-ubuntu24.04-amd64-standard.tar.gz` | Ubuntu 24.04, normal server installation |
+| `…-ubuntu26.04-amd64-standard.tar.gz` | Ubuntu 26.04, normal server installation |
 | `…-ubuntu22.04-amd64-bootstrap.tar.gz` | Ubuntu 22.04, minimal installation |
 | `…-ubuntu24.04-amd64-bootstrap.tar.gz` | Ubuntu 24.04, minimal installation |
+| `…-ubuntu26.04-amd64-bootstrap.tar.gz` | Ubuntu 26.04, minimal installation |
 
 **standard** is for a normal, healthy Ubuntu Server. **bootstrap** additionally carries the full
 dependency closure of every required OS package, for minimal installations. Match the bundle to
@@ -302,7 +389,7 @@ the server's Ubuntu release — the installer checks and refuses a mismatch. Bot
 a local APT repository, so no installation step reaches the network; the bundle's SHA-256
 manifest is verified before anything touches the system.
 
-Download one from the [releases page](https://github.com/DrSaeedHub/Tunnel-Panel/releases),
+Download one from the [profazel releases page](https://github.com/profazel/Tunnel-Panel/releases),
 transfer it to the server by any method you like, then:
 
 ```bash
@@ -332,12 +419,21 @@ tnp restart         # restart the service
 tnp logs -n 200     # the last lines of the journal
 tnp set-port 8443   # change the port, with a bind test first
 tnp set-web-path …  # change the secret prefix
+tnp set-https /etc/ssl/panel.crt /etc/ssl/panel.key
+tnp set-public-host panel.example.com
+tnp set-http-access block  # after HTTPS is configured
+tnp settings list          # list every panel setting and its current value
+tnp settings set monitor.enabled false
+tnp settings reset monitor.enabled
 tnp set-username …  # rename the operator account
 tnp reset-password  # when you are locked out
 tnp backup          # write a backup file, or issue a one-time download link
 tnp restore <file>  # restore one
-tnp reinstall       # repair binaries, unit and permissions without touching data
-tnp uninstall       # remove the panel; tunnels and database are asked about separately
+tnp reinstall       # repair from the current release; data and tunnels are kept
+tnp uninstall --panel                 # remove the panel; prompts about tunnels and data
+tnp uninstall --panel --purge-data --purge-tunnels --yes
+tnp uninstall --cli --yes             # remove only the management CLI
+tnp uninstall --panel --cli --purge-data --purge-tunnels --yes  # remove everything
 ```
 
 ## What gets installed
@@ -347,11 +443,13 @@ tnp uninstall       # remove the panel; tunnels and database are asked about sep
 | `/usr/local/bin/gre-panel` | The panel |
 | `/usr/local/bin/tnp` | The management CLI |
 | `/var/lib/gre-panel/` | Database and JWT key, mode `0700` |
-| `/etc/gre-panel.env` | Bind address, port, web path, mode `0600` |
+| `/etc/gre-panel/gre-panel.env` | Bind address, port, web path, TLS paths and optional public hostname, mode `0600` |
 | `/etc/systemd/system/gre-panel.service` | The unit |
 
 The unit runs as root with `CAP_NET_ADMIN` and `CAP_NET_RAW` retained. `NoNewPrivileges`,
-`ProtectHome`, `ProtectSystem=full` and `PrivateTmp` are all kept. Four common hardening
+`ProtectSystem=full`, `ProtectHome=read-only` and `PrivateTmp` are kept. Home directories are
+read-only so the root-run panel can still load TLS files at operator-selected paths without being
+able to modify home data. Four common hardening
 directives would break tunnel management and are deliberately absent: `PrivateNetwork` puts the
 panel in a namespace where the host's interfaces do not exist, `ProtectSystem=strict` makes
 `/etc` read-only so no tunnel unit file can be written, `ProtectKernelModules` stops `ip_gre`
@@ -370,6 +468,10 @@ configured in the panel itself and stored in the database.
 | `GRE_PANEL_BIND_HOST` | `0.0.0.0` | Address to bind |
 | `GRE_PANEL_BIND_PORT` | `8787` | Port to bind |
 | `GRE_PANEL_WEB_PATH` | — | Secret URL prefix; everything is served under it |
+| `GRE_PANEL_TLS_CERT_FILE` | — | PEM certificate chain; enables HTTPS when paired with the key |
+| `GRE_PANEL_TLS_KEY_FILE` | — | Matching PEM private key |
+| `GRE_PANEL_HTTP_ENABLED` | `true` | Serve HTTP alongside HTTPS; set to `false` only when HTTPS is configured |
+| `GRE_PANEL_PUBLIC_HOST` | — | Optional DNS name or IP used for panel URLs; empty selects a certificate SAN or server address |
 | `GRE_PANEL_DEV_MODE` | `false` | Fake link manager, for running unprivileged |
 | `GRE_PANEL_LOG_LEVEL` | `info` | `debug`, `info`, `warn`, `error` |
 | `GRE_PANEL_SYSTEMD_DIR` | `/etc/systemd/system` | Where tunnel units are written |
@@ -377,16 +479,20 @@ configured in the panel itself and stored in the database.
 | `GRE_PANEL_IP_BIN` | found on `PATH` | The `ip` binary |
 | `GRE_PANEL_SYSTEMCTL_BIN` | found on `PATH` | The `systemctl` binary |
 
-Run `gre-panel --help` for the full list, and `gre-panel --version` for the build stamp.
+Set both TLS variables (or use `--tls-cert-file` and `--tls-key-file`) to enable HTTPS. The
+certificate is loaded at startup; a missing, invalid or mismatched pair prevents the service from
+starting rather than silently falling back. When TLS is configured, the same listen port serves
+both HTTPS and unencrypted HTTP by default. `GRE_PANEL_HTTP_ENABLED=false` blocks the HTTP
+protocol and is rejected unless TLS is configured. Run `gre-panel --help` for the full list, and
+`gre-panel --version` for the build stamp.
 
 ## Building from source
 
-Requires Go 1.23 and Node 18 (the frontend pins Vite 5 and Tailwind 3, which is what Node 18
-supports).
+Requires Go 1.27 and Node 24.
 
 ```bash
 # Everything: frontend, then a static binary per architecture, then SHA256SUMS
-scripts/build-release.sh --version v0.1.0
+scripts/build-release.sh --version v0.2.19
 
 # The frontend on its own — needed once in a fresh checkout, since web/dist is
 # generated rather than committed and the Go build embeds it

@@ -19,6 +19,7 @@ package persist
 import (
 	"fmt"
 	"strings"
+	"unicode"
 
 	"github.com/drs/gre-panel/internal/link"
 )
@@ -82,8 +83,18 @@ func KeepaliveUnitName(interfaceName string) string {
 // first use, so the modprobe step is a tolerated hint rather than a
 // requirement.
 func ModuleFor(kind string) string {
-	if link.IsIPv6Kind(kind) {
+	switch kind {
+	case link.KindIP6GRE, link.KindIP6GRETAP:
 		return "ip6_gre"
+	case link.KindIPIP:
+		return "ipip"
+	case link.KindSIT:
+		return "sit"
+	case link.KindERSPAN:
+		// ERSPAN is a GRE variant provided by the same module as IPv4 GRE.
+		return "ip_gre"
+	case link.KindBareUDP:
+		return "bareudp"
 	}
 	return "ip_gre"
 }
@@ -215,4 +226,63 @@ func trimFloat(v float64) string {
 // join renders an argv slice for a unit file line. It is display formatting for
 // a file systemd itself will split; nothing in this package ever hands a joined
 // string to a shell (§17.6).
-func join(argv []string) string { return strings.Join(argv, " ") }
+//
+// Each word is escaped on its own. A word with a space must stay one argument,
+// and a newline or other control character must never end the directive: the
+// unit runs from root, so a data field rendered here is not allowed to become a
+// second command. % is doubled everywhere because systemd expands specifiers in
+// unquoted words and inside quotes alike.
+func join(argv []string) string {
+	parts := make([]string, len(argv))
+	for i, arg := range argv {
+		parts[i] = UnitArg(arg)
+	}
+	return strings.Join(parts, " ")
+}
+
+// UnitArg renders one argv word in systemd's ExecStart syntax. A word with a
+// space stays one argument, a newline or other control character cannot end the
+// directive, and % is doubled because systemd expands specifiers in unquoted
+// words and inside quotes alike. $ is doubled too: systemd expands $VAR and
+// ${VAR} in ExecStart, so a literal dollar from a data field would otherwise be
+// substituted rather than passed through.
+func UnitArg(arg string) string {
+	arg = strings.ReplaceAll(arg, "%", "%%")
+	arg = strings.ReplaceAll(arg, "$", "$$")
+
+	needsQuoting := arg == ""
+	for _, r := range arg {
+		if unicode.IsSpace(r) || unicode.IsControl(r) || r == '"' || r == '\'' || r == '\\' {
+			needsQuoting = true
+			break
+		}
+	}
+	if !needsQuoting {
+		return arg
+	}
+
+	var b strings.Builder
+	b.WriteByte('"')
+	for _, r := range arg {
+		switch r {
+		case '\\':
+			b.WriteString(`\\`)
+		case '"':
+			b.WriteString(`\"`)
+		case '\n':
+			b.WriteString(`\n`)
+		case '\r':
+			b.WriteString(`\r`)
+		case '\t':
+			b.WriteString(`\t`)
+		default:
+			if unicode.IsControl(r) {
+				fmt.Fprintf(&b, `\x%02x`, r)
+			} else {
+				b.WriteRune(r)
+			}
+		}
+	}
+	b.WriteByte('"')
+	return b.String()
+}

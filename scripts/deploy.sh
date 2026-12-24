@@ -10,7 +10,7 @@
 # deploying here, and the artefact an operator would download is the same
 # object that reaches the hosts — by construction rather than by discipline.
 #
-#   scripts/deploy.sh --version v0.1.1 [--host srva --host srvb]
+#   scripts/deploy.sh --version v0.2.19 [--host srva --host srvb]
 #                     [--publish-only] [--skip-frontend] [--skip-tests]
 set -euo pipefail
 
@@ -107,7 +107,7 @@ fi
 for host in "${HOSTS[@]}"; do
   step "Installing on $host through the published installer"
   ssh -o ConnectTimeout=20 "$host" \
-    "bash <(curl -Ls https://raw.githubusercontent.com/DrSaeedHub/Tunnel-Panel/main/scripts/install.sh) --upgrade --yes --json" ||
+    "bash <(curl -Ls https://raw.githubusercontent.com/profazel/Tunnel-Panel/alfa/scripts/install.sh) --upgrade --yes --json" ||
     fail "installing on $host failed"
 done
 

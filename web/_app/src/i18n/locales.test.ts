@@ -122,7 +122,7 @@ describe('translations', () => {
   })
 
   it('registers both languages with a direction and a digit system', () => {
-    expect(languages.map((l) => l.code)).toEqual(['en', 'fa'])
+    expect(languages.map((l) => l.code)).toEqual(['en', 'fa', 'ru'])
     expect(languages.find((l) => l.code === 'fa')?.dir).toBe('rtl')
   })
 })

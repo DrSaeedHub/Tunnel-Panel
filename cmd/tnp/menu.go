@@ -101,6 +101,8 @@ func menuItems() []menuItem {
 			func(ctx context.Context, a *app) int { return a.menuSetPort(ctx) }},
 		{"Change Web Path", false,
 			func(ctx context.Context, a *app) int { return a.menuSetWebPath(ctx) }},
+		{"HTTP Access", false,
+			func(ctx context.Context, a *app) int { return a.menuHTTPAccess(ctx) }},
 		{"Change Username", false,
 			func(ctx context.Context, a *app) int { return a.menuSetUsername(ctx) }},
 		{"Reset Password", false,
@@ -125,6 +127,24 @@ func menuItems() []menuItem {
 		{"Uninstall CLI", false,
 			func(ctx context.Context, a *app) int { return a.dispatch(ctx, "uninstall", []string{"--cli"}) }},
 	}
+}
+
+func (a *app) menuHTTPAccess(ctx context.Context) int {
+	env, err := readPanelEnv(a.envPath)
+	if err != nil {
+		a.failf("%v", err)
+		return exitFailed
+	}
+	defaultChoice := "block"
+	if env.HTTPEnabled {
+		defaultChoice = "allow"
+	}
+	choice, err := a.prompt(ctx, "HTTP access (allow or block)", defaultChoice)
+	if err != nil {
+		a.failf("%v", err)
+		return exitFailed
+	}
+	return a.dispatch(ctx, "set-http-access", []string{strings.ToLower(strings.TrimSpace(choice))})
 }
 
 // menu runs the interactive loop.
@@ -342,11 +362,12 @@ func (a *app) menuRestore(ctx context.Context) int {
 // restoreURL is where the upload page lives, built from where the panel is
 // actually serving rather than from the environment file.
 func (a *app) restoreURL(ctx context.Context) string {
+	env, envErr := readPanelEnv(a.envPath)
 	effective, err := a.currentAddress(ctx)
-	if err != nil {
+	if envErr != nil || err != nil {
 		return "the panel's address could not be read; open the panel and add /restore"
 	}
-	base := fmt.Sprintf("http://%s:%d", panelHost(), effective.Port)
+	base := fmt.Sprintf("%s://%s:%d", env.URLScheme(), panelHost(), effective.Port)
 	if effective.WebPath != "" {
 		base += "/" + effective.WebPath
 	}
@@ -385,14 +406,22 @@ func (a *app) menuUninstallPanel(ctx context.Context) int {
 		return exitCancelled
 	}
 
-	args := []string{"--panel", "--yes"}
-	if tunnels {
+	args := menuPanelUninstallArgs(tunnels, data)
+	wasAssumingYes := a.assumeYes
+	a.assumeYes = true
+	defer func() { a.assumeYes = wasAssumingYes }()
+	return a.dispatch(ctx, "uninstall", args)
+}
+
+func menuPanelUninstallArgs(purgeTunnels, purgeData bool) []string {
+	args := []string{"--panel"}
+	if purgeTunnels {
 		args = append(args, "--purge-tunnels")
 	}
-	if data {
+	if purgeData {
 		args = append(args, "--purge-data")
 	}
-	return a.dispatch(ctx, "uninstall", args)
+	return args
 }
 
 func pick(cond bool, yes, no string) string {

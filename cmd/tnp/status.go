@@ -39,8 +39,10 @@ type componentVersion struct {
 }
 
 type addressReport struct {
-	BindHost string `json:"bind_host"`
-	Port     int    `json:"port"`
+	BindHost        string `json:"bind_host"`
+	HTTPAllowed     bool   `json:"http_allowed"`
+	HTTPSConfigured bool   `json:"https_configured"`
+	Port            int    `json:"port"`
 	// WebPath is "" when the panel is served at the root. That is a value, not
 	// a gap, and the JSON says so by always carrying the key.
 	WebPath       string            `json:"web_path"`
@@ -113,6 +115,8 @@ func (a *app) status(ctx context.Context) (*statusReport, error) {
 		return nil, err
 	}
 	report.Address.BindHost = env.Host
+	report.Address.HTTPAllowed = env.HTTPEnabled
+	report.Address.HTTPSConfigured = env.URLScheme() == "https"
 	report.Address.EnvFile = envFileReport{
 		Path: a.envPath, Present: exists(a.envPath), Port: env.Port, WebPath: env.WebPath,
 	}
@@ -152,11 +156,16 @@ func (a *app) status(ctx context.Context) (*statusReport, error) {
 	report.Address.ServedAtRoot = effective.WebPath == ""
 	report.Address.PortSource = string(effective.PortSource)
 	report.Address.WebPathSource = string(effective.WebPathSource)
-	report.Address.URL = address.URL("http", a.publicHost(env), effective.Port, effective.WebPath)
-	report.Address.HealthURL = address.HealthURL("http", a.loopbackHost(env), effective.Port, effective.WebPath)
+	report.Address.URL = address.URL(env.URLScheme(), a.publicHost(env), effective.Port, effective.WebPath)
+	report.Address.HealthURL = address.HealthURL(env.URLScheme(), a.loopbackHost(env), effective.Port, effective.WebPath)
 	report.Address.EnvFile.Disagrees = env.Port != effective.Port || env.WebPath != effective.WebPath
 
-	report.Health = probeHealth(ctx, report.Address.HealthURL)
+	healthClient, err := env.healthClient()
+	if err != nil {
+		report.Health.Detail = err.Error()
+	} else {
+		report.Health = probeHealth(ctx, healthClient, report.Address.HealthURL)
+	}
 
 	// The warnings are the part an operator reads first, so each one says what
 	// is wrong and what to do rather than restating a field.
@@ -202,12 +211,12 @@ func countInto(ctx context.Context, database dbHandle, into *databaseReport, war
 // there. It insists on the panel's own envelope for the same reason the
 // post-restart wait does: a 404 from the wrong web path is an answer, and it is
 // not the answer to this question.
-func probeHealth(ctx context.Context, url string) healthReport {
+func probeHealth(ctx context.Context, client *http.Client, url string) healthReport {
 	cctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
 
 	started := time.Now()
-	err := address.WaitForHealth(cctx, http.DefaultClient, url, 2*time.Second, 250*time.Millisecond)
+	err := address.WaitForHealth(cctx, client, url, 2*time.Second, 250*time.Millisecond)
 	out := healthReport{LatencyMs: time.Since(started).Milliseconds()}
 	if err != nil {
 		out.Detail = err.Error()
@@ -234,6 +243,11 @@ func (a *app) printStatus(r *statusReport) {
 	w := a.err
 	fmt.Fprintf(w, "\n  %s\n\n", bold("Current Settings"))
 	fmt.Fprintf(w, "  %-12s %s\n", "Address", cyan(r.Address.URL))
+	httpAccess := "blocked"
+	if r.Address.HTTPAllowed {
+		httpAccess = "allowed"
+	}
+	fmt.Fprintf(w, "  %-12s %s\n", "HTTP access", httpAccess)
 	fmt.Fprintf(w, "  %-12s %d\n", "Port", r.Address.Port)
 	if r.Address.ServedAtRoot {
 		fmt.Fprintf(w, "  %-12s %s\n", "Web path", dim("none — served at the root"))

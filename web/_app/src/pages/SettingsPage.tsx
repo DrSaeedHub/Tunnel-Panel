@@ -1,5 +1,5 @@
-import { useEffect, useMemo, useState } from 'react'
-import { Link as RouterLink, useSearchParams } from 'react-router-dom'
+import { Fragment, useEffect, useMemo, useState } from 'react'
+import { Link, useSearchParams } from 'react-router-dom'
 import { useTranslation } from 'react-i18next'
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { Check, RotateCcw, Save, Search, X } from 'lucide-react'
@@ -14,6 +14,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card'
 import { Input } from '@/components/ui/form'
 import { EmptyState, ErrorState, Skeleton, describeError } from '@/components/ui/feedback'
 import { SettingField } from '@/components/settings/SettingField'
+import { TelegramTestButton } from '@/components/settings/TelegramTestButton'
 import { PoolsSection } from '@/components/settings/PoolsSection'
 import { SourceListsSection } from '@/components/settings/SourceListsSection'
 import { TuningSection } from '@/components/settings/TuningSection'
@@ -110,6 +111,8 @@ export default function SettingsPage() {
   )
   const pages = useMemo(() => settingsPages(categories), [categories])
   const currentPage = pages.find((page) => page.key === section) ?? pages[0]
+  const pageGroups = [...new Set(pages.map((page) => page.group))]
+  const currentGroupPages = pages.filter((page) => page.group === currentPage.group)
   const searching = search.trim().length > 0
   const dirtyCount = Object.keys(draft).length
 
@@ -169,22 +172,29 @@ export default function SettingsPage() {
         </CardHeader>
         <CardContent className="grid gap-4 sm:grid-cols-2">
           {sectionEntries.map((entry) => (
-            <SettingField
-              key={entry.key}
-              entry={entry}
-              value={valueOf(entry)}
-              dirty={Object.prototype.hasOwnProperty.call(draft, entry.key)}
-              error={errors[entry.key]}
-              onChange={(value) =>
-                setDraft((current) => {
-                  const next = { ...current }
-                  // Setting a value back to what is stored is not a change.
-                  if (JSON.stringify(value) === JSON.stringify(entry.value)) delete next[entry.key]
-                  else next[entry.key] = value
-                  return next
-                })
-              }
-            />
+            <Fragment key={entry.key}>
+              <SettingField
+                entry={entry}
+                value={valueOf(entry)}
+                dirty={Object.prototype.hasOwnProperty.call(draft, entry.key)}
+                error={errors[entry.key]}
+                onChange={(value) =>
+                  setDraft((current) => {
+                    const next = { ...current }
+                    // Setting a value back to what is stored is not a change.
+                    if (JSON.stringify(value) === JSON.stringify(entry.value)) delete next[entry.key]
+                    else next[entry.key] = value
+                    return next
+                  })
+                }
+              />
+              {category === 'notifications' &&
+              entry.key === 'notifications.telegram.enabled' ? (
+                <div className="flex items-end">
+                  <TelegramTestButton />
+                </div>
+              ) : null}
+            </Fragment>
           ))}
         </CardContent>
       </Card>
@@ -267,28 +277,75 @@ export default function SettingsPage() {
         </div>
       </div>
 
-      {/* The phone's section switcher; on desktop the sidebar tree does this. */}
-      <nav className="flex gap-1.5 overflow-x-auto pb-1 scrollbar-thin lg:hidden" aria-label={t('settings.title')}>
-        {pages.map(({ key, Icon, labelKey }) => {
-          const active = !searching && currentPage.key === key
-          return (
-            <RouterLink
-              key={key}
-              to={`/settings?section=${key}`}
-              aria-current={active ? 'page' : undefined}
-              className={cn(
-                'inline-flex shrink-0 items-center gap-1.5 whitespace-nowrap rounded-full px-3 py-1.5 text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
-                active
-                  ? 'bg-ink text-ink-foreground shadow-sm'
-                  : 'bg-surface text-muted-foreground shadow-sm hover:text-foreground',
-              )}
-            >
-              <Icon className="size-3.5" aria-hidden="true" />
-              {t(labelKey)}
-            </RouterLink>
-          )
-        })}
-      </nav>
+      {/* Keep the three main areas visible on every screen size. */}
+      {!searching ? (
+        <>
+          <nav className="grid gap-3 sm:grid-cols-3" aria-label={t('settings.groupLabel')}>
+            {pageGroups.map((group) => {
+              const groupPages = pages.filter((page) => page.group === group)
+              const firstPage = groupPages[0]
+              if (!firstPage) return null
+              const Icon = firstPage.Icon
+              const active = currentPage.group === group
+              return (
+                <Link
+                  key={group}
+                  to={`/settings?section=${firstPage.key}`}
+                  aria-current={active ? 'page' : undefined}
+                  className={cn(
+                    'rounded-xl border p-3.5 text-start transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    active
+                      ? 'border-accent bg-accent-muted/40 shadow-sm'
+                      : 'bg-surface hover:border-accent/40 hover:bg-muted/50',
+                  )}
+                >
+                  <span className="flex items-start gap-3">
+                    <span
+                      className={cn(
+                        'grid size-9 shrink-0 place-items-center rounded-lg',
+                        active ? 'bg-accent text-accent-foreground' : 'bg-muted text-muted-foreground',
+                      )}
+                    >
+                      <Icon className="size-4" aria-hidden="true" />
+                    </span>
+                    <span className="min-w-0">
+                      <span className="block text-sm font-semibold">{t(`settings.group.${group}`)}</span>
+                      <span className="mt-1 block text-xs leading-relaxed text-muted-foreground">
+                        {t(`settings.groupHelp.${group}`, '')}
+                      </span>
+                    </span>
+                  </span>
+                </Link>
+              )
+            })}
+          </nav>
+
+          <nav
+            className="grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-4"
+            aria-label={t(`settings.group.${currentPage.group}`)}
+          >
+            {currentGroupPages.map(({ key, Icon, labelKey }) => {
+              const active = currentPage.key === key
+              return (
+                <Link
+                  key={key}
+                  to={`/settings?section=${key}`}
+                  aria-current={active ? 'page' : undefined}
+                  className={cn(
+                    'flex min-h-11 items-center gap-2 rounded-lg border px-3 py-2 text-start text-xs font-medium transition-colors focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
+                    active
+                      ? 'border-accent/60 bg-accent-muted/30 text-accent'
+                      : 'bg-surface text-muted-foreground hover:bg-muted/50 hover:text-foreground',
+                  )}
+                >
+                  <Icon className="size-4 shrink-0" aria-hidden="true" />
+                  <span className="min-w-0 truncate">{t(labelKey)}</span>
+                </Link>
+              )
+            })}
+          </nav>
+        </>
+      ) : null}
 
       {searching ? (
         !grouped.size ? (

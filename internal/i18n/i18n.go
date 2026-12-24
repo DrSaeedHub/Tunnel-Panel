@@ -3,9 +3,9 @@
 // Every sentence the panel shows an operator is written in English at the
 // place it is produced, and that English is also its key: a message is passed
 // through T (or one of its siblings) and comes back in the language of the
-// request, or of the panel when there is no request behind it. Persian is the
-// only other language, and its sentences live in the catalog files beside this
-// one, keyed by the English they replace.
+// request, or of the panel when there is no request behind it. Persian and
+// Russian are the other languages, and their sentences live in the catalog
+// files beside this one, keyed by the English they replace.
 //
 // Keying by the English keeps every call site readable -- the sentence is right
 // there -- and the catalog test keeps the two in step: it reads every call in
@@ -31,6 +31,7 @@ import (
 const (
 	English = "en"
 	Farsi   = "fa"
+	Russian = "ru"
 )
 
 // Header is the request header the interface sends its current language in.
@@ -53,14 +54,15 @@ func SetPanelLanguage(source func() string) {
 }
 
 // Normalize reduces a language tag to one the panel speaks, or "" when it
-// speaks none of it: "fa-IR" is Farsi, "en-GB" is English, "de" is neither.
+// speaks none of it: "fa-IR" is Farsi, "ru-RU" is Russian, "en-GB" is English,
+// "de" is neither.
 func Normalize(tag string) string {
 	tag = strings.ToLower(strings.TrimSpace(tag))
 	if i := strings.IndexAny(tag, "-_"); i >= 0 {
 		tag = tag[:i]
 	}
 	switch tag {
-	case English, Farsi:
+	case English, Farsi, Russian:
 		return tag
 	}
 	return ""
@@ -123,6 +125,11 @@ func Errorf(ctx context.Context, format string, args ...any) error {
 			return fmt.Errorf(translated, isolate(args, true)...)
 		}
 	}
+	if lang == Russian {
+		if translated, ok := russian[format]; ok {
+			return fmt.Errorf(translated, args...)
+		}
+	}
 	if len(args) == 0 {
 		return errors.New(format)
 	}
@@ -139,8 +146,13 @@ func N(text string) string { return text }
 // is not in the catalog -- a kernel's own error output, a value -- comes back
 // unchanged, so Tr is safe to apply to anything about to be shown.
 func Tr(ctx context.Context, text string) string {
-	if Language(ctx) == Farsi {
+	switch Language(ctx) {
+	case Farsi:
 		if translated, ok := farsi[text]; ok {
+			return translated
+		}
+	case Russian:
+		if translated, ok := russian[text]; ok {
 			return translated
 		}
 	}
@@ -148,10 +160,15 @@ func Tr(ctx context.Context, text string) string {
 }
 
 func render(lang, format string, args []any) string {
-	if lang == Farsi {
+	switch lang {
+	case Farsi:
 		if translated, ok := farsi[format]; ok {
 			format = translated
 			args = isolate(args, false)
+		}
+	case Russian:
+		if translated, ok := russian[format]; ok {
+			format = translated
 		}
 	}
 	if len(args) == 0 {

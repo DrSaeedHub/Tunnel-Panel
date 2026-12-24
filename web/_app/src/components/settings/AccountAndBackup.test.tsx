@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
-import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import type { ReactNode } from 'react'
 
 import { ToastProvider } from '@/providers/ToastProvider'
@@ -69,5 +69,33 @@ describe('the backup import preview', () => {
 
     const reason = screen.getByText('The remote endpoint is not an address.')
     expect(reason).toHaveAttribute('dir', 'auto')
+
+    // The dry run must carry the file just chosen. Reading it from state was
+    // the previous render's value: null on the first pick and the prior file
+    // afterwards.
+    expect(api.post).toHaveBeenCalledWith('/backup/import', {
+      backup: { settings: {} },
+      dry_run: true,
+    })
+  })
+
+  it('applies the file whose preview was shown', async () => {
+    vi.mocked(api.post).mockResolvedValue({
+      actions: [{ kind: 'setting', target: 'display.theme', action: 'skip' }],
+    } as never)
+
+    const { container } = render(wrap(<BackupSection />))
+    const input = container.querySelector('input[type="file"]') as HTMLInputElement
+    const file = { name: 'backup.json', text: async () => JSON.stringify({ version: 3 }) }
+    fireEvent.change(input, { target: { files: [file] } })
+
+    fireEvent.click(await screen.findByRole('button', { name: /apply/i }))
+
+    await waitFor(() =>
+      expect(api.post).toHaveBeenLastCalledWith('/backup/import', {
+        backup: { version: 3 },
+        dry_run: false,
+      }),
+    )
   })
 })

@@ -82,6 +82,26 @@ func (s *Server) handleDiagPing(w http.ResponseWriter, r *http.Request) {
 	_ = stream.Send("summary", run)
 }
 
+// handleDiagPingOnce runs a short ping without storing a diagnostic run, so a
+// comparison can leave the tunnel inventory and diagnostic history untouched.
+func (s *Server) handleDiagPingOnce(w http.ResponseWriter, r *http.Request) {
+	rec, ok := s.tunnelFromPath(w, r)
+	if !ok {
+		return
+	}
+
+	var params diag.PingParams
+	if r.ContentLength > 0 && !decodeJSON(w, r, &params) {
+		return
+	}
+	result, err := s.diag.PingOnce(r.Context(), rec.TunnelID, params)
+	if err != nil {
+		s.writeDomainError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, result)
+}
+
 // handleDiagTcpCheck opens a connection across the tunnel and reports what
 // answered.
 //

@@ -2,6 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import i18n from 'i18next'
 
 import { apiUrl } from './bootstrap'
+import { ApiError, api, notifyUnauthorized } from './api'
 
 export type StreamStatus = 'connecting' | 'live' | 'reconnecting' | 'closed'
 
@@ -22,6 +23,7 @@ interface Options<T> {
 
 const MIN_RETRY_MS = 1000
 const MAX_RETRY_MS = 30000
+const AUTH_CHECK_AFTER_FAILURES = 3
 
 /**
  * Subscribes to a server-sent event stream with reconnection.
@@ -54,14 +56,24 @@ export function useEventStream<T = unknown>(path: string, options: Options<T>): 
     let retryTimer: number | undefined
     let retryDelay = MIN_RETRY_MS
     let disposed = false
+    let failures = 0
+    let checkingSession = false
+    let sessionEnded = false
+
+    const scheduleRetry = () => {
+      if (disposed || sessionEnded) return
+      retryTimer = window.setTimeout(connect, retryDelay)
+      retryDelay = Math.min(retryDelay * 2, MAX_RETRY_MS)
+    }
 
     const connect = () => {
-      if (disposed) return
+      if (disposed || sessionEnded) return
       // A stream cannot carry headers, so the interface language rides in the
       // query; the panel says what it streams -- reasons, errors -- in it.
       source = new EventSource(withLanguage(apiUrl(path)), { withCredentials: true })
 
       source.onopen = () => {
+        failures = 0
         retryDelay = MIN_RETRY_MS
         setState((prev) => ({ ...prev, status: 'live', stale: false }))
       }
@@ -69,23 +81,45 @@ export function useEventStream<T = unknown>(path: string, options: Options<T>): 
       source.onerror = () => {
         source?.close()
         source = null
-        if (disposed) return
+        if (disposed || sessionEnded) return
         // Everything on screen was measured before the drop, so it is no
         // longer live and must not be presented as though it were.
         setState((prev) => ({ ...prev, status: 'reconnecting', stale: true }))
-        retryTimer = window.setTimeout(connect, retryDelay)
-        retryDelay = Math.min(retryDelay * 2, MAX_RETRY_MS)
+        failures += 1
+
+        if (failures >= AUTH_CHECK_AFTER_FAILURES && !checkingSession) {
+          checkingSession = true
+          void api.get('/auth/me').then(
+            () => {
+              checkingSession = false
+              scheduleRetry()
+            },
+            (error) => {
+              checkingSession = false
+              if (disposed) return
+              if (error instanceof ApiError && error.status === 401) {
+                sessionEnded = true
+                setState((prev) => ({ ...prev, status: 'closed', stale: true }))
+                notifyUnauthorized()
+                return
+              }
+              scheduleRetry()
+            },
+          )
+          return
+        }
+
+        scheduleRetry()
       }
 
       for (const [name, handler] of Object.entries(handlers.current)) {
         source.addEventListener(name, (event) => {
           const message = event as MessageEvent<string>
-          setState((prev) => ({
+          setState({
             status: 'live',
             lastEventAt: Date.now(),
             stale: false,
-            ...(prev.status === 'live' ? {} : {}),
-          }))
+          })
           try {
             handler(JSON.parse(message.data) as T)
           } catch {
@@ -103,7 +137,7 @@ export function useEventStream<T = unknown>(path: string, options: Options<T>): 
       source?.close()
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [path, enabled])
+  }, [path, enabled, i18n.language])
 
   return state
 }

@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/drs/gre-panel/internal/config"
 	"github.com/drs/gre-panel/internal/persist"
 	"github.com/drs/gre-panel/internal/rules"
 )
@@ -64,6 +65,7 @@ func TestTheUnitLeavesEveryPathThePanelWritesWritable(t *testing.T) {
 		path.Join("/etc/systemd/system", persist.RulesUnitName): "the boot-time ruleset restore unit",
 		"/etc/systemd/network/gre-panel.netdev":                 "the networkd files for a tunnel",
 		rules.DefaultDir + "/gre-panel.nft":                     "the rendered ruleset",
+		config.EnvFilePath:                                      "the panel's atomically updated systemd environment file",
 	}
 
 	for target, what := range needed {
@@ -74,6 +76,9 @@ func TestTheUnitLeavesEveryPathThePanelWritesWritable(t *testing.T) {
 			// written with the real path in it.
 			if allowed == "$DATA_DIR" {
 				allowed = "/var/lib/gre-panel"
+			}
+			if allowed == "$ENV_DIR" {
+				allowed = path.Dir(config.EnvFilePath)
 			}
 			if dir == allowed || strings.HasPrefix(dir+"/", strings.TrimSuffix(allowed, "/")+"/") {
 				covered = true
@@ -88,9 +93,8 @@ func TestTheUnitLeavesEveryPathThePanelWritesWritable(t *testing.T) {
 }
 
 // TestEveryWritablePathIsCreatedByTheInstaller: systemd refuses to start a unit
-// whose ReadWritePaths names a directory that does not exist, so a carve-out
-// for a directory the host happens to lack would take the whole panel down
-// rather than only the feature that needed it.
+// whose ReadWritePaths names a path that does not exist. Directory carve-outs
+// are created with install -d before the unit is installed.
 func TestEveryWritablePathIsCreatedByTheInstaller(t *testing.T) {
 	script := installScript(t)
 	created := regexp.MustCompile(`(?m)^install -d [^\n]*`).FindAllString(script, -1)
@@ -100,6 +104,17 @@ func TestEveryWritablePathIsCreatedByTheInstaller(t *testing.T) {
 		case "$DATA_DIR", "/run/systemd":
 			// The data directory is created by name above; /run/systemd belongs
 			// to systemd itself and exists wherever systemd is running.
+			continue
+		case "$ENV_DIR":
+			writeEnvFile := strings.Index(script, `cat > "$ENV_PATH" <<ENV`)
+			writeEnvCall := strings.Index(script, `if [[ $UPGRADE_EXISTING -eq 0 || ! -f "$ENV_PATH" ]]; then
+  write_env_file
+fi`)
+			installUnit := strings.Index(script, `step "Installing the systemd unit"`)
+			if writeEnvFile < 0 || writeEnvCall < 0 || installUnit < 0 || writeEnvCall > installUnit ||
+				!strings.Contains(script, `install -d -m 0755 "$ENV_DIR"`) {
+				t.Error("the installer must create the writable environment directory and file before installing the unit")
+			}
 			continue
 		}
 		found := false

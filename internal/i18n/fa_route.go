@@ -9,9 +9,10 @@ func init() {
 		"The connection tracking table is %.0f%% full (%d of %d). When it fills, new connections are dropped and nothing in the logs explains it.":                                                                                        "جدول ردیابی اتصال %.0f٪ پر است (%d از %d). وقتی پر شود، اتصال‌های تازه رد می‌شوند و هیچ چیز در لاگ‌ها دلیلش را نمی‌گوید.",
 		"The connection tracking table holds %d connections. A busy relay can exhaust it, and when it is full every new connection on this server is refused. Raise net.netfilter.nf_conntrack_max if this relay is expected to be busy.": "جدول ردیابی اتصال %d اتصال جا دارد. یک رلهٔ پرترافیک می‌تواند پرش کند، و وقتی پر شود هر اتصال تازه روی این سرور رد می‌شود. اگر این رله پرترافیک خواهد بود، net.netfilter.nf_conntrack_max را بالا ببرید.",
 		"The connection tracking table holds %d connections, which a busy relay can exhaust. The panel keeps it sized for the traffic these rules carry and will raise it within a minute.":                                               "جدول ردیابی اتصال %d اتصال جا دارد که یک رلهٔ پرترافیک می‌تواند پرش کند. پنل اندازهٔ آن را متناسب با ترافیک این قانون‌ها نگه می‌دارد و ظرف یک دقیقه بزرگش می‌کند.",
-		"writing %s: %w": "نوشتن %s: %w",
-		"reading %s: %w": "خواندن %s: %w",
-		"setting %s: %w": "تنظیم %s: %w",
+		"writing %s: %w":   "نوشتن %s: %w",
+		"reading %s: %w":   "خواندن %s: %w",
+		"restoring %s: %w": "بازگردانی %s: %w",
+		"setting %s: %w":   "تنظیم %s: %w",
 		"%s was not written by the panel, so the panel will not remove it": "%s را پنل ننوشته است، پس پنل آن را حذف نمی‌کند",
 
 		// internal/route/health.go

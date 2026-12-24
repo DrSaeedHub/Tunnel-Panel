@@ -215,6 +215,24 @@ func TestKeepaliveArgs(t *testing.T) {
 	}
 }
 
+func TestJoinEscapesSystemdArguments(t *testing.T) {
+	// Ordinary arguments pass through unchanged.
+	if got := join([]string{"/sbin/ip", "link", "add", "name", "gre-a-7"}); got !=
+		"/sbin/ip link add name gre-a-7" {
+		t.Fatalf("join = %q, want %q", got, "/sbin/ip link add name gre-a-7")
+	}
+	// A space inside an argument is quoted so systemd keeps it one element.
+	if got := join([]string{"ip", "link", "add", "name", "my tunnel"}); got !=
+		`ip link add name "my tunnel"` {
+		t.Fatalf("join = %q, want quoted argument", got)
+	}
+	// Quotes and backslashes inside a quoted argument are escaped too.
+	if got := join([]string{"ip", `a"b`, `c\d`}); got !=
+		`ip "a\"b" "c\\d"` {
+		t.Fatalf("join = %q, want quoted arguments with escaped quote and backslash", got)
+	}
+}
+
 // -------------------------------------------------------------- file handling
 
 func newStore(t *testing.T) (*Store, *exec.FakeRunner, string) {
@@ -270,6 +288,50 @@ func TestWriteAndRemoveAPanelOwnedFile(t *testing.T) {
 	}
 }
 
+// TestWriteCleansUpItsTemporaryFileWhenInstallingFails covers CR-010: the
+// destination is only ever replaced by a rename of a fully written sibling, and
+// a failed install must leave neither a half-written unit nor a temporary file.
+func TestWriteCleansUpItsTemporaryFileWhenInstallingFails(t *testing.T) {
+	store, _, _ := newStore(t)
+	ctx := context.Background()
+	path := store.UnitPath("gre-a-7")
+
+	original := OwnershipMarker + "\n# original\n"
+	replacement := OwnershipMarker + "\n# replacement\n"
+	if _, err := store.Write(ctx, path, original, false); err != nil {
+		t.Fatalf("writing the original unit failed: %v", err)
+	}
+
+	originalRename := renameFile
+	renameFile = func(_, _ string) error { return errors.New("the rename failed") }
+	t.Cleanup(func() { renameFile = originalRename })
+
+	if _, err := store.Write(ctx, path, replacement, false); err == nil {
+		t.Fatal("a failed rename was reported as a successful write")
+	}
+	if current, err := Read(path); err != nil || current != original {
+		t.Fatalf("the failed install changed the destination: %q, %v", current, err)
+	}
+
+	entries, err := os.ReadDir(filepath.Dir(path))
+	if err != nil {
+		t.Fatalf("listing the unit directory failed: %v", err)
+	}
+	for _, entry := range entries {
+		if strings.Contains(entry.Name(), ".tmp") {
+			t.Errorf("a temporary file was left behind after a failed install: %s", entry.Name())
+		}
+	}
+
+	renameFile = originalRename
+	if _, err := store.Write(ctx, path, replacement, false); err != nil {
+		t.Fatalf("writing after the failure failed: %v", err)
+	}
+	if current, _ := Read(path); current != replacement {
+		t.Fatalf("the destination is %q, want the replacement", current)
+	}
+}
+
 // §17.3: never delete or overwrite a unit file the panel did not write, unless
 // it was explicitly taken over, and only after a backup.
 func TestForeignFileIsRefusedUnlessTakenOver(t *testing.T) {
@@ -312,6 +374,44 @@ func TestForeignFileIsRefusedUnlessTakenOver(t *testing.T) {
 	}
 }
 
+// Two takeovers in the same second must not overwrite each other's copy, and
+// the copy must keep the original's permissions rather than the unit default.
+func TestBackupsAreUniqueWithinASecondAndKeepTheOriginalMode(t *testing.T) {
+	store, _, _ := newStore(t)
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "sshd.service")
+	if err := os.WriteFile(path, []byte("original"), 0o600); err != nil {
+		t.Fatalf("seeding the original: %v", err)
+	}
+
+	first, err := store.Backup(ctx, path)
+	if err != nil || first == "" {
+		t.Fatalf("the first backup failed: %q, %v", first, err)
+	}
+	second, err := store.Backup(ctx, path)
+	if err != nil || second == "" {
+		t.Fatalf("the second backup failed: %q, %v", second, err)
+	}
+	if first == second {
+		t.Fatalf("both backups used the same name %q", first)
+	}
+	for _, backup := range []string{first, second} {
+		if saved, err := Read(backup); err != nil || saved != "original" {
+			t.Errorf("the backup %s holds %q, %v", backup, saved, err)
+		}
+	}
+
+	if runtime.GOOS != "windows" {
+		info, err := os.Stat(first)
+		if err != nil {
+			t.Fatalf("stating the backup: %v", err)
+		}
+		if got := info.Mode().Perm(); got != 0o600 {
+			t.Errorf("the backup mode is %#o, want the original's 0600", got)
+		}
+	}
+}
+
 func TestIsPanelOwned(t *testing.T) {
 	dir := t.TempDir()
 	owned := filepath.Join(dir, "owned.service")
@@ -332,6 +432,42 @@ func TestIsPanelOwned(t *testing.T) {
 	}
 	if ok, err := IsPanelOwned(filepath.Join(dir, "absent.service")); err != nil || !ok {
 		t.Fatalf("an absent file must be writable: %v, %v", ok, err)
+	}
+}
+
+// TestIsPanelOwnedRequiresTheMarkerAsTheHeaderLine covers A1B-010: the marker
+// is the single thing that says "this file is the panel's to overwrite or
+// delete", so a file that merely quotes the marker in a comment, an example or
+// a manual page body is not owned by the panel, however the marker is spelled
+// elsewhere in the file. The panel itself writes the marker as the first line
+// followed by the key=value attributes, so that is the one accepted form.
+func TestIsPanelOwnedRequiresTheMarkerAsTheHeaderLine(t *testing.T) {
+	dir := t.TempDir()
+	cases := []struct {
+		name    string
+		content string
+		want    bool
+	}{
+		{"marker first line with attributes", OwnershipMarker + " interface=gre-a-1\n[Unit]\n", true},
+		{"marker alone first line", OwnershipMarker + "\n[Unit]\n", true},
+		{"marker quoted in the body", "[Unit]\n# e.g. " + OwnershipMarker + " marks a panel file\n", false},
+		{"marker on a later line", "[Unit]\n" + OwnershipMarker + "\n", false},
+		{"marker as a prefix of another value", "# gre-panel:managed=123\n", false},
+		{"empty file", "", false},
+	}
+	for _, tc := range cases {
+		path := filepath.Join(dir, strings.ReplaceAll(tc.name, " ", "-")+".service")
+		if err := os.WriteFile(path, []byte(tc.content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		got, err := IsPanelOwned(path)
+		if err != nil {
+			t.Errorf("%s: reading failed: %v", tc.name, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("%s: IsPanelOwned = %v, want %v", tc.name, got, tc.want)
+		}
 	}
 }
 

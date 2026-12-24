@@ -171,4 +171,23 @@ describe('TunnelDetailPage', () => {
     expect(screen.getByText('Interface flags')).toBeTruthy()
     expect(screen.getByText('UNKNOWN')).toBeTruthy()
   })
+
+  it('shows the monitoring error with a retry instead of an endless skeleton', async () => {
+    vi.mocked(api.get).mockImplementation(async (path: string) => {
+      if (path === '/tunnels/3') return tunnel() as never
+      if (path === '/tunnels/3/status') throw new Error('monitor unavailable')
+      if (path.startsWith('/tunnels/3/history')) return { points: [] } as never
+      if (path.startsWith('/audit')) return { entries: [], total: 0 } as never
+      if (path.startsWith('/settings')) return { settings: {} } as never
+      if (path.startsWith('/routes')) return { routes: [], total: 0 } as never
+      if (path.startsWith('/diagnostics')) return { runs: [], total: 0 } as never
+      return {} as never
+    })
+
+    mountAt('overview')
+
+    const alert = await screen.findByRole('alert')
+    expect(alert).toHaveTextContent('monitor unavailable')
+    expect(alert).toHaveTextContent('Try again')
+  })
 })

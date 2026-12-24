@@ -45,6 +45,11 @@ type Supervisor struct {
 
 	aggregator *aggregator
 
+	// onTransition, when set, is told about every state change so a notification
+	// can be raised. It is a narrow callback wired in main; the supervisor never
+	// blocks on it, because what it calls only enqueues.
+	onTransition func(tunnelID int64, iface, from, to, reason string)
+
 	mu      sync.Mutex
 	running map[int64]*worker
 	// disabled holds the last snapshot of tunnels that are known but not
@@ -131,6 +136,15 @@ func (s *Supervisor) Hub() *Hub { return s.hub }
 
 // Store exposes the history store for the history endpoint.
 func (s *Supervisor) Store() *Store { return s.store }
+
+// SetTransitionNotifier registers the callback told about every state change.
+// It is how a notification subsystem hears about Down and recovery without the
+// supervisor depending on it.
+func (s *Supervisor) SetTransitionNotifier(fn func(tunnelID int64, iface, from, to, reason string)) {
+	s.mu.Lock()
+	s.onTransition = fn
+	s.mu.Unlock()
+}
 
 // Start brings the supervisor up and probes every monitor-enabled tunnel.
 func (s *Supervisor) Start(ctx context.Context) error {
@@ -333,7 +347,7 @@ func needsRestart(current, next Config) bool {
 // (§10.3).
 func (s *Supervisor) startProber(ctx context.Context, cfg Config) {
 	probeCtx, cancel := context.WithCancel(ctx)
-	p := newProber(cfg, s.dialer, s.hub, s, s.aggregator, s.peer)
+	p := newProber(cfg, s.dialer, s.hub, s, s.aggregator, s.peer, s.log)
 	w := &worker{prober: p, cancel: cancel, done: make(chan struct{}), wake: make(chan struct{}, 1)}
 
 	s.mu.Lock()
@@ -482,6 +496,15 @@ func (s *Supervisor) RecordTransition(ctx context.Context, cfg Config, t Transit
 	s.log.Info("tunnel monitoring state changed",
 		"tunnel_id", cfg.TunnelID, "interface", cfg.InterfaceName,
 		"from", StateName(t.From), "to", StateName(t.To), "reason", t.Reason)
+
+	// Tell a notification subsystem, if one is wired. It only enqueues, so this
+	// never blocks the prober.
+	s.mu.Lock()
+	onTransition := s.onTransition
+	s.mu.Unlock()
+	if onTransition != nil {
+		onTransition(cfg.TunnelID, cfg.InterfaceName, StateName(t.From), StateName(t.To), t.Reason)
+	}
 }
 
 // Snapshot returns one tunnel's current picture.

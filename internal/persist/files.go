@@ -1,18 +1,23 @@
 package persist
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
-	"strings"
+	"runtime"
 	"time"
 
 	"github.com/drs/gre-panel/internal/audit"
 	"github.com/drs/gre-panel/internal/exec"
 	"github.com/drs/gre-panel/internal/i18n"
 )
+
+// renameFile is os.Rename, named so a test can exercise the failure path that
+// must clean up the temporary file.
+var renameFile = os.Rename
 
 // UnitFileMode is the permission mask for a generated unit file. systemd units
 // are ordinarily world-readable and carry no secrets.
@@ -84,8 +89,12 @@ func Exists(path string) bool {
 	return err == nil
 }
 
-// IsPanelOwned reports whether a file carries the ownership marker. A file that
-// does not exist counts as owned, because writing it creates it fresh.
+// IsPanelOwned reports whether the file's first line is the ownership marker,
+// the one place the panel writes it. A file that merely quotes the marker
+// somewhere in its body — a comment, an example, a manual page — is not the
+// panel's, and must not be overwritten or deleted without a takeover (§17.3).
+// A file that does not exist counts as owned, because writing it creates it
+// fresh.
 //
 // It is handed no request, so a file it cannot read is reported in the
 // panel's language.
@@ -97,7 +106,16 @@ func IsPanelOwned(path string) (bool, error) {
 	if err != nil {
 		return false, i18n.Errorf(context.Background(), "reading %s: %w", path, err)
 	}
-	return strings.Contains(string(raw), OwnershipMarker), nil
+	head := raw
+	if i := bytes.IndexByte(head, '\n'); i >= 0 {
+		head = head[:i]
+	}
+	head = bytes.TrimSuffix(head, []byte("\r"))
+	// The marker may stand alone or carry the key=value attributes the
+	// renderer appends to it; anything else, including a longer value whose
+	// text merely begins with the marker, is not the panel's.
+	return bytes.Equal(head, []byte(OwnershipMarker)) ||
+		bytes.HasPrefix(head, []byte(OwnershipMarker+" ")), nil
 }
 
 // Write writes a generated file atomically, refusing to overwrite one the panel
@@ -123,24 +141,75 @@ func (s *Store) Write(ctx context.Context, path, content string, takeover bool) 
 		return backupPath, i18n.Errorf(ctx, "creating %s: %w", filepath.Dir(path), err)
 	}
 	// Write to a sibling and rename, so a crash mid-write cannot leave systemd
-	// reading half a unit file.
-	temp := path + ".tmp"
-	if err := os.WriteFile(temp, []byte(content), UnitFileMode); err != nil {
-		return backupPath, i18n.Errorf(ctx, "writing %s: %w", temp, err)
+	// reading half a unit file. The temporary name is unique, so two writers
+	// cannot overwrite each other's partial file, and the file is synced before
+	// the rename so the installed unit is whole after a power loss.
+	dir := filepath.Dir(path)
+	temp, err := os.CreateTemp(dir, filepath.Base(path)+".tmp-*")
+	if err != nil {
+		return backupPath, i18n.Errorf(ctx, "creating a temporary file beside %s: %w", path, err)
 	}
-	if err := os.Rename(temp, path); err != nil {
-		_ = os.Remove(temp)
+	tempPath := temp.Name()
+	installed := false
+	defer func() {
+		if installed {
+			return
+		}
+		_ = temp.Close()
+		_ = os.Remove(tempPath)
+	}()
+
+	if _, err := temp.WriteString(content); err != nil {
+		return backupPath, i18n.Errorf(ctx, "writing %s: %w", tempPath, err)
+	}
+	if err := temp.Chmod(UnitFileMode); err != nil {
+		return backupPath, i18n.Errorf(ctx, "setting permissions on %s: %w", tempPath, err)
+	}
+	if err := temp.Sync(); err != nil {
+		return backupPath, i18n.Errorf(ctx, "syncing %s: %w", tempPath, err)
+	}
+	if err := temp.Close(); err != nil {
+		return backupPath, i18n.Errorf(ctx, "closing %s: %w", tempPath, err)
+	}
+	if err := renameFile(tempPath, path); err != nil {
 		return backupPath, i18n.Errorf(ctx, "installing %s: %w", path, err)
 	}
-	if err := os.Chmod(path, UnitFileMode); err != nil {
-		return backupPath, i18n.Errorf(ctx, "setting permissions on %s: %w", path, err)
+	installed = true
+	if err := syncDir(dir); err != nil {
+		return backupPath, i18n.Errorf(ctx, "syncing %s: %w", dir, err)
 	}
 	s.trace(ctx, "write "+path, nil)
 	return backupPath, nil
 }
 
+// syncDir flushes the directory entry that names the renamed file, so the
+// rename itself survives a crash. Windows has no equivalent operation; the
+// rename is atomic there without it.
+func syncDir(dir string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	d, err := os.Open(dir)
+	if err != nil {
+		return err
+	}
+	defer d.Close() //nolint:errcheck // read-only directory handle
+	return d.Sync()
+}
+
 // Backup copies a file aside before the panel takes it over (§17.3).
+//
+// The name carries the timestamp to the nanosecond and is created with O_EXCL,
+// so two takeovers in the same second cannot overwrite each other's copy. The
+// copy keeps the original's permission bits, so a private file stays private.
 func (s *Store) Backup(ctx context.Context, path string) (string, error) {
+	info, statErr := os.Stat(path)
+	if errors.Is(statErr, os.ErrNotExist) {
+		return "", nil
+	}
+	if statErr != nil {
+		return "", i18n.Errorf(ctx, "checking %s to back it up: %w", path, statErr)
+	}
 	raw, err := os.ReadFile(path)
 	if errors.Is(err, os.ErrNotExist) {
 		return "", nil
@@ -152,10 +221,50 @@ func (s *Store) Backup(ctx context.Context, path string) (string, error) {
 	if s.Now != nil {
 		now = s.Now
 	}
-	backup := fmt.Sprintf("%s%s.%s", path, BackupSuffix, now().UTC().Format("20060102T150405Z"))
-	if err := os.WriteFile(backup, raw, UnitFileMode); err != nil {
+	stamp := now().UTC().Format("20060102T150405.000000000Z")
+	mode := info.Mode().Perm()
+
+	var backup string
+	var file *os.File
+	for attempt := 0; ; attempt++ {
+		name := stamp
+		if attempt > 0 {
+			name = fmt.Sprintf("%s-%d", stamp, attempt)
+		}
+		backup = fmt.Sprintf("%s%s.%s", path, BackupSuffix, name)
+		file, err = os.OpenFile(backup, os.O_WRONLY|os.O_CREATE|os.O_EXCL, mode)
+		if err == nil {
+			break
+		}
+		if !errors.Is(err, os.ErrExist) {
+			return "", i18n.Errorf(ctx, "writing the backup %s: %w", backup, err)
+		}
+		if attempt >= 1000 {
+			return "", i18n.Errorf(ctx, "writing the backup %s: %w", backup, err)
+		}
+	}
+
+	installed := false
+	defer func() {
+		if installed {
+			return
+		}
+		_ = file.Close()
+		_ = os.Remove(backup)
+	}()
+	if err := file.Chmod(mode); err != nil {
+		return "", i18n.Errorf(ctx, "setting permissions on the backup %s: %w", backup, err)
+	}
+	if _, err := file.Write(raw); err != nil {
 		return "", i18n.Errorf(ctx, "writing the backup %s: %w", backup, err)
 	}
+	if err := file.Sync(); err != nil {
+		return "", i18n.Errorf(ctx, "syncing the backup %s: %w", backup, err)
+	}
+	if err := file.Close(); err != nil {
+		return "", i18n.Errorf(ctx, "closing the backup %s: %w", backup, err)
+	}
+	installed = true
 	s.trace(ctx, "backup "+path+" to "+backup, nil)
 	return backup, nil
 }

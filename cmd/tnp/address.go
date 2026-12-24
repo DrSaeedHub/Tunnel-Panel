@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
-	"net/http"
+	"strconv"
 	"time"
 
 	"github.com/drs/gre-panel/internal/address"
@@ -46,7 +46,7 @@ type addressChange struct {
 //	announce      the new URL is printed before anything changes, because the
 //	              operator is about to lose the connection they are on
 //	store         the database, which is the source of truth
-//	sync the file /etc/gre-panel.env is kept in step so it does not lie; the
+//	sync the systemd environment file is kept in step so it does not lie; the
 //	              seed is refreshed with it so the panel does not read its own
 //	              change as an edit
 //	restart       systemctl, from outside the panel's cgroup
@@ -55,6 +55,10 @@ type addressChange struct {
 //	roll back     on failure, put everything back and say whether that worked
 func (a *app) setAddress(ctx context.Context, wantPort int, wantWebPath string) (*addressChange, error) {
 	env, err := readPanelEnv(a.envPath)
+	if err != nil {
+		return nil, err
+	}
+	healthClient, err := env.healthClient()
 	if err != nil {
 		return nil, err
 	}
@@ -74,8 +78,8 @@ func (a *app) setAddress(ctx context.Context, wantPort int, wantWebPath string) 
 	change := &addressChange{
 		FromPort: current.Port, FromWebPath: current.WebPath,
 		ToPort: wantPort, ToWebPath: wantWebPath,
-		PreviousURL: address.URL("http", a.publicHost(env), current.Port, current.WebPath),
-		URL:         address.URL("http", a.publicHost(env), wantPort, wantWebPath),
+		PreviousURL: address.URL(env.URLScheme(), a.publicHost(env), current.Port, current.WebPath),
+		URL:         address.URL(env.URLScheme(), a.publicHost(env), wantPort, wantWebPath),
 	}
 
 	if wantPort == current.Port && wantWebPath == current.WebPath {
@@ -126,8 +130,8 @@ func (a *app) setAddress(ctx context.Context, wantPort int, wantWebPath string) 
 	restartErr := restartService(ctx)
 	change.Restarted = restartErr == nil
 
-	healthURL := address.HealthURL("http", a.loopbackHost(env), wantPort, wantWebPath)
-	waitErr := address.WaitForHealth(ctx, http.DefaultClient, healthURL, comeBackTimeout, comeBackInterval)
+	healthURL := address.HealthURL(env.URLScheme(), a.loopbackHost(env), wantPort, wantWebPath)
+	waitErr := address.WaitForHealth(ctx, healthClient, healthURL, comeBackTimeout, comeBackInterval)
 	if restartErr == nil && waitErr == nil {
 		change.Applied = true
 		change.Detail = "The panel answered at the new address."
@@ -165,8 +169,8 @@ func (a *app) setAddress(ctx context.Context, wantPort int, wantWebPath string) 
 		return change, errRollbackFailed
 	}
 
-	oldHealth := address.HealthURL("http", a.loopbackHost(env), current.Port, current.WebPath)
-	if err := address.WaitForHealth(ctx, http.DefaultClient, oldHealth, comeBackTimeout, comeBackInterval); err != nil {
+	oldHealth := address.HealthURL(env.URLScheme(), a.loopbackHost(env), current.Port, current.WebPath)
+	if err := address.WaitForHealth(ctx, healthClient, oldHealth, comeBackTimeout, comeBackInterval); err != nil {
 		change.Detail = fmt.Sprintf("The panel did not come back at the new address (%v), and it is "+
 			"not answering at the old one either (%v). The journal says:\n%s",
 			failure, err, journalTail(ctx, 20))
@@ -183,6 +187,67 @@ func (a *app) setAddress(ctx context.Context, wantPort int, wantWebPath string) 
 	return change, errChangeRolledBack
 }
 
+func (a *app) setHTTPAccess(ctx context.Context, enabled bool) error {
+	env, err := readPanelEnv(a.envPath)
+	if err != nil {
+		return err
+	}
+	if !enabled && env.URLScheme() != "https" {
+		return fmt.Errorf("HTTP cannot be blocked until HTTPS is configured")
+	}
+	if env.HTTPEnabled == enabled {
+		a.sayf("HTTP access is already %s; nothing was changed.", pick(enabled, "allowed", "blocked"))
+		return nil
+	}
+	current, err := a.currentAddress(ctx)
+	if err != nil {
+		return err
+	}
+	healthClient, err := env.healthClient()
+	if err != nil {
+		return err
+	}
+	writeValue := func(value bool) error {
+		return config.SetEnvFileValues(a.envPath, map[string]string{
+			config.EnvHTTPEnabled: strconv.FormatBool(value),
+		})
+	}
+	if err := writeValue(enabled); err != nil {
+		return fmt.Errorf("saving HTTP access setting: %w", err)
+	}
+	if !readServiceState(ctx).Installed {
+		a.sayf("HTTP access setting stored; the panel is not managed by systemd, so restart it to apply the change.")
+		return nil
+	}
+
+	healthURL := address.HealthURL(env.URLScheme(), a.loopbackHost(env), current.Port, current.WebPath)
+	restartErr := restartService(ctx)
+	if restartErr == nil {
+		restartErr = address.WaitForHealth(ctx, healthClient, healthURL, comeBackTimeout, comeBackInterval)
+	}
+	if restartErr == nil {
+		a.sayf("HTTP access is now %s. The panel remains available at %s.", pick(enabled, "allowed", "blocked"),
+			address.URL(env.URLScheme(), a.publicHost(env), current.Port, current.WebPath))
+		return nil
+	}
+
+	a.sayf("The panel did not answer after changing HTTP access: %v", restartErr)
+	if err := writeValue(env.HTTPEnabled); err != nil {
+		return fmt.Errorf("HTTP access change failed (%v), and its previous setting could not be restored: %w",
+			restartErr, err)
+	}
+	if err := restartService(ctx); err != nil {
+		return fmt.Errorf("HTTP access change failed (%v), the previous setting was restored, but the service could not restart: %w",
+			restartErr, err)
+	}
+	if err := address.WaitForHealth(ctx, healthClient, healthURL, comeBackTimeout, comeBackInterval); err != nil {
+		return fmt.Errorf("HTTP access change failed (%v), the previous setting was restored, but the panel did not answer: %w",
+			restartErr, err)
+	}
+	return fmt.Errorf("HTTP access change failed (%v); the previous setting was restored and the panel is answering",
+		restartErr)
+}
+
 // restoreEnv puts the two keys back exactly as they were, including the case
 // where GRE_PANEL_WEB_PATH was not in the file at all.
 func restoreEnv(env *panelEnv, port, webPath string, hadWebPath bool) {
@@ -197,13 +262,12 @@ func restoreEnv(env *panelEnv, port, webPath string, hadWebPath bool) {
 	env.file.Set(config.EnvWebPath, "")
 }
 
-// syncEnvFile keeps /etc/gre-panel.env saying what is actually in effect.
+// syncEnvFile keeps the systemd environment file saying what is actually in effect.
 //
-// The panel cannot do this — /etc is read-only under its unit — so a change
-// made in the browser leaves the file behind and the panel reports the
-// disagreement instead. The CLI is not sandboxed, so when it is the one making
-// the change it keeps the two in step, and refreshes the stored seed to match
-// so the next start does not read the file it just wrote as an operator edit.
+// Browser address changes are stored in the database; the environment file
+// remains the startup seed and is deliberately not rewritten as an override.
+// The CLI, when asked to change the address, keeps its seed in step with the
+// database so the next start does not read its own change as an operator edit.
 func (a *app) syncEnvFile(env *panelEnv, database dbHandle, ctx context.Context,
 	port int, webPath string, seed address.Seed) error {
 

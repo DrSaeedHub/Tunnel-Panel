@@ -2,7 +2,6 @@ package api
 
 import (
 	"encoding/json"
-	"os"
 	"path/filepath"
 	"regexp"
 	"testing"
@@ -15,12 +14,8 @@ import (
 // is on screen, it accepts input, and nothing looks wrong. The tunnel form
 // rendered all eight monitoring overrides and sent none of them.
 func TestTheFormSendsEveryMonitoringOverrideItRenders(t *testing.T) {
-	source, err := os.ReadFile(filepath.Join("..", "..", "web", "_app", "src",
-		"components", "tunnels", "TunnelFormDialog.tsx"))
-	if err != nil {
-		t.Fatalf("reading the tunnel form: %v", err)
-	}
-	form := string(source)
+	source := tunnelFormSource(t, filepath.Join("..", ".."))
+	form := source
 
 	rendered := regexp.MustCompile(`value=\{form\.(monitor_[a-z_]+)\}`)
 	found := map[string]bool{}

@@ -7,7 +7,7 @@
 # The frontend is built first, so the bundle embedded in the binary is always
 # the one in the working tree rather than whatever was there last time.
 #
-#   scripts/build-release.sh [--version v0.1.0] [--output dist/release]
+#   scripts/build-release.sh [--version v0.2.19] [--output dist/release]
 #                            [--arch amd64,arm64] [--skip-frontend]
 #
 set -euo pipefail
@@ -55,7 +55,7 @@ fi
 # arrived over scp — has no .git at all. Without these, such a build stamps
 # itself "unknown" and the panel can no longer say which commit it is running,
 # which is the one thing the version banner exists for.
-COMMIT="${GRE_PANEL_BUILD_COMMIT:-$(git rev-parse --short HEAD 2>/dev/null || echo unknown)}"
+COMMIT="${GRE_PANEL_BUILD_COMMIT:-$(git rev-parse HEAD 2>/dev/null || echo unknown)}"
 # Reproducible where the tree is: the commit's own date rather than "now", so
 # rebuilding the same commit twice produces the same binary.
 BUILD_DATE="${GRE_PANEL_BUILD_DATE:-$(git show -s --format=%cI HEAD 2>/dev/null || date -u +%Y-%m-%dT%H:%M:%SZ)}"

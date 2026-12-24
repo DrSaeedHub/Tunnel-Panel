@@ -1,10 +1,8 @@
 package db
 
-// SchemaVersion is the structural version of the schema. Every table is created
-// with CREATE TABLE IF NOT EXISTS and every index is guarded, so ordinary
-// additive changes need no migration at all. This number exists for the changes
-// that cannot be expressed idempotently (§6) and is recorded in SchemaVersion.
-const SchemaVersion = 1
+// SchemaVersion is the structural version of the schema. It is advanced when a
+// new table or column becomes part of the supported backup contract.
+const SchemaVersion = 2
 
 // entityDDL is every entity table and its indexes. Lookup tables are generated
 // from model.LookupTables() in seed.go rather than repeated here, so a new
@@ -86,6 +84,15 @@ var entityDDL = []string{
 		EncapLimit   INTEGER,
 		TrafficClass TEXT,
 		FlowLabel    TEXT,
+
+		ErspanVersion    INTEGER,
+		ErspanIndex      INTEGER,
+		ErspanDirection  TEXT,
+		ErspanHardwareID INTEGER,
+
+		BareUDPPort      INTEGER,
+		BareUDPSrcPort   INTEGER,
+		BareUDPEtherType TEXT,
 
 		AddressPoolID   INTEGER,
 		IsEnabled       INTEGER NOT NULL DEFAULT 1,
@@ -595,4 +602,23 @@ var entityDDL = []string{
 		ON BackupGrant (ExpiresDate)`,
 	`CREATE INDEX IF NOT EXISTS IX_AuditLog_User
 		ON AuditLog (UserID, CreatedDate)`,
+
+	// AuthSession is one refresh-token family: the generation that may be
+	// exchanged next and the family's absolute expiry. The rows exist so a
+	// restart does not forget which tokens were already used — in memory
+	// alone, a token rotated out before the restart would be accepted again
+	// afterwards, and the reuse detection that ends a stolen family would
+	// evaporate with the process (A3-012).
+	//
+	// Generation -1 is the tombstone a reuse detection or a sign-out leaves
+	// behind: no issued token carries it, so every later presentation is
+	// refused until the row expires. A stale row is removed when its family
+	// is next presented; a family that is never presented again costs one
+	// small row until it is.
+	`CREATE TABLE IF NOT EXISTS AuthSession (
+		SessionID   TEXT    PRIMARY KEY,
+		Generation  INTEGER NOT NULL,
+		ExpiresDate TEXT    NOT NULL,
+		UpdatedDate TEXT    NOT NULL
+	)`,
 }

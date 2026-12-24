@@ -4,6 +4,7 @@ import (
 	"github.com/drs/gre-panel/internal/persist"
 	"github.com/drs/gre-panel/internal/update"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"sort"
@@ -29,6 +30,30 @@ func readScript(t *testing.T, name string) string {
 		t.Fatalf("reading %s: %v", name, err)
 	}
 	return strings.ReplaceAll(string(body), "\r\n", "\n")
+}
+
+func TestDocumentedScriptsAreExecutable(t *testing.T) {
+	for _, path := range []string{
+		"scripts/build-release.sh",
+		"scripts/check-deployed.sh",
+		"scripts/check-static.sh",
+		"scripts/deploy.sh",
+		"scripts/install-hooks.sh",
+		"scripts/install.sh",
+		"scripts/offline/build_bundle.sh",
+		"scripts/offline/install_offline.sh",
+		"scripts/offline/validate_bundle.sh",
+		"scripts/test-go.sh",
+	} {
+		info, err := os.Stat(filepath.Join("..", path))
+		if err != nil {
+			t.Errorf("stat %s: %v", path, err)
+			continue
+		}
+		if info.Mode().Perm()&0o111 == 0 {
+			t.Errorf("%s is not executable, so its documented direct invocation fails", path)
+		}
+	}
 }
 
 // TestTheDocumentedExitCodesAreTheOnesTheInstallerCanProduce holds the two
@@ -162,6 +187,22 @@ func TestTheReleaseBuildAcceptsAStampFromTheEnvironment(t *testing.T) {
 	}
 }
 
+func TestDeployedCheckSelectsPublishedChecksumsByRemoteArchitecture(t *testing.T) {
+	script := readScript(t, "check-deployed.sh")
+	for _, fragment := range []string{
+		`read -r arch got_panel got_cli version commit`,
+		`dpkg --print-architecture 2>/dev/null || uname -m`,
+		`x86_64|amd64) arch=amd64`,
+		`aarch64|arm64) arch=arm64`,
+		`gre-panel-linux-$arch`,
+		`tnp-linux-$arch`,
+	} {
+		if !strings.Contains(script, fragment) {
+			t.Errorf("deployed check does not select release artefacts by remote architecture (missing %q)", fragment)
+		}
+	}
+}
+
 // TestTheStaticCheckIsActuallyInvoked pins finding 11 at the integration point:
 // check-static.sh classifies correctly (see check_static_test.go), but only if
 // the release build still calls it.
@@ -285,6 +326,14 @@ func TestPurgeRemovesTheUnitsThePanelActuallyWrites(t *testing.T) {
 	if declared[1] != persist.OwnershipMarker {
 		t.Errorf("the installer looks for %q but the panel writes %q; a purge would match nothing",
 			declared[1], persist.OwnershipMarker)
+	}
+}
+
+func TestInstallerRejectsPurgeFlagsOutsideUninstallMode(t *testing.T) {
+	script := readScript(t, "install.sh")
+	if !strings.Contains(script, `if (( UPGRADE_REQUESTED && UNINSTALL_REQUESTED )); then`) ||
+		!strings.Contains(script, `if (( (PURGE_TUNNELS || PURGE_DATA || REMOVE_CLI) && !UNINSTALL_REQUESTED )); then`) {
+		t.Error("the installer can silently ignore conflicting install, upgrade, or purge options")
 	}
 }
 
@@ -422,6 +471,23 @@ func TestTheInstallerAcceptsAnEmptyWebPath(t *testing.T) {
 	}
 	if !strings.Contains(script, "base_path()") {
 		t.Error("there is no single place that knows an empty web path renders as /")
+	}
+}
+
+func TestTheInstallerPersistsTLSFilesAndUsesHTTPS(t *testing.T) {
+	script := readScript(t, "install.sh")
+	for _, required := range []string{
+		"--tls-cert-file", "--tls-key-file",
+		`GRE_PANEL_TLS_CERT_FILE=$(systemd_env_quote "$TLS_CERT_FILE")`,
+		`GRE_PANEL_TLS_KEY_FILE=$(systemd_env_quote "$TLS_KEY_FILE")`,
+		"PANEL_SCHEME=\"https\"",
+		"HEALTH_URL=\"$PANEL_SCHEME://",
+		"SETUP_URL=\"$PANEL_SCHEME://",
+		"PANEL_URL=\"$PANEL_SCHEME://",
+	} {
+		if !strings.Contains(script, required) {
+			t.Errorf("the installer does not wire %q through configuration and the HTTPS URLs", required)
+		}
 	}
 }
 
@@ -608,5 +674,115 @@ func TestThePanelChecksTheRepositoryTheInstallerInstallsFrom(t *testing.T) {
 	if !strings.Contains(script, "GRE_PANEL_RELEASE_BASE=") {
 		t.Error("the installer records no release base, so the panel cannot follow the " +
 			"installation it belongs to")
+	}
+	if !strings.Contains(script, `readonly DEFAULT_INSTALLER_URL="`+update.DefaultInstallerURL+`"`) {
+		t.Errorf("the installer's default update script does not use the pinned upstream commit: %s",
+			update.DefaultInstallerURL)
+	}
+}
+
+func TestInstallerEnforcesPasswordAndPrivateKeyPolicies(t *testing.T) {
+	script := readScript(t, "install.sh")
+	for _, required := range []string{
+		"readonly MIN_PASSWORD_LENGTH=4",
+		`[[ "$USERNAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{3,63}$ ]]`,
+		`[[ "$TLS_KEY_FILE" == /* && -f "$TLS_KEY_FILE" && -r "$TLS_KEY_FILE" ]]`,
+		`key_owner="$(stat -c '%u' -- "$TLS_KEY_FILE")"`,
+		`key_mode="$(stat -c '%a' -- "$TLS_KEY_FILE")"`,
+		`(( (8#$key_mode & 077) == 0 ))`,
+	} {
+		if !strings.Contains(script, required) {
+			t.Errorf("installer is missing the security check %q", required)
+		}
+	}
+}
+
+func TestSystemdSandboxAllowsPanelHTTPSSettingsToPersist(t *testing.T) {
+	script := readScript(t, "install.sh")
+	if !strings.Contains(script, "ProtectSystem=full") {
+		t.Fatal("the service no longer uses the expected filesystem hardening")
+	}
+	if !strings.Contains(script, "ReadWritePaths=$DATA_DIR $ENV_DIR") ||
+		!strings.Contains(script, `readonly ENV_PATH="$ENV_DIR/gre-panel.env"`) {
+		t.Error("the panel needs its dedicated writable environment directory for atomic TLS updates")
+	}
+	if !strings.Contains(script, "ProtectHome=read-only") {
+		t.Error("the service must prevent modifications to home directories while retaining dynamic TLS path support")
+	}
+	if !strings.Contains(script, "User=root") {
+		t.Error("the panel must retain the root identity needed to read operator-selected TLS files")
+	}
+}
+
+func TestInstallerMigratesTheLegacyEnvironmentFile(t *testing.T) {
+	script := readScript(t, "install.sh")
+	migrate := strings.Index(script, `install -m 0600 "$LEGACY_ENV_PATH" "$ENV_PATH"`)
+	readEnv := strings.Index(script, `if [[ -f "$ENV_PATH" ]]; then`)
+	if !strings.Contains(script, `readonly LEGACY_ENV_PATH="/etc/gre-panel.env"`) ||
+		migrate < 0 || readEnv < 0 || migrate > readEnv {
+		t.Error("existing installations must migrate the old environment file before reading settings from the new path")
+	}
+}
+
+func TestInstallerPreservesConfiguredPublicHostname(t *testing.T) {
+	script := readScript(t, "install.sh")
+	if !strings.Contains(script, `GRE_PANEL_PUBLIC_HOST) PUBLIC_HOST="$(systemd_env_unquote "$value")" ;;`) ||
+		!strings.Contains(script, `GRE_PANEL_PUBLIC_HOST=$(systemd_env_quote "$PUBLIC_HOST")`) {
+		t.Error("an upgrade must preserve the configured public hostname in the systemd environment file")
+	}
+}
+
+func TestInstallerEnvironmentQuotingPreservesArbitraryPathCharacters(t *testing.T) {
+	script := readScript(t, "install.sh")
+	start := strings.Index(script, "systemd_env_quote() {")
+	if start < 0 {
+		t.Fatal("installer environment quoting helpers are missing")
+	}
+	end := strings.Index(script[start:], "# ---------------------------------------------------------------- validation")
+	if end < 0 {
+		t.Fatal("installer environment validation marker is missing")
+	}
+	helpers := script[start : start+end]
+	path := `/root/cert dir/"quoted"\chain.pem`
+	command := helpers + `printf '%s' "$(systemd_env_unquote "$(systemd_env_quote "$1")")"`
+	out, err := exec.Command("bash", "-c", command, "installer-functions", path).CombinedOutput()
+	if err != nil {
+		t.Fatalf("round-tripping TLS path through installer helpers: %v\n%s", err, out)
+	}
+	if got := string(out); got != path {
+		t.Errorf("round-tripped path = %q, want %q", got, path)
+	}
+}
+
+func TestDeploymentScriptsUseThisFork(t *testing.T) {
+	checkDeployed := readScript(t, "check-deployed.sh")
+	if !strings.Contains(checkDeployed, update.DefaultReleaseBase) {
+		t.Error("the deployed-version check does not read releases from profazel/Tunnel-Panel")
+	}
+
+	installer := readScript(t, "install.sh")
+	if !strings.Contains(installer, update.DefaultReleaseBase) {
+		t.Error("the installer's release base does not point at profazel/Tunnel-Panel")
+	}
+	if !strings.Contains(installer, update.DefaultInstallerURL) {
+		t.Error("the installer's bootstrap URL does not point at profazel/Tunnel-Panel")
+	}
+
+	deploy := readScript(t, "deploy.sh")
+	if !strings.Contains(deploy, update.DefaultInstallerURL) {
+		t.Error("the deploy script does not fetch the installer from the live alfa branch")
+	}
+
+	bundle := readScript(t, "offline/build_bundle.sh")
+	if !strings.Contains(bundle, `"repository": "https://github.com/profazel/Tunnel-Panel"`) {
+		t.Error("the offline bundle manifest does not point at profazel/Tunnel-Panel")
+	}
+
+	readme, err := os.ReadFile(filepath.Join("..", "README.md"))
+	if err != nil {
+		t.Fatalf("reading README.md: %v", err)
+	}
+	if !strings.Contains(string(readme), update.DefaultInstallerURL) {
+		t.Error("the documented one-line installer does not point at profazel/Tunnel-Panel")
 	}
 }

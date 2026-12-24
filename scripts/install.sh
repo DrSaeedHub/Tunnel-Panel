@@ -33,7 +33,9 @@ readonly SERVICE_NAME="gre-panel"
 readonly BINARY_PATH="/usr/local/bin/gre-panel"
 readonly DATA_DIR="/var/lib/gre-panel"
 readonly UNIT_PATH="/etc/systemd/system/gre-panel.service"
-readonly ENV_PATH="/etc/gre-panel.env"
+readonly ENV_DIR="/etc/gre-panel"
+readonly ENV_PATH="$ENV_DIR/gre-panel.env"
+readonly LEGACY_ENV_PATH="/etc/gre-panel.env"
 # The management CLI, installed beside the panel. It is what an operator gets
 # when they run this script again on a host that already has it, and it is the
 # only thing on the system that can change the panel's port or reset a password
@@ -43,18 +45,16 @@ readonly CLI_PATH="/usr/local/bin/tnp"
 readonly SUPPORT_DIR="/usr/local/share/gre-panel"
 readonly CACHED_INSTALLER="$SUPPORT_DIR/install.sh"
 readonly CLI_ENV_PATH="$SUPPORT_DIR/cli.env"
-# The backend refuses anything shorter, so the installer refuses it too rather
-# than creating an account the panel will reject. Twelve is advice, said once
-# where the password is chosen and never enforced.
-readonly MIN_PASSWORD_LENGTH=1
+# Keep the installer aligned with the backend password policy.
+readonly MIN_PASSWORD_LENGTH=4
 readonly RECOMMENDED_PASSWORD_LENGTH=12
 # The marker the panel writes into every file it generates. It is what tells a
 # file the panel owns from one adopted from a previous setup, and it is the only
 # safe way for --purge-tunnels to decide what is its to remove. Kept identical
 # to persist.OwnershipMarker, which a test asserts.
 readonly PANEL_FILE_MARKER="# gre-panel:managed=1"
-readonly DEFAULT_RELEASE_BASE="https://github.com/DrSaeedHub/Tunnel-Panel/releases/download"
-readonly DEFAULT_INSTALLER_URL="https://raw.githubusercontent.com/DrSaeedHub/Tunnel-Panel/main/scripts/install.sh"
+readonly DEFAULT_RELEASE_BASE="https://github.com/profazel/Tunnel-Panel/releases/download"
+readonly DEFAULT_INSTALLER_URL="https://raw.githubusercontent.com/profazel/Tunnel-Panel/alfa/scripts/install.sh"
 
 # ---------------------------------------------------------------- arguments
 
@@ -62,6 +62,9 @@ USERNAME=""
 PASSWORD=""
 PORT=""
 WEB_PATH=""
+TLS_CERT_FILE=""
+TLS_KEY_FILE=""
+PUBLIC_HOST=""
 BIND_ADDRESS="0.0.0.0"
 LANGUAGE=""
 VERSION="latest"
@@ -70,6 +73,8 @@ NON_INTERACTIVE=0
 JSON_OUTPUT=0
 ASSUME_YES=0
 MODE="install"
+UPGRADE_REQUESTED=0
+UNINSTALL_REQUESTED=0
 PURGE_TUNNELS=0
 # Removing the database is a separate decision from removing the tunnels.
 # They used to be one flag, which meant an operator who wanted to keep their
@@ -87,6 +92,8 @@ Install the GRE tunnel panel.
   --password <str>     Its password (12+ characters recommended)
   --port <int>         Port the panel listens on
   --web-path <str>     Secret URL prefix the panel is served under
+  --tls-cert-file <p>  TLS certificate PEM file (enables HTTPS; must pair with --tls-key-file)
+  --tls-key-file <p>   TLS private key PEM file (must pair with --tls-cert-file)
   --bind <ip>          Address to bind (default 0.0.0.0)
   --language <fa|en>   Initial interface language
   --version <tag>      Release to install (default: latest)
@@ -151,6 +158,8 @@ require_present() {
 # Whether the operator named a web path at all, as opposed to leaving it out.
 # An empty one is a choice and must not be re-prompted for.
 WEB_PATH_GIVEN=0
+TLS_CERT_FILE_GIVEN=0
+TLS_KEY_FILE_GIVEN=0
 # A database left behind by a previous uninstall already knows the port, the
 # web path, the accounts, the tunnels and the rules. Asking for any of it
 # again would be asking a question we have the answer to — and worse, a new
@@ -168,6 +177,8 @@ while [[ $# -gt 0 ]]; do
     --password) require_value "$1" "${2-}"; PASSWORD="$2"; shift 2 ;;
     --port) require_value "$1" "${2-}"; PORT="$2"; shift 2 ;;
     --web-path) require_present "$1" "$#"; WEB_PATH="$2"; WEB_PATH_GIVEN=1; shift 2 ;;
+    --tls-cert-file) require_present "$1" "$#"; TLS_CERT_FILE="$2"; TLS_CERT_FILE_GIVEN=1; shift 2 ;;
+    --tls-key-file) require_present "$1" "$#"; TLS_KEY_FILE="$2"; TLS_KEY_FILE_GIVEN=1; shift 2 ;;
     --bind) require_value "$1" "${2-}"; BIND_ADDRESS="$2"; shift 2 ;;
     --language) require_value "$1" "${2-}"; LANGUAGE="$2"; shift 2 ;;
     --version) require_value "$1" "${2-}"; VERSION="$2"; shift 2 ;;
@@ -177,8 +188,8 @@ while [[ $# -gt 0 ]]; do
     --non-interactive) NON_INTERACTIVE=1; shift ;;
     --json) JSON_OUTPUT=1; shift ;;
     --yes|-y) ASSUME_YES=1; shift ;;
-    --upgrade) MODE="upgrade"; shift ;;
-    --uninstall) MODE="uninstall"; shift ;;
+    --upgrade) MODE="upgrade"; UPGRADE_REQUESTED=1; shift ;;
+    --uninstall) MODE="uninstall"; UNINSTALL_REQUESTED=1; shift ;;
     --purge-tunnels) PURGE_TUNNELS=1; shift ;;
     --purge-data) PURGE_DATA=1; shift ;;
     --remove-cli) REMOVE_CLI=1; shift ;;
@@ -187,6 +198,15 @@ while [[ $# -gt 0 ]]; do
     *) usage; fail "$EXIT_BAD_ARGUMENTS" "Unknown argument: $1" ;;
   esac
 done
+
+if (( UPGRADE_REQUESTED && UNINSTALL_REQUESTED )); then
+  usage
+  fail "$EXIT_BAD_ARGUMENTS" "--upgrade and --uninstall cannot be used together."
+fi
+if (( (PURGE_TUNNELS || PURGE_DATA || REMOVE_CLI) && !UNINSTALL_REQUESTED )); then
+  usage
+  fail "$EXIT_BAD_ARGUMENTS" "--purge-tunnels, --purge-data and --remove-cli require --uninstall."
+fi
 
 # ---------------------------------------------------------------- checks
 
@@ -296,6 +316,37 @@ source_is_remote() {
   esac
 }
 
+systemd_env_quote() {
+  local value="$1"
+  value="${value//\\/\\\\}"
+  value="${value//\"/\\\"}"
+  printf '"%s"' "$value"
+}
+
+systemd_env_unquote() {
+  local value="$1" output="" char escaped=0 i
+  if [[ ${#value} -ge 2 && "${value:0:1}" == '"' && "${value: -1}" == '"' ]]; then
+    value="${value:1:${#value}-2}"
+    for ((i = 0; i < ${#value}; i++)); do
+      char="${value:i:1}"
+      if (( escaped )); then
+        output+="$char"
+        escaped=0
+      elif [[ "$char" == '\' ]]; then
+        escaped=1
+      else
+        output+="$char"
+      fi
+    done
+    (( escaped == 0 )) || output+='\'
+    printf '%s' "$output"
+  elif [[ ${#value} -ge 2 && "${value:0:1}" == "'" && "${value: -1}" == "'" ]]; then
+    printf '%s' "${value:1:${#value}-2}"
+  else
+    printf '%s' "$value"
+  fi
+}
+
 # ---------------------------------------------------------------- validation
 #
 # Anything the operator actually supplied is checked here, before the script
@@ -304,6 +355,10 @@ source_is_remote() {
 # download failure three steps later is no help at all.
 
 validate_supplied() {
+  if [[ -n "$USERNAME" ]]; then
+    [[ "$USERNAME" =~ ^[A-Za-z0-9][A-Za-z0-9._-]{3,63}$ ]] ||
+      fail "$EXIT_BAD_ARGUMENTS" "--username must be 4-64 characters, start with a letter or digit, and contain only letters, digits, dot, underscore or hyphen."
+  fi
   if [[ -n "$PASSWORD" ]] && (( ${#PASSWORD} < MIN_PASSWORD_LENGTH )); then
     fail "$EXIT_BAD_ARGUMENTS" "--password must be at least $MIN_PASSWORD_LENGTH characters; the panel refuses anything shorter."
   fi
@@ -319,6 +374,29 @@ validate_supplied() {
   fi
   if [[ -n "$LANGUAGE" && ! "$LANGUAGE" =~ ^[a-z]{2}(-[A-Za-z0-9]{2,8})?$ ]]; then
     fail "$EXIT_BAD_ARGUMENTS" "--language must be a language tag such as en or fa."
+  fi
+  if (( TLS_CERT_FILE_GIVEN != TLS_KEY_FILE_GIVEN )); then
+    fail "$EXIT_BAD_ARGUMENTS" "--tls-cert-file and --tls-key-file must be supplied together."
+  fi
+  if [[ -n "$TLS_CERT_FILE" && -z "$TLS_KEY_FILE" || -z "$TLS_CERT_FILE" && -n "$TLS_KEY_FILE" ]]; then
+    fail "$EXIT_BAD_ARGUMENTS" "TLS certificate and key paths must both be set, or both be empty to disable HTTPS."
+  fi
+  if [[ "$TLS_CERT_FILE$TLS_KEY_FILE" == *$'\n'* || "$TLS_CERT_FILE$TLS_KEY_FILE" == *$'\r'* ]]; then
+    fail "$EXIT_BAD_ARGUMENTS" "TLS file paths must not contain newline characters."
+  fi
+  if [[ -n "$TLS_CERT_FILE" ]]; then
+    [[ "$TLS_CERT_FILE" == /* && -f "$TLS_CERT_FILE" && -r "$TLS_CERT_FILE" ]] ||
+      fail "$EXIT_BAD_ARGUMENTS" "--tls-cert-file must be a readable absolute file path."
+    [[ "$TLS_KEY_FILE" == /* && -f "$TLS_KEY_FILE" && -r "$TLS_KEY_FILE" ]] ||
+      fail "$EXIT_BAD_ARGUMENTS" "--tls-key-file must be a readable absolute file path."
+    key_owner="$(stat -c '%u' -- "$TLS_KEY_FILE")" ||
+      fail "$EXIT_BAD_ARGUMENTS" "Could not verify the TLS private key owner."
+    key_mode="$(stat -c '%a' -- "$TLS_KEY_FILE")" ||
+      fail "$EXIT_BAD_ARGUMENTS" "Could not verify the TLS private key permissions."
+    [[ "$key_owner" == "$(id -u)" ]] ||
+      fail "$EXIT_BAD_ARGUMENTS" "The TLS private key must be owned by the panel service account."
+    [[ "$key_mode" =~ ^[0-7]+$ ]] && (( (8#$key_mode & 077) == 0 )) ||
+      fail "$EXIT_BAD_ARGUMENTS" "The TLS private key must not be accessible to group or others."
   fi
 }
 validate_supplied
@@ -423,6 +501,7 @@ if [[ "$MODE" == "uninstall" ]]; then
   fi
 
   rm -f "$UNIT_PATH" "$BINARY_PATH" "$ENV_PATH"
+  rm -f "$LEGACY_ENV_PATH"
   systemctl daemon-reload
 
   # The CLI outlives the panel by default. Removing the panel and the tool that
@@ -445,6 +524,16 @@ if [[ "$MODE" == "uninstall" ]]; then
   fi
   step "The panel has been removed."
   exit "$EXIT_OK"
+fi
+
+# The panel updates TLS settings atomically by creating a temporary file and
+# renaming it over the environment file. A file-only ReadWritePaths exception
+# makes the file writable but leaves its parent directory read-only under
+# ProtectSystem=full, so the temp-file creation fails with EROFS. Give the
+# service a private, dedicated configuration directory instead.
+install -d -m 0755 "$ENV_DIR"
+if [[ ! -e "$ENV_PATH" && -f "$LEGACY_ENV_PATH" ]]; then
+  install -m 0600 "$LEGACY_ENV_PATH" "$ENV_PATH"
 fi
 
 # ---------------------------------------------------------------- gather input
@@ -530,9 +619,21 @@ if [[ $UPGRADE_EXISTING -eq 1 ]]; then
         GRE_PANEL_BIND_PORT) PORT="${PORT:-$value}" ;;
         GRE_PANEL_WEB_PATH) WEB_PATH="${WEB_PATH:-$value}" ;;
         GRE_PANEL_BIND_HOST) BIND_ADDRESS="$value" ;;
+        GRE_PANEL_PUBLIC_HOST) PUBLIC_HOST="$(systemd_env_unquote "$value")" ;;
+        GRE_PANEL_TLS_CERT_FILE)
+          if (( TLS_CERT_FILE_GIVEN == 0 )); then
+            TLS_CERT_FILE="$(systemd_env_unquote "$value")"
+          fi
+          ;;
+        GRE_PANEL_TLS_KEY_FILE)
+          if (( TLS_KEY_FILE_GIVEN == 0 )); then
+            TLS_KEY_FILE="$(systemd_env_unquote "$value")"
+          fi
+          ;;
       esac
     done < <(grep -E '^GRE_PANEL_' "$ENV_PATH" || true)
   fi
+  validate_supplied
 else
   if [[ $NON_INTERACTIVE -eq 1 ]]; then
     missing=()
@@ -759,9 +860,27 @@ GRE_PANEL_DATA_DIR=$DATA_DIR
 GRE_PANEL_BIND_HOST=$BIND_ADDRESS
 GRE_PANEL_BIND_PORT=$PORT
 GRE_PANEL_WEB_PATH=$WEB_PATH
+GRE_PANEL_TLS_CERT_FILE=$(systemd_env_quote "$TLS_CERT_FILE")
+GRE_PANEL_TLS_KEY_FILE=$(systemd_env_quote "$TLS_KEY_FILE")
+GRE_PANEL_PUBLIC_HOST=$(systemd_env_quote "$PUBLIC_HOST")
 GRE_PANEL_LANGUAGE=$LANGUAGE
 ENV
   chmod 0600 "$ENV_PATH"
+}
+
+update_tls_env_file() {
+  local temporary line
+  temporary="$(mktemp "${ENV_PATH}.tmp.XXXXXX")"
+  while IFS= read -r line || [[ -n "$line" ]]; do
+    case "$line" in
+      GRE_PANEL_TLS_CERT_FILE=*|GRE_PANEL_TLS_KEY_FILE=*) continue ;;
+    esac
+    printf '%s\n' "$line"
+  done < "$ENV_PATH" > "$temporary"
+  printf 'GRE_PANEL_TLS_CERT_FILE=%s\nGRE_PANEL_TLS_KEY_FILE=%s\n' \
+    "$(systemd_env_quote "$TLS_CERT_FILE")" "$(systemd_env_quote "$TLS_KEY_FILE")" >> "$temporary"
+  chmod 0600 "$temporary"
+  mv -f "$temporary" "$ENV_PATH"
 }
 
 # resolve_address is defined here rather than lower down because bash resolves a
@@ -834,12 +953,15 @@ fi
 if [[ $UPGRADE_EXISTING -eq 0 || ! -f "$ENV_PATH" ]]; then
   write_env_file
 fi
+if [[ $UPGRADE_EXISTING -eq 1 && ( $TLS_CERT_FILE_GIVEN -eq 1 || $TLS_KEY_FILE_GIVEN -eq 1 ) ]]; then
+  update_tls_env_file
+fi
 
 step "Installing the systemd unit"
 cat > "$UNIT_PATH" <<UNIT
 [Unit]
 Description=GRE tunnel panel
-Documentation=https://github.com/drs/gre-panel
+Documentation=https://github.com/profazel/Tunnel-Panel
 # The panel binds a port and reads the routing table at startup, so it waits
 # for the network to be configured rather than racing it.
 After=network-online.target
@@ -876,11 +998,12 @@ CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_DAC_OVE
 
 # Hardening that is safe here:
 #   NoNewPrivileges  - the panel never needs to gain privileges it did not start with
-#   ProtectHome      - it has no business in /home, /root or /run/user
 #   ProtectSystem=full - /usr, /boot AND /etc read-only. Everything the panel
 #                      writes under /etc therefore has to be named in
 #                      ReadWritePaths below; a directory that is not listed is
 #                      read-only no matter that the panel runs as root.
+#   User=root         - required to manage system tunnels and read operator-selected
+#                      TLS files from their configured paths.
 #   PrivateTmp       - its temporary files are its own
 #
 # Hardening that would BREAK tunnel management, and is deliberately absent:
@@ -893,14 +1016,14 @@ CapabilityBoundingSet=CAP_NET_ADMIN CAP_NET_RAW CAP_NET_BIND_SERVICE CAP_DAC_OVE
 #                               netlink and no raw ICMP probing
 #   CapabilityBoundingSet without CAP_NET_ADMIN - no interface can be created
 NoNewPrivileges=yes
-ProtectHome=yes
 ProtectSystem=full
+ProtectHome=read-only
 PrivateTmp=yes
 # Every path the panel writes to. /etc/sysctl.d is here because the panel owns
 # one file in it, 99-gre-panel.conf, which is how enabling IP forwarding
 # survives a reboot: without the carve-out that write fails on a read-only
 # filesystem and the forwarding switch can never be turned on from the panel.
-ReadWritePaths=$DATA_DIR /etc/systemd/system /etc/systemd/network /etc/sysctl.d /run/systemd
+ReadWritePaths=$DATA_DIR $ENV_DIR /etc/systemd/system /etc/systemd/network /etc/sysctl.d /run/systemd
 
 [Install]
 WantedBy=multi-user.target
@@ -941,15 +1064,25 @@ base_path() {
 
 
 
-HEALTH_URL="http://$HEALTH_HOST:$PORT$(base_path "$WEB_PATH")api/v1/system/health"
+PANEL_SCHEME="http"
+TLS_CURL_ARGS=()
+TLS_WGET_ARGS=()
+if [[ -n "$TLS_CERT_FILE" && -n "$TLS_KEY_FILE" ]]; then
+  PANEL_SCHEME="https"
+  # These requests go only to this host's own loopback or bind address and
+  # carry no credentials except for first-run setup on that same host.
+  TLS_CURL_ARGS+=(--insecure)
+  TLS_WGET_ARGS+=(--no-check-certificate)
+fi
+HEALTH_URL="$PANEL_SCHEME://$HEALTH_HOST:$PORT$(base_path "$WEB_PATH")api/v1/system/health"
 
 step "Waiting for the panel to answer"
 READY=0
 for _ in $(seq 1 30); do
   if [[ "$DOWNLOADER" == "curl" ]]; then
-    if curl -fsS --max-time 3 "$HEALTH_URL" >/dev/null 2>&1; then READY=1; break; fi
+    if curl "${TLS_CURL_ARGS[@]}" -fsS --max-time 3 "$HEALTH_URL" >/dev/null 2>&1; then READY=1; break; fi
   else
-    if wget -q --timeout=3 -O /dev/null "$HEALTH_URL" 2>/dev/null; then READY=1; break; fi
+    if wget "${TLS_WGET_ARGS[@]}" -q --timeout=3 -O /dev/null "$HEALTH_URL" 2>/dev/null; then READY=1; break; fi
   fi
   sleep 1
 done
@@ -964,16 +1097,16 @@ fi
 
 if [[ $UPGRADE_EXISTING -eq 0 && $REUSE_EXISTING_DATA -eq 0 && -n "$USERNAME" ]]; then
   step "Creating the operator account"
-  SETUP_URL="http://$HEALTH_HOST:$PORT$(base_path "$WEB_PATH")api/v1/auth/setup"
+  SETUP_URL="$PANEL_SCHEME://$HEALTH_HOST:$PORT$(base_path "$WEB_PATH")api/v1/auth/setup"
   SETUP_BODY="$(printf '{"username":%s,"password":%s}' \
     "$(printf '%s' "$USERNAME" | sed 's/\\/\\\\/g; s/"/\\"/g; s/^/"/; s/$/"/')" \
     "$(printf '%s' "$PASSWORD" | sed 's/\\/\\\\/g; s/"/\\"/g; s/^/"/; s/$/"/')")"
 
   if [[ "$DOWNLOADER" == "curl" ]]; then
-    SETUP_STATUS="$(curl -s -o /dev/null -w '%{http_code}' -X POST "$SETUP_URL" \
+    SETUP_STATUS="$(curl "${TLS_CURL_ARGS[@]}" -s -o /dev/null -w '%{http_code}' -X POST "$SETUP_URL" \
       -H 'Content-Type: application/json' -d "$SETUP_BODY" || true)"
   else
-    SETUP_STATUS="$(wget -q -O /dev/null --server-response --method=POST \
+    SETUP_STATUS="$(wget "${TLS_WGET_ARGS[@]}" -q -O /dev/null --server-response --method=POST \
       --header='Content-Type: application/json' --body-data="$SETUP_BODY" "$SETUP_URL" 2>&1 |
       awk '/HTTP\//{code=$2} END{print code}' || true)"
   fi
@@ -992,7 +1125,7 @@ if [[ "$PUBLIC_HOST" == "0.0.0.0" || "$PUBLIC_HOST" == "::" ]]; then
   PUBLIC_HOST="$(hostname -I 2>/dev/null | awk '{print $1}')"
   [[ -n "$PUBLIC_HOST" ]] || PUBLIC_HOST="127.0.0.1"
 fi
-PANEL_URL="http://$PUBLIC_HOST:$PORT$(base_path "$WEB_PATH")"
+PANEL_URL="$PANEL_SCHEME://$PUBLIC_HOST:$PORT$(base_path "$WEB_PATH")"
 INSTALLED_VERSION="$("$BINARY_PATH" --version 2>/dev/null | head -n1 | awk '{print $NF}')"
 CLI_VERSION=""
 [[ -x "$CLI_PATH" ]] && CLI_VERSION="$("$CLI_PATH" version 2>/dev/null | head -n1 | awk '{print $NF}')"
@@ -1008,6 +1141,7 @@ fi
 
 say ""
 step "The panel is running."
+rm -f "$LEGACY_ENV_PATH"
 say ""
 say "  URL:      $PANEL_URL"
 if [[ -z "$WEB_PATH" ]]; then
@@ -1021,14 +1155,16 @@ if [[ -x "$CLI_PATH" ]]; then
 fi
 say ""
 
-case "$BIND_ADDRESS" in
-  127.*|::1|localhost) ;;
-  *)
+if [[ "$PANEL_SCHEME" == "http" ]]; then
+  case "$BIND_ADDRESS" in
+    127.*|::1|localhost) ;;
+    *)
     warn "The panel is bound to $BIND_ADDRESS and serves plain HTTP."
     warn "Passwords and session cookies will cross the network unencrypted."
     warn "Put a TLS-terminating reverse proxy in front of it, or bind to 127.0.0.1"
     warn "and reach it through an SSH tunnel."
-    ;;
-esac
+      ;;
+  esac
+fi
 
 exit "$EXIT_OK"

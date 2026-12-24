@@ -61,7 +61,7 @@ func TestAReadFaultStopsTheProberInsteadOfHangingIt(t *testing.T) {
 	t.Parallel()
 
 	fault := errors.New("the socket broke")
-	p := newProber(probeConfig(), faultyDialer{err: fault}, nil, nil, nil, nil)
+	p := newProber(probeConfig(), faultyDialer{err: fault}, nil, nil, nil, nil, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -87,7 +87,7 @@ func TestCancellingAProberStopsEveryGoroutine(t *testing.T) {
 	dialer.OnWrite = func(c *fakeConn, id, sequence int, payload []byte) {
 		c.deliver(replyTo(id, sequence, payload), &net.IPAddr{IP: net.ParseIP("10.0.0.2")})
 	}
-	p := newProber(probeConfig(), dialer, nil, nil, nil, nil)
+	p := newProber(probeConfig(), dialer, nil, nil, nil, nil, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan error, 1)
@@ -156,7 +156,7 @@ func TestTheLoopbackDialerKeepsAProberProbing(t *testing.T) {
 	cfg.Timeout = 100 * time.Millisecond
 
 	recorder := &snapshotRecorder{}
-	p := newProber(cfg, LoopbackDialer{Latency: time.Millisecond}, recorder, nil, nil, nil)
+	p := newProber(cfg, LoopbackDialer{Latency: time.Millisecond}, recorder, nil, nil, nil, nil)
 
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
@@ -196,4 +196,60 @@ func (r *snapshotRecorder) Publish(s Snapshot) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.seen = append(r.seen, s)
+}
+
+// scriptedConn serves one pre-built packet and then reports the socket closed,
+// so a single receive pass can be exercised without timing.
+type scriptedConn struct {
+	packet []byte
+	from   net.Addr
+	served bool
+}
+
+func (c *scriptedConn) ReadFrom(b []byte) (int, net.Addr, error) {
+	if c.served {
+		return 0, nil, net.ErrClosed
+	}
+	c.served = true
+	return copy(b, c.packet), c.from, nil
+}
+
+func (c *scriptedConn) WriteTo(b []byte, addr net.Addr) (int, error) { return len(b), nil }
+func (c *scriptedConn) SetReadDeadline(time.Time) error              { return nil }
+func (c *scriptedConn) SetDontFragment(bool) error                   { return nil }
+func (c *scriptedConn) SetTTL(int) error                             { return nil }
+func (c *scriptedConn) Close() error                                 { return nil }
+
+// A reply whose echoed timestamp is a little ahead of the local clock is still
+// a reply: parsePayload allows ordinary clock skew between the two ends, so the
+// receiver must fall back to the local send time instead of counting a valid
+// answer as a loss.
+func TestAPositiveClockSkewStillCountsAsAReply(t *testing.T) {
+	t.Parallel()
+
+	cfg := probeConfig()
+	p := newProber(cfg, nil, nil, nil, nil, nil, nil)
+	p.isIPv6 = false
+
+	sentAt := time.Now()
+	p.window.Sent(7, sentAt, time.Second)
+
+	// The peer echoes the payload with its clock 900ms ahead, which is inside
+	// clockSkew: Decode accepts it, but now.Sub(reply.SentAt) is negative.
+	payload := buildPayload(cfg.TunnelID, time.Now().Add(900*time.Millisecond), MinPacketSize)
+	conn := &scriptedConn{
+		packet: replyTo(p.identifier, 7, payload),
+		from:   &net.IPAddr{IP: net.ParseIP("10.0.0.2")},
+	}
+
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	if err := p.receive(ctx, conn); err != nil {
+		t.Fatalf("receive returned %v", err)
+	}
+
+	stats := p.window.Stats(time.Now())
+	if stats.Received != 1 || stats.Lost != 0 {
+		t.Fatalf("a reply with a positive skew inside the allowance was treated as a loss: %+v", stats)
+	}
 }

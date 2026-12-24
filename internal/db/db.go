@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"sync"
 	"time"
 
 	_ "modernc.org/sqlite" // pure-Go SQLite driver, no CGO
@@ -28,6 +29,8 @@ type DB struct {
 	Write *sql.DB
 	Read  *sql.DB
 	Path  string
+
+	closeOnce sync.Once
 }
 
 // dsn builds the connection string. The pragmas of §3 are attached to the DSN
@@ -68,7 +71,7 @@ func Open(ctx context.Context, path string) (*DB, error) {
 		return nil, fmt.Errorf("connecting to database: %w", err)
 	}
 
-	read, err := sql.Open("sqlite", dsn(path, false))
+	read, err := sql.Open("sqlite", dsn(path, true))
 	if err != nil {
 		write.Close()
 		return nil, fmt.Errorf("opening database for reading: %w", err)
@@ -77,11 +80,13 @@ func Open(ctx context.Context, path string) (*DB, error) {
 	read.SetMaxIdleConns(4)
 	read.SetConnMaxLifetime(time.Hour)
 
-	d := &DB{Write: write, Read: read, Path: path}
-	if err := d.Harden(); err != nil {
-		d.Close()
-		return nil, err
+	if err := read.PingContext(ctx); err != nil {
+		read.Close()
+		write.Close()
+		return nil, fmt.Errorf("connecting to read pool: %w", err)
 	}
+
+	d := &DB{Write: write, Read: read, Path: path}
 	return d, nil
 }
 
@@ -101,19 +106,22 @@ func (d *DB) Harden() error {
 	return nil
 }
 
-// Close closes both pools, returning the first error encountered.
+// Close closes both pools, returning the first error encountered. Repeated
+// calls are safe: the pools are closed exactly once and later calls return nil.
 func (d *DB) Close() error {
 	var first error
-	if d.Read != nil {
-		if err := d.Read.Close(); err != nil {
-			first = err
+	d.closeOnce.Do(func() {
+		if d.Read != nil {
+			if err := d.Read.Close(); err != nil {
+				first = err
+			}
 		}
-	}
-	if d.Write != nil {
-		if err := d.Write.Close(); err != nil && first == nil {
-			first = err
+		if d.Write != nil {
+			if err := d.Write.Close(); err != nil && first == nil {
+				first = err
+			}
 		}
-	}
+	})
 	return first
 }
 

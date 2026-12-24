@@ -88,6 +88,69 @@ func TestARuleThatAllowsAListMatchesADeclaredSet(t *testing.T) {
 	_ = payload
 }
 
+// A rule whose shared list holds only ranges of the other family must not
+// reach the renderer naming a set the ruleset never declares.
+//
+// sourceSetOf drops ranges of the wrong family, so a list that holds only IPv6
+// ranges leaves nothing for an IPv4 rule. DesiredOf used to add the rule with
+// its SourceSet still set while omitting the (empty) set from the ruleset:
+// nft rejects the whole transaction over the undeclared @srcallowN, and the
+// iptables backend answers ErrUnsupported. One such binding took every other
+// forwarding rule down with it. The rule is left out instead of being rendered
+// as an open relay: dropping the restriction would admit every source.
+func TestARuleWhoseListHasNoRangesOfItsFamilyIsNotRendered(t *testing.T) {
+	ctx, database, repo := openRepo(t)
+	lists := sourcelist.NewRepo(database)
+
+	mci, err := lists.Create(ctx, sourcelist.Input{
+		Name:    "IPv6 only",
+		Entries: []string{"2001:db8::/32"},
+	})
+	if err != nil {
+		t.Fatalf("storing the source list failed: %v", err)
+	}
+
+	if _, err := repo.Insert(ctx, validate.RouteInput{
+		RouteRuleTitle:  "IPv4 rule over an IPv6 list",
+		RouteProtocolID: model.RouteProtocolTCP,
+		AddressFamilyID: model.AddressFamilyIPv4,
+		BindAddress:     "203.0.113.10", BindPort: 2044,
+		DestinationAddress: "198.51.100.20", DestinationPort: 2044,
+		NatModeID:     model.NatModeMasquerade,
+		IsEnabled:     true,
+		SourceListIDs: []int64{mci.SourceListID},
+	}); err != nil {
+		t.Fatalf("storing the rule failed: %v", err)
+	}
+
+	records, err := repo.List(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	desired := DesiredOf(records)
+
+	declared := map[string]bool{}
+	for _, set := range desired.SourceSets {
+		declared[set.Name] = true
+	}
+	for _, spec := range desired.Routes {
+		if spec.SourceSet != "" && !declared[spec.SourceSet] {
+			t.Errorf("rule %d matches the set %q, which the ruleset does not declare",
+				spec.RouteRuleID, spec.SourceSet)
+		}
+	}
+	// The rule must not be turned into an unrestricted relay either: no route
+	// without a source set may be emitted for it.
+	if len(desired.Routes) != 0 {
+		t.Errorf("a rule with no ranges of its family was rendered: %+v", desired.Routes)
+	}
+
+	// And the payload renders: no dangling set reference is left behind.
+	if _, err := rules.NewFake().Render(desired); err != nil {
+		t.Fatalf("rendering the desired ruleset failed: %v", err)
+	}
+}
+
 // A list a rule allows cannot be deleted out from under it: removing the
 // ranges would leave the rule matching an empty set, or worse, no set at all.
 func TestAListInUseCannotBeDeleted(t *testing.T) {

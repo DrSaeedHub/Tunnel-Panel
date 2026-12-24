@@ -93,8 +93,12 @@ type MonitorDeps struct {
 	// suppression actually changed, because rebuilding a ruleset is not free
 	// and a probe that confirms what is already true has changed nothing.
 	Reapply func(ctx context.Context) error
-	Log     *slog.Logger
-	Now     func() time.Time
+	// OnDestinationChange, when set, is told when a destination changes state so
+	// a notification can be raised. It is a narrow callback wired in main and is
+	// never blocked on: what it calls only enqueues.
+	OnDestinationChange func(ruleID int64, title, address string, port int, from, to, detail string)
+	Log                 *slog.Logger
+	Now                 func() time.Time
 }
 
 // Monitor probes the destinations of every rule that asks for it.
@@ -104,11 +108,17 @@ type Monitor struct {
 	settings MonitorSettings
 	store    SuppressionStore
 	reapply  func(ctx context.Context) error
+	onChange func(ruleID int64, title, address string, port int, from, to, detail string)
 	log      *slog.Logger
 	now      func() time.Time
 
 	mu    sync.RWMutex
 	state map[int64]*destinationState
+
+	// rules is the last read of the ruleset, trusted for rulesListTTL. It is
+	// written and read only from Sample, which runs one at a time.
+	rules   []Record
+	rulesAt time.Time
 }
 
 // destinationState is what the monitor remembers between probes.
@@ -139,7 +149,7 @@ func NewMonitor(d MonitorDeps) *Monitor {
 	}
 	return &Monitor{
 		repo: d.Repo, prober: prober, settings: d.Settings, store: d.Store,
-		reapply: d.Reapply, log: log, now: now,
+		reapply: d.Reapply, onChange: d.OnDestinationChange, log: log, now: now,
 		state: map[int64]*destinationState{},
 	}
 }
@@ -148,6 +158,19 @@ func NewMonitor(d MonitorDeps) *Monitor {
 // each destination's own interval; this only decides the resolution with which
 // those intervals are honoured.
 const monitorTick = time.Second
+
+// rulesListTTL is how long the monitor works from its last read of the
+// ruleset. Ticking every second does not oblige it to read the store every
+// second: the list only decides what is due, and a rule saved or deleted
+// meanwhile is picked up on the read that follows, which is never more than
+// this far away.
+const rulesListTTL = 5 * time.Second
+
+// maxConcurrentProbes is how many destinations may be probed at the same
+// time. A probe against a backend that has stopped listening waits out its
+// whole timeout, so uncapped, a ruleset with many dead destinations turns
+// into that many connection attempts in the same second.
+const maxConcurrentProbes = 6
 
 // Run probes until the context is cancelled.
 func (m *Monitor) Run(ctx context.Context) {
@@ -169,13 +192,13 @@ func (m *Monitor) Sample(ctx context.Context) {
 	if m.repo == nil {
 		return
 	}
-	records, err := m.repo.List(ctx)
+	now := m.now()
+	records, err := m.rulesFor(ctx, now)
 	if err != nil {
 		m.log.Debug("reading the forwarding rules for monitoring failed", "error", err)
 		return
 	}
 
-	now := m.now()
 	live := map[int64]bool{}
 	type job struct {
 		record      Record
@@ -207,19 +230,24 @@ func (m *Monitor) Sample(ctx context.Context) {
 		return
 	}
 
-	// Probes are independent and mostly waiting, so they go together. The
-	// results are folded in afterwards, in a fixed order, so two destinations
-	// answering at the same moment cannot interleave into the state map.
+	// Probes are independent and mostly waiting, so they go together -- but
+	// only maxConcurrentProbes of them, since each can hold a connection
+	// attempt open for a whole timeout. The results are folded in afterwards,
+	// in a fixed order, so two destinations answering at the same moment
+	// cannot interleave into the state map.
 	type answer struct {
 		id     int64
 		result ReachabilityResult
 	}
 	results := make([]answer, len(due))
 	var wg sync.WaitGroup
+	slots := make(chan struct{}, maxConcurrentProbes)
 	for i, item := range due {
 		wg.Add(1)
 		go func(i int, item job) {
 			defer wg.Done()
+			slots <- struct{}{}
+			defer func() { <-slots }()
 			results[i] = answer{
 				id: item.destination.RouteDestinationID,
 				result: m.prober.Probe(ctx, ReachabilityParams{
@@ -252,6 +280,32 @@ func (m *Monitor) Sample(ctx context.Context) {
 				"error", err)
 		}
 	}
+}
+
+// rulesFor returns the ruleset to work from. It rereads the store at most
+// once per TTL: the tick only decides what is due, and the rules rarely
+// change between one second and the next. A rule saved or deleted meanwhile
+// is picked up on the read that follows, at most one TTL late. A read that
+// fails leaves the previous list -- and its timestamp -- standing, so the
+// next tick tries again.
+func (m *Monitor) rulesFor(ctx context.Context, now time.Time) ([]Record, error) {
+	m.mu.Lock()
+	if m.rules != nil && now.Sub(m.rulesAt) < rulesListTTL {
+		cached := m.rules
+		m.mu.Unlock()
+		return cached, nil
+	}
+	m.mu.Unlock()
+
+	records, err := m.repo.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	m.mu.Lock()
+	m.rules = records
+	m.rulesAt = now
+	m.mu.Unlock()
+	return records, nil
 }
 
 // monitorConfig is the resolved policy for one destination: the destination's
@@ -378,6 +432,10 @@ func (m *Monitor) record(rec Record, d model.RouteDestination,
 		m.log.Info("a forwarding destination changed state",
 			"rule", rec.RouteRuleTitle, "destination", fmt.Sprintf("%s:%d", d.Address, d.Port),
 			"from", previous, "to", state.health.State, "detail", result.Detail)
+		if m.onChange != nil {
+			m.onChange(rec.RouteRuleID, rec.RouteRuleTitle, d.Address, int(d.Port),
+				previous, state.health.State, result.Detail)
+		}
 	}
 	state.health.MonitorStateID = monitorStateID(state.health.State)
 	state.failover = config.failover

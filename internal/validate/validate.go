@@ -18,14 +18,34 @@ import (
 
 // Numeric bounds of §7.3.
 const (
-	MaxTtl          = 255
-	MaxGreKey       = 4294967295
+	MaxTtl    = 255
+	MaxGreKey = 4294967295
+	// ERSPAN carries a GRE key but its header reserves only ten bits for it.
+	MaxErspanKey    = 1023
 	MaxFwMark       = 4294967295
 	MaxTunnelNumber = 65535
 	MaxQueueLength  = 1000000
+	// ERSPAN v1 carries a 20-bit session index whose accepted range starts at
+	// zero: erspan_netlink_parms and config_parse_erspan_index both take
+	// 0..0xFFFFF, with 0 as the default. v2 carries a hardware identifier
+	// whose documented range is six bits.
+	MinErspanIndex      = 0
+	MaxErspanIndex      = 1048575
+	MaxErspanHardwareID = 63
 )
 
 var tosRe = regexp.MustCompile(`^(inherit|0x[0-9a-fA-F]{1,2}|[0-9]{1,3})$`)
+
+// inheritNumberRe accepts the vocabulary of the IPv6 outer-header fields that
+// iproute2 takes as a bare word: "inherit", a decimal number, or a 0x
+// hexadecimal number. Anchoring it to the whole value is what refuses a space
+// that would split the argv and a newline that would start a new systemd
+// directive when the same argv is rendered into a unit file.
+var inheritNumberRe = regexp.MustCompile(`^(inherit|[0-9]+|0[xX][0-9a-fA-F]+)$`)
+
+// etherTypeRe accepts the hexadecimal ethertype iproute2 expects, such as
+// 0x88be or 0x0800.
+var etherTypeRe = regexp.MustCompile(`^0[xX][0-9a-fA-F]{1,4}$`)
 
 // Validator checks a tunnel request against the rules of §7.
 //
@@ -87,6 +107,7 @@ func validateStatic(ctx context.Context, in TunnelInput, partial bool) *Errors {
 	if !partial || strings.TrimSpace(in.InterfaceName) != "" {
 		validateName(ctx, in, errs)
 	}
+	validateBindDevice(ctx, in, errs)
 	validateEndpoints(ctx, in, errs, partial)
 	validateNumbers(ctx, in, errs, partial)
 	validateAddressSyntax(ctx, in, errs)
@@ -127,6 +148,19 @@ func validateName(ctx context.Context, in TunnelInput, errs *Errors) {
 			i18n.T(ctx, "%q is a device the kernel creates for itself and cannot be used for a tunnel.",
 				in.InterfaceName),
 			map[string]any{"reserved": ReservedInterfaceNames})
+	}
+}
+
+// validateBindDevice checks the optional underlay interface against the same
+// syntactic rules as a tunnel name. It is written into `dev <name>` in the ip
+// argv and into the persisted unit file, so a space, a slash or a name longer
+// than IFNAMSIZ is refused here rather than by the kernel after the fact.
+func validateBindDevice(ctx context.Context, in TunnelInput, errs *Errors) {
+	if strings.TrimSpace(in.BindDevice) == "" {
+		return
+	}
+	if message := InterfaceNameMessage(ctx, in.BindDevice); message != "" {
+		errs.Add("bind_device", CodeInvalidName, message, nil)
 	}
 }
 
@@ -249,11 +283,35 @@ func validateNumbers(ctx context.Context, in TunnelInput, errs *Errors, partial 
 		errs.Add("tos", CodeInvalidTos,
 			i18n.T(ctx, `The type of service must be "inherit" or a value such as 0x10 or 16.`), nil)
 	}
-	if in.IKey != nil && (*in.IKey < 0 || *in.IKey > MaxGreKey) {
-		errs.Add("ikey", CodeInvalidKey, i18n.T(ctx, "A GRE key must be between 0 and %d.", int64(MaxGreKey)), nil)
+	// The IPv6 outer-header fields are written into the ip argv and then into a
+	// root-owned unit file, so their whole accepted vocabulary is checked here:
+	// a space would split the command and a newline would add a directive.
+	if in.TrafficClass != "" && !inheritNumberRe.MatchString(in.TrafficClass) {
+		errs.Add("traffic_class", CodeInvalidTrafficClass,
+			i18n.T(ctx, `The traffic class must be "inherit", a number, or a hexadecimal value such `+
+				`as 0x10, with no spaces or control characters.`), nil)
 	}
-	if in.OKey != nil && (*in.OKey < 0 || *in.OKey > MaxGreKey) {
-		errs.Add("okey", CodeInvalidKey, i18n.T(ctx, "A GRE key must be between 0 and %d.", int64(MaxGreKey)), nil)
+	if in.FlowLabel != "" && !inheritNumberRe.MatchString(in.FlowLabel) {
+		errs.Add("flow_label", CodeInvalidFlowLabel,
+			i18n.T(ctx, `The flow label must be "inherit", a number, or a hexadecimal value such `+
+				`as 0x1f, with no spaces or control characters.`), nil)
+	}
+	if in.IsERSPAN() {
+		if in.IKey != nil && (*in.IKey < 0 || *in.IKey > MaxErspanKey) {
+			errs.Add("ikey", CodeInvalidKey,
+				i18n.T(ctx, "An ERSPAN key must be between 0 and %d.", int64(MaxErspanKey)), nil)
+		}
+		if in.OKey != nil && (*in.OKey < 0 || *in.OKey > MaxErspanKey) {
+			errs.Add("okey", CodeInvalidKey,
+				i18n.T(ctx, "An ERSPAN key must be between 0 and %d.", int64(MaxErspanKey)), nil)
+		}
+	} else {
+		if in.IKey != nil && (*in.IKey < 0 || *in.IKey > MaxGreKey) {
+			errs.Add("ikey", CodeInvalidKey, i18n.T(ctx, "A GRE key must be between 0 and %d.", int64(MaxGreKey)), nil)
+		}
+		if in.OKey != nil && (*in.OKey < 0 || *in.OKey > MaxGreKey) {
+			errs.Add("okey", CodeInvalidKey, i18n.T(ctx, "A GRE key must be between 0 and %d.", int64(MaxGreKey)), nil)
+		}
 	}
 	if in.FwMark != nil && (*in.FwMark < 0 || *in.FwMark > MaxFwMark) {
 		errs.Add("fwmark", CodeInvalidFwMark,
@@ -275,7 +333,102 @@ func validateNumbers(ctx context.Context, in TunnelInput, errs *Errors, partial 
 		errs.Add("encap_limit", CodeInvalidNumber,
 			i18n.T(ctx, "The encapsulation limit must be between 0 and 255."), nil)
 	}
+	validateErspan(ctx, in, errs)
+	validateBareUDP(ctx, in, errs)
 	validateMonitorOverrides(ctx, in, errs)
+	validateDfConflict(ctx, in, errs)
+}
+
+// CodeDfPairConflict refuses the one flag pair the kernel itself refuses. It
+// joins the machine-readable codes of errors.go as part of the same stable
+// API contract.
+const CodeDfPairConflict = "PMTUD_IGNORE_DF_CONFLICT"
+
+// validateDfConflict refuses a tunnel that both discovers the path MTU and
+// ignores the DF bit. With path MTU discovery enabled the kernel sets IP_DF on
+// every packet, so ipgre_netlink_parms answers -EINVAL when ignore_df is also
+// set, and systemd's netdev_tunnel_verify drops the netdev over the same pair.
+// It is checked only for the kinds whose argv or netdev the panel writes both
+// flags to: the GRE variants and ERSPAN. IPIP, SIT and BareUDP never carry
+// ignore-df at all, so there the flags are inert and stay accepted.
+func validateDfConflict(ctx context.Context, in TunnelInput, errs *Errors) {
+	if !in.IsPathMtuDiscovery || !in.IsIgnoreDf {
+		return
+	}
+	kind := in.Kind()
+	if !link.IsGREFamilyKind(kind) && !link.IsERSPANKind(kind) {
+		return
+	}
+	errs.Add("is_ignore_df", CodeDfPairConflict,
+		i18n.T(ctx, "Path MTU discovery and ignore-df cannot both be enabled: with path MTU discovery "+
+			"on, the kernel sets the DF bit on every packet and refuses a tunnel that also ignores it."), nil)
+}
+
+// validateErspan checks the ERSPAN-only fields. Each is optional on its own, but
+// when present must fall in its accepted range or vocabulary. The index and the
+// hardware identifier belong to different versions, so their bounds are applied
+// only to the version that carries them: v1 has a 20-bit index in 0..0xFFFFF,
+// v2 has a hardware identifier in 0..63. A field of the other version is
+// ignored by both iproute2 and networkd, so it is not rejected here either.
+func validateErspan(ctx context.Context, in TunnelInput, errs *Errors) {
+	version := 1
+	if in.ErspanVersion != nil {
+		version = int(*in.ErspanVersion)
+		if version < 1 || version > 2 {
+			errs.Add("erspan_version", CodeInvalidErspan,
+				i18n.T(ctx, "The ERSPAN version must be 1 or 2."), nil)
+		}
+	}
+	switch version {
+	case 2:
+		if in.ErspanHardwareID != nil &&
+			(*in.ErspanHardwareID < 0 || *in.ErspanHardwareID > MaxErspanHardwareID) {
+			errs.Add("erspan_hardware_id", CodeInvalidErspan,
+				i18n.T(ctx, "The ERSPAN hardware identifier must be between 0 and %d.",
+					int64(MaxErspanHardwareID)), nil)
+		}
+	default:
+		if in.ErspanIndex != nil &&
+			(*in.ErspanIndex < MinErspanIndex || *in.ErspanIndex > MaxErspanIndex) {
+			errs.Add("erspan_index", CodeInvalidErspan,
+				i18n.T(ctx, "The ERSPAN index must be between %d and %d.",
+					int64(MinErspanIndex), int64(MaxErspanIndex)), nil)
+		}
+	}
+	switch strings.ToLower(strings.TrimSpace(in.ErspanDirection)) {
+	case "", "ingress", "egress":
+	default:
+		errs.Add("erspan_direction", CodeInvalidErspan,
+			i18n.T(ctx, "The ERSPAN direction must be \"ingress\" or \"egress\"."), nil)
+	}
+}
+
+// validateBareUDP checks the BareUDP-only fields. iproute2 requires both a
+// destination port and an ethertype, so a BareUDP request without them cannot
+// produce a working interface and is refused here rather than at apply time.
+func validateBareUDP(ctx context.Context, in TunnelInput, errs *Errors) {
+	if in.IsBareUDP() {
+		if in.BareUDPPort == nil {
+			errs.Add("bareudp_port", CodeInvalidBareUDP,
+				i18n.T(ctx, "A BareUDP tunnel needs a destination port between 1 and 65535."), nil)
+		}
+		if strings.TrimSpace(in.BareUDPEtherType) == "" {
+			errs.Add("bareudp_ethertype", CodeInvalidBareUDP,
+				i18n.T(ctx, "A BareUDP tunnel needs an ethertype such as 0x88be."), nil)
+		}
+	}
+	if in.BareUDPPort != nil && (*in.BareUDPPort < 1 || *in.BareUDPPort > 65535) {
+		errs.Add("bareudp_port", CodeInvalidBareUDP,
+			i18n.T(ctx, "The BareUDP port must be between 1 and 65535."), nil)
+	}
+	if in.BareUDPSrcPort != nil && (*in.BareUDPSrcPort < 0 || *in.BareUDPSrcPort > 65535) {
+		errs.Add("bareudp_src_port", CodeInvalidBareUDP,
+			i18n.T(ctx, "The BareUDP source port must be between 0 and 65535."), nil)
+	}
+	if ether := strings.TrimSpace(in.BareUDPEtherType); ether != "" && !etherTypeRe.MatchString(ether) {
+		errs.Add("bareudp_ethertype", CodeInvalidBareUDP,
+			i18n.T(ctx, "The BareUDP ethertype must be a hexadecimal value such as 0x88be."), nil)
+	}
 }
 
 // validateMonitorOverrides holds a per-tunnel override to the same bounds as
@@ -287,7 +440,11 @@ func validateNumbers(ctx context.Context, in TunnelInput, errs *Errors, partial 
 // them is changed. A field the schema does not describe is left alone rather
 // than guessed at.
 func validateMonitorOverrides(ctx context.Context, in TunnelInput, errs *Errors) {
-	for _, o := range in.MonitorOverrides() {
+	validateSettingOverrides(ctx, in.MonitorOverrides(), CodeInvalidMonitorOverride, errs)
+}
+
+func validateSettingOverrides(ctx context.Context, overrides []MonitorOverride, code string, errs *Errors) {
+	for _, o := range overrides {
 		if o.Value == nil {
 			continue // null means inherit, which is always allowed
 		}
@@ -297,12 +454,12 @@ func validateMonitorOverrides(ctx context.Context, in TunnelInput, errs *Errors)
 		}
 		value := *o.Value
 		if o.Whole && value != math.Trunc(value) {
-			errs.Add(o.Field, CodeInvalidMonitorOverride, i18n.T(ctx, "This must be a whole number."), nil)
+			errs.Add(o.Field, code, i18n.T(ctx, "This must be a whole number."), nil)
 			continue
 		}
 		min, max := def.Constraints.Min, def.Constraints.Max
 		if (min != nil && value < *min) || (max != nil && value > *max) {
-			errs.Add(o.Field, CodeInvalidMonitorOverride, overrideRange(ctx, min, max), nil)
+			errs.Add(o.Field, code, overrideRange(ctx, min, max), nil)
 		}
 	}
 }
@@ -528,6 +685,12 @@ func observedSummary(l link.Link) map[string]any {
 // kernel level is (local, remote, ikey, okey), and it collides in either
 // direction.
 func (v *Validator) checkEndpointConflicts(ctx context.Context, in TunnelInput, st State, errs *Errors, result *Result) {
+	// BareUDP has no endpoints and no GRE key. The kernel identifies it by its
+	// destination port, so that is the only tuple that can collide.
+	if in.IsBareUDP() {
+		v.checkBareUDPPortConflicts(ctx, in, st, errs)
+		return
+	}
 	for _, existing := range st.Tunnels {
 		if existing.TunnelID == in.TunnelID {
 			continue
@@ -561,6 +724,50 @@ func (v *Validator) checkEndpointConflicts(ctx context.Context, in TunnelInput, 
 			map[string]any{"interface_name": l.Name, "adopt_path": v.AdoptPath})
 		return
 	}
+}
+
+// checkBareUDPPortConflicts applies §7.5 to BareUDP, whose only identity at the
+// kernel level is the destination port.
+func (v *Validator) checkBareUDPPortConflicts(ctx context.Context, in TunnelInput, st State, errs *Errors) {
+	if in.BareUDPPort == nil {
+		return
+	}
+	for _, existing := range st.Tunnels {
+		if existing.TunnelID == in.TunnelID {
+			continue
+		}
+		if existing.TunnelTypeID != model.TunnelTypeBareUDP || !samePort(in.BareUDPPort, existing.BareUDPPort) {
+			continue
+		}
+		errs.Add("bareudp_port", CodeEndpointConflict,
+			i18n.T(ctx, "The BareUDP port %d is already used by the tunnel %q.",
+				*in.BareUDPPort, existing.InterfaceName),
+			map[string]any{"tunnel_id": existing.TunnelID, "interface_name": existing.InterfaceName})
+		return
+	}
+
+	// The same check against live state, which catches a tunnel created outside
+	// the panel.
+	for _, l := range st.Links {
+		if !link.IsBareUDPKind(l.Kind) || l.Tunnel == nil || l.Name == in.InterfaceName {
+			continue
+		}
+		if l.Tunnel.BareUDPPort == nil || *l.Tunnel.BareUDPPort != int(*in.BareUDPPort) {
+			continue
+		}
+		errs.Add("bareudp_port", CodeEndpointConflict,
+			i18n.T(ctx, "The BareUDP port %d is already used by the interface %q on this system, "+
+				"though the panel does not manage it.", *in.BareUDPPort, l.Name),
+			map[string]any{"interface_name": l.Name, "adopt_path": v.AdoptPath})
+		return
+	}
+}
+
+func samePort(a, b *int64) bool {
+	if a == nil || b == nil {
+		return a == nil && b == nil
+	}
+	return *a == *b
 }
 
 func keyPtr(v *uint32) *int64 {

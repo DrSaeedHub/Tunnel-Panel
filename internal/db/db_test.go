@@ -78,7 +78,7 @@ func TestEveryTableAndIndexExists(t *testing.T) {
 	ctx, _, d := openTemp(t)
 
 	wantTables := []string{
-		"SchemaVersion", "AppUser", "AddressPool", "Tunnel", "TunnelAddress",
+		"SchemaVersion", "AppUser", "AuthSession", "AddressPool", "Tunnel", "TunnelAddress",
 		"MonitorSample", "MonitorEvent", "DiagnosticRun", "InterfaceTrafficCounter",
 		"AppSetting", "AuditLog",
 		"RouteRule", "RouteDestination", "RouteAllowedSource",
@@ -428,6 +428,133 @@ func TestColumnAdditionsReachAnExistingTable(t *testing.T) {
 	// Init must still be idempotent against the now-upgraded table.
 	if err := Init(ctx, d); err != nil {
 		t.Fatalf("re-running Init after the column was added returned an unexpected error: %v", err)
+	}
+}
+
+// TestErspanAndBareUDPColumnsReachAnExistingTunnelTable is the regression for
+// the upgrade that added the ERSPAN and BareUDP tunnel types. An installation
+// whose Tunnel table predates those columns must gain them on the next start,
+// or every tunnel read fails with a missing-column error and the Tunnels tab
+// returns INTERNAL_ERROR. The pre-migration table is the current definition
+// minus exactly those seven columns, which is what the previous release wrote.
+func TestErspanAndBareUDPColumnsReachAnExistingTunnelTable(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "panel.db")
+
+	d, err := Open(ctx, path)
+	if err != nil {
+		t.Fatalf("Open returned an unexpected error: %v", err)
+	}
+	defer d.Close()
+
+	newColumns := []string{
+		"ErspanVersion", "ErspanIndex", "ErspanDirection", "ErspanHardwareID",
+		"BareUDPPort", "BareUDPSrcPort", "BareUDPEtherType",
+	}
+	drop := map[string]bool{}
+	for _, col := range newColumns {
+		drop[col] = true
+	}
+
+	tunnelStmt := ""
+	for _, stmt := range entityDDL {
+		if strings.Contains(stmt, "CREATE TABLE IF NOT EXISTS Tunnel") {
+			tunnelStmt = stmt
+			break
+		}
+	}
+	if tunnelStmt == "" {
+		t.Fatal("the entity DDL has no Tunnel table; the test fixture cannot be built")
+	}
+	var kept []string
+	for _, line := range strings.Split(tunnelStmt, "\n") {
+		fields := strings.Fields(line)
+		if len(fields) > 0 {
+			name := strings.TrimSuffix(fields[0], ",")
+			if drop[name] {
+				continue
+			}
+		}
+		kept = append(kept, line)
+	}
+	oldStmt := strings.Join(kept, "\n")
+
+	if err := createLookupTables(ctx, d.Write); err != nil {
+		t.Fatalf("createLookupTables returned an unexpected error: %v", err)
+	}
+	// Create the previous release's Tunnel table first, then the rest of the
+	// entity schema. The Tunnel CREATE is IF NOT EXISTS, so it leaves the old
+	// definition untouched while AddressPool and friends exist for the insert.
+	if _, err := d.Write.ExecContext(ctx, oldStmt); err != nil {
+		t.Fatalf("creating the pre-migration Tunnel table failed: %v", err)
+	}
+	for _, stmt := range entityDDL {
+		if _, err := d.Write.ExecContext(ctx, stmt); err != nil {
+			t.Fatalf("applying the rest of the entity schema failed: %v", err)
+		}
+	}
+	// The Tunnel table has foreign keys into the lookup tables and AddressPool,
+	// so seed them before inserting a row or the insert fails the constraint
+	// check. These are exactly the seeds Init writes anyway.
+	if err := seedLookups(ctx, d.Write); err != nil {
+		t.Fatalf("seeding lookups returned an unexpected error: %v", err)
+	}
+	if err := seedAddressPools(ctx, d.Write); err != nil {
+		t.Fatalf("seeding address pools returned an unexpected error: %v", err)
+	}
+	for _, col := range []string{
+		"ErspanVersion", "ErspanIndex", "ErspanDirection", "ErspanHardwareID",
+		"BareUDPPort", "BareUDPSrcPort", "BareUDPEtherType",
+	} {
+		if has, err := hasColumn(ctx, d.Write, "Tunnel", col); err != nil {
+			t.Fatalf("hasColumn returned an unexpected error: %v", err)
+		} else if has {
+			t.Fatalf("the pre-migration table already has %s; the test fixture is wrong", col)
+		}
+	}
+
+	// A real tunnel row, to prove the migration does not disturb existing data.
+	now := model.NowUTC()
+	if _, err := d.Write.ExecContext(ctx, `
+		INSERT INTO Tunnel (TunnelTypeID, TunnelSideID, PersistenceTypeID, InterfaceName,
+			LocalEndpoint, RemoteEndpoint, CreatedDate, UpdatedDate)
+		VALUES (?, ?, ?, 'gre-a-0', '203.0.113.10', '198.51.100.20', ?, ?)`,
+		model.TunnelTypeGRE, model.TunnelSideA, model.PersistenceTypeSystemd, now, now); err != nil {
+		t.Fatalf("inserting a pre-migration tunnel failed: %v", err)
+	}
+
+	// Upgrading is exactly Init on the existing file.
+	if err := Init(ctx, d); err != nil {
+		t.Fatalf("Init against a pre-migration database returned an unexpected error: %v", err)
+	}
+
+	for _, col := range []string{
+		"ErspanVersion", "ErspanIndex", "ErspanDirection", "ErspanHardwareID",
+		"BareUDPPort", "BareUDPSrcPort", "BareUDPEtherType",
+	} {
+		if has, err := hasColumn(ctx, d.Write, "Tunnel", col); err != nil {
+			t.Fatalf("hasColumn returned an unexpected error: %v", err)
+		} else if !has {
+			t.Errorf("%s was not added to an existing Tunnel table", col)
+		}
+	}
+
+	// The pre-existing row survives and the new columns are NULL on it.
+	var erspanVersion sql.NullInt64
+	var bareEtherType sql.NullString
+	if err := d.Read.QueryRow(
+		`SELECT ErspanVersion, BareUDPEtherType FROM Tunnel WHERE InterfaceName = 'gre-a-0'`).
+		Scan(&erspanVersion, &bareEtherType); err != nil {
+		t.Fatalf("reading the pre-migration tunnel after upgrade failed: %v", err)
+	}
+	if erspanVersion.Valid || bareEtherType.Valid {
+		t.Errorf("new columns are set on a row that predates them: erspan=%v ethertype=%v",
+			erspanVersion, bareEtherType)
+	}
+
+	// Init must still be idempotent against the now-upgraded table.
+	if err := Init(ctx, d); err != nil {
+		t.Fatalf("re-running Init after the columns were added returned an unexpected error: %v", err)
 	}
 }
 

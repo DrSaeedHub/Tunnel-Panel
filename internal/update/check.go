@@ -21,7 +21,11 @@ import (
 // it. A test pins the three literals together, because a release base that
 // disagrees with the installer's would have the panel checking one repository
 // and installing from another.
-const DefaultReleaseBase = "https://github.com/DrSaeedHub/Tunnel-Panel/releases/download"
+const DefaultReleaseBase = "https://github.com/profazel/Tunnel-Panel/releases/download"
+
+// DefaultInstallerURL always follows the fork's live default branch, so
+// installer fixes do not wait for another binary release.
+const DefaultInstallerURL = "https://raw.githubusercontent.com/profazel/Tunnel-Panel/alfa/scripts/install.sh"
 
 // CLIEnvPath is where the installer records what it installed from. Reading it
 // is how the check follows an installation that came from a fork or a mirror
@@ -32,6 +36,11 @@ const CLIEnvPath = "/usr/local/share/gre-panel/cli.env"
 // release. GitHub serves the API and the downloads from different hosts, so
 // this cannot be derived from the release base by string surgery alone.
 const releaseAPI = "https://api.github.com/repos/%s/releases/latest"
+
+// releasesAPI lists a repository's releases, newest first. It is what the
+// rollback picker reads: the latest-release endpoint above answers one version,
+// and an operator who wants to go back to a specific one needs the list.
+const releasesAPI = "https://api.github.com/repos/%s/releases?per_page=100"
 
 // notesLimit caps how much of a release body is kept. Release notes are shown
 // in a dialog, not read from a file, and a repository is free to publish a
@@ -50,6 +59,9 @@ type Release struct {
 	URL         string `json:"url,omitempty"`
 	PublishedAt string `json:"published_at,omitempty"`
 	Notes       string `json:"notes,omitempty"`
+	// Prerelease marks a release the repository published as a pre-release, so
+	// the rollback picker can label it rather than presenting it as a normal one.
+	Prerelease bool `json:"prerelease,omitempty"`
 }
 
 // Status is the complete answer to "is there a newer panel", including the
@@ -111,13 +123,14 @@ type CheckerDeps struct {
 // sooner. Nothing here ever blocks a request on the network: a stale cache is
 // refreshed in the background and the caller is told a check is running.
 type Checker struct {
-	current  string
-	apiURL   string
-	source   string
-	client   *http.Client
-	settings Settings
-	log      *slog.Logger
-	now      func() time.Time
+	current     string
+	apiURL      string
+	releasesURL string
+	source      string
+	client      *http.Client
+	settings    Settings
+	log         *slog.Logger
+	now         func() time.Time
 
 	mu      sync.Mutex
 	latest  Release
@@ -126,6 +139,13 @@ type Checker struct {
 	// text so it is said in the language of whoever reads it.
 	lastErr  error
 	checking bool
+
+	// The release list is cached separately from the latest answer: it is read
+	// only when an operator opens the rollback picker, and it is allowed to be
+	// a little older than the single latest release the status carries.
+	relMu      sync.Mutex
+	releases   []Release
+	releasesAt time.Time
 }
 
 // NewChecker builds a checker. It resolves the repository once, at startup,
@@ -155,8 +175,10 @@ func NewChecker(d CheckerDeps) *Checker {
 	}
 
 	return &Checker{
-		current: d.CurrentVersion, apiURL: api, source: repo,
-		client: client, settings: d.Settings, log: log, now: now,
+		current: d.CurrentVersion, apiURL: api,
+		releasesURL: fmt.Sprintf(releasesAPI, repo),
+		source:      repo,
+		client:      client, settings: d.Settings, log: log, now: now,
 	}
 }
 
@@ -173,6 +195,27 @@ func installedReleaseBase() string {
 	if base == "" || isLocalReleaseBase(base) {
 		return DefaultReleaseBase
 	}
+	return NormalizeReleaseBase(base)
+}
+
+// NormalizeReleaseBase moves installations recorded against an older upstream
+// or fork to this project. Other GitHub forks and explicitly configured mirrors
+// remain untouched.
+func NormalizeReleaseBase(base string) string {
+	parsed, err := url.Parse(strings.TrimSpace(base))
+	if err != nil || !strings.EqualFold(parsed.Hostname(), "github.com") {
+		return base
+	}
+	parts := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	if len(parts) >= 2 {
+		owner, name := strings.ToLower(parts[0]), strings.ToLower(parts[1])
+		if (owner == "drs" && name == "gre-panel") ||
+			(owner == "shellgate" && name == "tunnel-panel") ||
+			(owner == "airshark" && name == "tunnel-panel") ||
+			(owner == "sageparadax" && name == "tunnel-panel") {
+			return DefaultReleaseBase
+		}
+	}
 	return base
 }
 
@@ -187,7 +230,8 @@ func isLocalReleaseBase(base string) bool {
 // an endpoint that cannot answer: a mirror serving the binaries over plain HTTP
 // still publishes its releases here.
 func repositoryOf(base string) string {
-	fallback := "DrSaeedHub/Tunnel-Panel"
+	fallback := "profazel/Tunnel-Panel"
+	base = NormalizeReleaseBase(base)
 	parsed, err := url.Parse(strings.TrimSpace(base))
 	if err != nil || parsed.Host != "github.com" {
 		return fallback
@@ -404,6 +448,86 @@ func (c *Checker) lookup(ctx context.Context) (Release, error) {
 		PublishedAt: body.PublishedAt,
 		Notes:       notes,
 	}, nil
+}
+
+// Releases returns the repository's releases, newest first, for the rollback
+// picker. It is cached for a few minutes and fetched synchronously on a miss:
+// the caller is an operator who opened the picker and is owed the list, the
+// same way the explicit "check again" is owed its answer.
+func (c *Checker) Releases(ctx context.Context) []Release {
+	c.relMu.Lock()
+	fresh := !c.releasesAt.IsZero() && c.now().Sub(c.releasesAt) < 10*time.Minute
+	cached := c.releases
+	c.relMu.Unlock()
+	if fresh {
+		return cached
+	}
+
+	list, err := c.fetchReleases(ctx)
+	if err != nil {
+		// A panel with no outbound access reaches this every time; the picker
+		// shows an empty list rather than an error, and the status already
+		// carries why the host could not be reached.
+		c.log.Debug("listing panel releases failed", "error", err, "source", c.source)
+		return cached
+	}
+
+	c.relMu.Lock()
+	c.releases = list
+	c.releasesAt = c.now()
+	c.relMu.Unlock()
+	return list
+}
+
+// fetchReleases performs one list lookup. Drafts are skipped; a repository is
+// free to keep drafts out of the public list, and the panel should not offer
+// one as a rollback target.
+func (c *Checker) fetchReleases(ctx context.Context) ([]Release, error) {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, c.releasesURL, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Accept", "application/vnd.github+json")
+	req.Header.Set("User-Agent", "gre-panel/"+c.current)
+
+	resp, err := c.client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close() //nolint:errcheck // read-only
+
+	if resp.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("release host answered HTTP %d", resp.StatusCode)
+	}
+
+	var body []githubRelease
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&body); err != nil {
+		return nil, err
+	}
+
+	out := make([]Release, 0, len(body))
+	for _, r := range body {
+		if r.Draft {
+			continue
+		}
+		tag := strings.TrimSpace(r.TagName)
+		if tag == "" {
+			continue
+		}
+		notes := r.Body
+		if len(notes) > notesLimit {
+			notes = notes[:notesLimit] + "\n…"
+		}
+		out = append(out, Release{
+			Version:     tag,
+			Name:        strings.TrimSpace(r.Name),
+			URL:         r.HTMLURL,
+			PublishedAt: r.PublishedAt,
+			Notes:       notes,
+			Prerelease:  r.Prerelease,
+		})
+	}
+	return out, nil
 }
 
 // snapshot renders the current knowledge as the answer an API caller gets, in

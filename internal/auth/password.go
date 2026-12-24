@@ -16,16 +16,10 @@ import (
 	"github.com/drs/gre-panel/internal/i18n"
 )
 
-// MinPasswordLength is the hard floor. It used to be 8, then 12 before that —
-// both are good passwords and a bad requirement. A rule that refuses what
-// somebody has already chosen mostly teaches them to append "12" to it, and
-// the panel is not the right place to argue about it. RecommendedPasswordLength
-// says the recommendation once, where the password is chosen, and enforces
-// nothing.
-const MinPasswordLength = 1
+// MinPasswordLength is the hard floor for a new or changed password.
+const MinPasswordLength = 4
 
-// RecommendedPasswordLength is advice, not a rule. Nothing rejects a password
-// for being shorter than this.
+// RecommendedPasswordLength is advice shown where a password is chosen.
 const RecommendedPasswordLength = 12
 
 // MaxPasswordLength bounds the input so a very long password cannot be used to
@@ -87,9 +81,8 @@ var weakPasswords = map[string]struct{}{
 	"passwordpassword": {},
 }
 
-// ValidatePassword applies the password policy. The username is compared
-// against the password because reusing it is the most common weak choice.
-func ValidatePassword(password, username string) error {
+// ValidatePassword applies the password policy.
+func ValidatePassword(password string) error {
 	if len(password) < MinPasswordLength {
 		return ErrPasswordTooShort
 	}
@@ -113,10 +106,8 @@ func ValidatePassword(password, username string) error {
 	return nil
 }
 
-// isSingleRepeatedRune reports whether a password of two or more characters
-// is the same character over and over ("aaaaaaaa"). A single character is
-// short, not repeated, so it is not flagged here — MinPasswordLength is what
-// decides whether it is long enough.
+// isSingleRepeatedRune reports whether a password is the same character over
+// and over ("aaaaaaaa").
 func isSingleRepeatedRune(s string) bool {
 	runes := []rune(s)
 	if len(runes) < 2 {

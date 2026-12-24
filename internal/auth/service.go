@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"log/slog"
 	"regexp"
 	"strings"
 	"sync/atomic"
@@ -25,23 +26,23 @@ import (
 // -- are marked with i18n.N and said in the operator's language where they
 // become that message.
 var (
-	ErrInvalidCredentials = errors.New(i18n.N("invalid username or password"))
-	ErrAccountLocked      = errors.New("account is temporarily locked")
-	ErrRateLimited        = errors.New(i18n.N("too many login attempts"))
-	ErrAccountInactive    = errors.New(i18n.N("account is not active"))
-	ErrSetupComplete      = errors.New("setup has already been completed")
-	ErrUsernameTaken      = errors.New("username is already in use")
-	ErrUserNotFound       = errors.New("user not found")
-	ErrInvalidUsername    = errors.New(i18n.N("username must be 1-64 characters from A-Z a-z 0-9 . _ - and " +
+	ErrInvalidCredentials  = errors.New(i18n.N("invalid username or password"))
+	ErrAccountLocked       = errors.New("account is temporarily locked")
+	ErrIPBlocked           = ErrInvalidCredentials
+	ErrHoneyPotAttempt     = errors.New(i18n.N("a HoneyPot username was used"))
+	ErrLockoutStateCorrupt = errors.New(i18n.N("account lockout state is invalid"))
+	ErrRateLimited         = errors.New(i18n.N("too many login attempts"))
+	ErrAccountInactive     = errors.New(i18n.N("account is not active"))
+	ErrSetupComplete       = errors.New("setup has already been completed")
+	ErrUsernameTaken       = errors.New("username is already in use")
+	ErrUserNotFound        = errors.New("user not found")
+	ErrInvalidUsername     = errors.New(i18n.N("username must be 4-64 characters from A-Z a-z 0-9 . _ - and " +
 		"start with a letter or digit"))
 )
 
-// usernameRe allows one character upwards. The floor was three, which refused
-// "jo" and "ab" for no reason anyone could act on: a username is an identifier
-// the operator picked, not a secret, and its length protects nothing. What is
-// still enforced is the shape — it must start with a letter or digit and hold
-// only characters that survive a URL, a log line and a shell without quoting.
-var usernameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
+// usernameRe keeps names between 4 and 64 URL-safe characters, starting with
+// a letter or digit.
+var usernameRe = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{3,63}$`)
 
 // LockedError reports how long an account remains locked.
 type LockedError struct {
@@ -60,6 +61,8 @@ type Service struct {
 	settings *settings.Store
 	signer   *Signer
 	limiter  *RateLimiter
+	log      *slog.Logger
+	sessions *sessionStore
 
 	// userExists caches the "has any user been created" answer. It only ever
 	// flips false to true, so the SETUP_REQUIRED gate costs one atomic load per
@@ -69,12 +72,21 @@ type Service struct {
 
 // NewService wires the service. It probes for an existing user immediately so
 // the setup gate is correct from the first request.
-func NewService(ctx context.Context, database *db.DB, store *settings.Store, signer *Signer) (*Service, error) {
+func NewService(ctx context.Context, database *db.DB, store *settings.Store, signer *Signer, logs ...*slog.Logger) (*Service, error) {
+	var log *slog.Logger
+	if len(logs) > 0 {
+		log = logs[0]
+	}
+	if log == nil {
+		log = slog.Default()
+	}
 	s := &Service{
 		database: database,
 		settings: store,
 		signer:   signer,
 		limiter:  NewRateLimiter(),
+		log:      log,
+		sessions: newSessionStore(database),
 	}
 	if _, err := s.HasUser(ctx); err != nil {
 		return nil, err
@@ -121,6 +133,26 @@ func (s *Service) lockoutDuration() time.Duration {
 	return time.Duration(s.settings.Int("security.login_lockout_minutes")) * time.Minute
 }
 
+func (s *Service) loginIPWindow() time.Duration {
+	return time.Duration(s.settings.Int("security.login_ip_window_minutes")) * time.Minute
+}
+
+func (s *Service) loginIPBlockDuration() time.Duration {
+	return time.Duration(s.settings.Int("security.login_ip_block_minutes")) * time.Minute
+}
+
+func (s *Service) recordIPFailure(clientIP string) bool {
+	if clientIP == "" {
+		return false
+	}
+	limit := int(s.settings.Int("security.login_ip_attempt_limit"))
+	if s.limiter.RecordFailure("ip-block:"+clientIP, limit, s.loginIPWindow()) {
+		s.limiter.Block("ip-block:"+clientIP, s.loginIPBlockDuration())
+		return true
+	}
+	return false
+}
+
 // ValidateUsername applies the username policy.
 func ValidateUsername(username string) error {
 	if !usernameRe.MatchString(username) {
@@ -136,7 +168,7 @@ func (s *Service) Setup(ctx context.Context, username, password string) (*model.
 	if err := ValidateUsername(username); err != nil {
 		return nil, err
 	}
-	if err := ValidatePassword(password, username); err != nil {
+	if err := ValidatePassword(password); err != nil {
 		return nil, err
 	}
 
@@ -187,11 +219,11 @@ func (s *Service) Setup(ctx context.Context, username, password string) (*model.
 }
 
 // Authenticate verifies credentials and applies rate limiting and lockout.
-//
-// The work done is deliberately the same whether or not the username exists:
-// an unknown user still costs one argon2 verification, and the error returned
-// is identical.
 func (s *Service) Authenticate(ctx context.Context, username, password, clientIP string) (*model.AppUser, error) {
+	ipKey := "ip-block:" + clientIP
+	if clientIP != "" && s.limiter.IsBlocked(ipKey) {
+		return nil, ErrIPBlocked
+	}
 	username = strings.TrimSpace(username)
 	limit := s.loginLimit()
 
@@ -199,12 +231,26 @@ func (s *Service) Authenticate(ctx context.Context, username, password, clientIP
 	if err != nil && !errors.Is(err, ErrUserNotFound) {
 		return nil, err
 	}
+	if user == nil {
+		for _, honey := range s.settings.StringSlice("security.login_honeypot_usernames") {
+			if strings.EqualFold(username, honey) {
+				if clientIP != "" {
+					s.limiter.Block(ipKey, s.loginIPBlockDuration())
+				}
+				return nil, ErrHoneyPotAttempt
+			}
+		}
+	}
 
 	// The lockout is reported before the rate limit, because a locked account
 	// costs nothing to detect — one indexed read, no hashing — and "locked
 	// until 10:15" tells the operator something a generic throttle does not.
 	if user != nil && user.LockedUntilDate != nil {
-		if until, perr := model.ParseTime(*user.LockedUntilDate); perr == nil && until.After(time.Now()) {
+		until, perr := model.ParseTime(*user.LockedUntilDate)
+		if perr != nil {
+			s.log.Error("failed to parse LockedUntilDate", "user_id", user.UserID, "error", perr)
+			return nil, ErrLockoutStateCorrupt
+		} else if until.After(time.Now()) {
 			return nil, &LockedError{Until: until}
 		}
 	}
@@ -221,7 +267,12 @@ func (s *Service) Authenticate(ctx context.Context, username, password, clientIP
 	}
 
 	if user == nil {
-		burnPasswordTime(password)
+		// Do NOT burn password time for non-existent users — that would allow
+		// DoS via username enumeration. Return identical error to avoid
+		// distinguishing unknown user from wrong password.
+		if s.recordIPFailure(clientIP) {
+			return nil, ErrIPBlocked
+		}
 		return nil, ErrInvalidCredentials
 	}
 
@@ -237,6 +288,9 @@ func (s *Service) Authenticate(ctx context.Context, username, password, clientIP
 		if err := s.recordFailure(ctx, user, limit); err != nil {
 			return nil, err
 		}
+		if s.recordIPFailure(clientIP) {
+			return nil, ErrIPBlocked
+		}
 		return nil, ErrInvalidCredentials
 	}
 	if !user.IsActive {
@@ -247,6 +301,9 @@ func (s *Service) Authenticate(ctx context.Context, username, password, clientIP
 		return nil, err
 	}
 	s.limiter.Reset("user:" + strings.ToLower(username))
+	if clientIP != "" {
+		s.limiter.Reset(ipKey)
+	}
 	return user, nil
 }
 
@@ -254,22 +311,44 @@ func (s *Service) Authenticate(ctx context.Context, username, password, clientIP
 // reaches the configured threshold.
 func (s *Service) recordFailure(ctx context.Context, user *model.AppUser, threshold int) error {
 	now := model.NowUTC()
-	failures := user.FailedLoginCount + 1
+	tx, err := s.database.Write.BeginTx(ctx, nil)
+	if err != nil {
+		return i18n.Errorf(ctx, "beginning the failed-login transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
 
-	if threshold > 0 && failures >= threshold {
+	var failures int
+	if err := tx.QueryRowContext(ctx,
+		`UPDATE AppUser
+		   SET FailedLoginCount = CASE
+		         WHEN ? > 0 AND FailedLoginCount + 1 > ? THEN ?
+		         ELSE FailedLoginCount + 1
+		       END,
+		       UpdatedDate = ?
+		 WHERE UserID = ?
+		 RETURNING FailedLoginCount`,
+		threshold, threshold, threshold, now, user.UserID).Scan(&failures); err != nil {
+		return i18n.Errorf(ctx, "recording failed login: %w", err)
+	}
+
+	lock := threshold > 0 && failures >= threshold
+	if lock {
+		var active int
+		if err := tx.QueryRowContext(ctx,
+			`SELECT COUNT(*) FROM AppUser WHERE IsDeleted = 0 AND IsActive = 1`).Scan(&active); err != nil {
+			return i18n.Errorf(ctx, "counting active accounts: %w", err)
+		}
+		lock = active > 1
+	}
+	if lock {
 		until := model.FormatTime(time.Now().Add(s.lockoutDuration()))
-		_, err := s.database.Write.ExecContext(ctx,
+		if _, err := tx.ExecContext(ctx,
 			`UPDATE AppUser SET FailedLoginCount = 0, LockedUntilDate = ?, UpdatedDate = ?
-			 WHERE UserID = ?`, until, now, user.UserID)
-		if err != nil {
+			 WHERE UserID = ?`, until, now, user.UserID); err != nil {
 			return i18n.Errorf(ctx, "locking account: %w", err)
 		}
-		return nil
 	}
-	_, err := s.database.Write.ExecContext(ctx,
-		`UPDATE AppUser SET FailedLoginCount = ?, UpdatedDate = ? WHERE UserID = ?`,
-		failures, now, user.UserID)
-	if err != nil {
+	if err := tx.Commit(); err != nil {
 		return i18n.Errorf(ctx, "recording failed login: %w", err)
 	}
 	return nil
@@ -285,20 +364,47 @@ func (s *Service) recordSuccess(ctx context.Context, user *model.AppUser) error 
 		return i18n.Errorf(ctx, "recording successful login: %w", err)
 	}
 	user.LastLoginDate = &now
+	user.FailedLoginCount = 0
+	user.LockedUntilDate = nil
 	return nil
 }
 
-// IssueSession mints an access and a refresh token for a user.
-func (s *Service) IssueSession(user *model.AppUser) (access string, accessExpiry time.Time, refresh string, refreshExpiry time.Time, err error) {
+// IssueSession mints an access token and starts a durable refresh-token family.
+func (s *Service) IssueSession(user *model.AppUser, contexts ...context.Context) (access string, accessExpiry time.Time, refresh string, refreshExpiry time.Time, err error) {
+	ctx := context.Background()
+	if len(contexts) > 0 && contexts[0] != nil {
+		ctx = contexts[0]
+	}
+	ref, err := s.sessions.create(ctx, s.absoluteSessionTTL())
+	if err != nil {
+		return "", time.Time{}, "", time.Time{}, err
+	}
 	access, accessExpiry, err = s.signer.Issue(user.UserID, user.Username, user.TokenVersion, UseAccess, s.AccessTTL())
 	if err != nil {
 		return "", time.Time{}, "", time.Time{}, err
 	}
-	refresh, refreshExpiry, err = s.signer.Issue(user.UserID, user.Username, user.TokenVersion, UseRefresh, s.RefreshTTL())
+	refresh, refreshExpiry, err = s.signer.IssueInSession(user.UserID, user.Username, user.TokenVersion,
+		UseRefresh, s.refreshTTLWithin(ref.AbsoluteExpiry), ref)
 	if err != nil {
 		return "", time.Time{}, "", time.Time{}, err
 	}
 	return access, accessExpiry, refresh, refreshExpiry, nil
+}
+
+func (s *Service) absoluteSessionTTL() time.Duration {
+	ttl := 2 * s.RefreshTTL()
+	if ttl <= 0 {
+		ttl = 2 * time.Hour
+	}
+	return ttl
+}
+
+func (s *Service) refreshTTLWithin(absolute time.Time) time.Duration {
+	ttl := s.RefreshTTL()
+	if until := time.Until(absolute); until < ttl {
+		ttl = until
+	}
+	return ttl
 }
 
 // ResolveToken verifies a token and returns the user it belongs to, rejecting
@@ -338,7 +444,7 @@ func (s *Service) ChangePassword(ctx context.Context, userID int64, currentPassw
 	if !ok {
 		return nil, ErrInvalidCredentials
 	}
-	if err := ValidatePassword(newPassword, user.Username); err != nil {
+	if err := ValidatePassword(newPassword); err != nil {
 		return nil, err
 	}
 
@@ -372,6 +478,79 @@ func (s *Service) ChangeUsername(ctx context.Context, userID int64, username str
 		`UPDATE AppUser SET Username = ?, UpdatedDate = ? WHERE UserID = ?`,
 		username, model.NowUTC(), userID); err != nil {
 		return nil, fmt.Errorf("changing username: %w", err)
+	}
+	return s.UserByID(ctx, userID)
+}
+
+// UpdateAccount atomically applies a username change, password change, or both.
+// Password validation happens before either database update, so an invalid
+// password cannot leave only the username changed.
+func (s *Service) UpdateAccount(ctx context.Context, userID int64, currentPassword string,
+	newUsername, newPassword *string) (*model.AppUser, error) {
+	if newUsername == nil && newPassword == nil {
+		return nil, errors.New("no account change was requested")
+	}
+	user, err := s.UserByID(ctx, userID)
+	if err != nil {
+		return nil, err
+	}
+	valid, err := VerifyPassword(user.PasswordHash, currentPassword)
+	if err != nil {
+		return nil, fmt.Errorf("verifying current password: %w", err)
+	}
+	if !valid {
+		return nil, ErrInvalidCredentials
+	}
+
+	username := user.Username
+	if newUsername != nil {
+		username = strings.TrimSpace(*newUsername)
+		if err := ValidateUsername(username); err != nil {
+			return nil, err
+		}
+	}
+	var passwordHash string
+	if newPassword != nil {
+		if err := ValidatePassword(*newPassword); err != nil {
+			return nil, err
+		}
+		passwordHash, err = HashPassword(*newPassword)
+		if err != nil {
+			return nil, err
+		}
+	}
+
+	tx, err := s.database.Write.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, fmt.Errorf("beginning account update transaction: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck // no-op after commit
+
+	if newUsername != nil {
+		var existingID int64
+		err := tx.QueryRowContext(ctx,
+			`SELECT UserID FROM AppUser WHERE Username = ? AND IsDeleted = 0`, username).Scan(&existingID)
+		switch {
+		case err == nil && existingID != userID:
+			return nil, ErrUsernameTaken
+		case err != nil && !errors.Is(err, sql.ErrNoRows):
+			return nil, fmt.Errorf("checking for an existing username: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE AppUser SET Username = ?, UpdatedDate = ? WHERE UserID = ?`,
+			username, model.NowUTC(), userID); err != nil {
+			return nil, fmt.Errorf("changing username: %w", err)
+		}
+	}
+	if newPassword != nil {
+		if _, err := tx.ExecContext(ctx,
+			`UPDATE AppUser SET PasswordHash = ?, TokenVersion = TokenVersion + 1, UpdatedDate = ? WHERE UserID = ?`,
+			passwordHash, model.NowUTC(), userID); err != nil {
+			return nil, fmt.Errorf("changing password: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, fmt.Errorf("committing account update: %w", err)
 	}
 	return s.UserByID(ctx, userID)
 }

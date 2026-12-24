@@ -565,8 +565,11 @@ func (d *Diagnostics) Counters(ctx context.Context, routeRuleID int64) (CounterR
 	}
 
 	raw, err := d.backend.Counters(ctx)
-	if err != nil {
+	if err != nil && raw == nil {
 		return out, i18n.Errorf(ctx, "reading the rule's counters: %w", err)
+	}
+	if err != nil {
+		d.log.Debug("only part of the rule's counters could be read", "error", err)
 	}
 	counter := raw[routeRuleID]
 	out.RxBytesSinceBoot, out.TxBytesSinceBoot = counter.RxBytes, counter.TxBytes
@@ -954,9 +957,12 @@ func (d *Diagnostics) flowEvidence(ctx context.Context, spec rules.RouteSpec, re
 // counterEvidence reads the forward-hook counters for this rule.
 func (d *Diagnostics) counterEvidence(ctx context.Context, routeRuleID int64, result *AnalyzeResult) (rules.Counter, bool) {
 	raw, err := d.backend.Counters(ctx)
-	if err != nil {
+	if err != nil && raw == nil {
 		result.add("counters", i18n.T(ctx, "the rule's counters could not be read: %s", err.Error()), nil)
 		return rules.Counter{}, false
+	}
+	if err != nil {
+		d.log.Debug("only part of the rule's counters could be read", "error", err)
 	}
 	counter := raw[routeRuleID]
 	result.add("counters", i18n.T(ctx, "since the ruleset was last built this rule has forwarded "+

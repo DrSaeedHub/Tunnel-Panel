@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 import { ChevronDown, Cpu, HardDrive, Info, MemoryStick, Layers } from 'lucide-react'
 
@@ -283,7 +284,7 @@ function DiskRow({
   criticalPercent: number
   digits: 'latin' | 'persian'
   unitsText: (value: number) => string
-  t: (key: string, options?: Record<string, unknown>) => string
+  t: TFunction
 }) {
   const tone = utilisationTone(disk.used_percent, warnPercent, criticalPercent)
 

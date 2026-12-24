@@ -57,6 +57,17 @@ type TunnelInput struct {
 	TrafficClass string `json:"traffic_class,omitempty"`
 	FlowLabel    string `json:"flow_label,omitempty"`
 
+	// ERSPAN tunnel modes only.
+	ErspanVersion    *int64 `json:"erspan_version"`
+	ErspanIndex      *int64 `json:"erspan_index"`
+	ErspanDirection  string `json:"erspan_direction,omitempty"`
+	ErspanHardwareID *int64 `json:"erspan_hardware_id"`
+
+	// BareUDP tunnel modes only.
+	BareUDPPort      *int64 `json:"bareudp_port"`
+	BareUDPSrcPort   *int64 `json:"bareudp_src_port"`
+	BareUDPEtherType string `json:"bareudp_ethertype,omitempty"`
+
 	AddressPoolID *int64         `json:"address_pool_id"`
 	Addresses     []AddressInput `json:"addresses"`
 
@@ -121,6 +132,12 @@ func (in TunnelInput) Kind() string { return model.TunnelTypeKind(in.TunnelTypeI
 // IsIPv6 reports whether the underlay is IPv6.
 func (in TunnelInput) IsIPv6() bool { return link.IsIPv6Kind(in.Kind()) }
 
+// IsERSPAN reports whether the requested tunnel type is ERSPAN.
+func (in TunnelInput) IsERSPAN() bool { return model.IsERSPANTunnelType(in.TunnelTypeID) }
+
+// IsBareUDP reports whether the requested tunnel type is BareUDP.
+func (in TunnelInput) IsBareUDP() bool { return model.IsBareUDPTunnelType(in.TunnelTypeID) }
+
 // HasKey reports whether the tunnel carries a GRE key, which costs four bytes
 // of encapsulation overhead (§7.6).
 func (in TunnelInput) HasKey() bool { return in.IKey != nil || in.OKey != nil }
@@ -129,11 +146,13 @@ func (in TunnelInput) HasKey() bool { return in.IKey != nil || in.OKey != nil }
 // conflict detection needs (§7.5).
 type ExistingTunnel struct {
 	TunnelID       int64
+	TunnelTypeID   int64
 	InterfaceName  string
 	LocalEndpoint  string
 	RemoteEndpoint string
 	IKey           *int64
 	OKey           *int64
+	BareUDPPort    *int64
 	Addresses      []AddressInput
 }
 

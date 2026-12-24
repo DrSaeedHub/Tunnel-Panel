@@ -22,22 +22,30 @@ import (
 // Machine-readable error codes. The frontend switches on these, so they are
 // part of the API contract and must stay stable (§15).
 const (
-	CodeInvalidName        = "INVALID_INTERFACE_NAME"
-	CodeNameReserved       = "INTERFACE_NAME_RESERVED"
-	CodeNameConflict       = "TUNNEL_NAME_CONFLICT"
-	CodeInvalidEndpoint    = "INVALID_ENDPOINT"
-	CodeEndpointFamily     = "ENDPOINT_FAMILY_MISMATCH"
-	CodeEndpointsIdentical = "ENDPOINTS_IDENTICAL"
-	CodeEndpointConflict   = "TUNNEL_ENDPOINT_CONFLICT"
-	CodeInvalidMtu         = "INVALID_MTU"
-	CodeInvalidTtl         = "INVALID_TTL"
-	CodeInvalidTos         = "INVALID_TOS"
-	CodeInvalidKey         = "INVALID_GRE_KEY"
-	CodeInvalidFwMark      = "INVALID_FWMARK"
-	CodeInvalidNumber      = "INVALID_TUNNEL_NUMBER"
-	CodeInvalidQueueLength = "INVALID_QUEUE_LENGTH"
-	// CodeInvalidMonitorOverride covers a per-tunnel monitoring value outside
-	// the bounds the global setting it overrides declares.
+	CodeInvalidName         = "INVALID_INTERFACE_NAME"
+	CodeNameReserved        = "INTERFACE_NAME_RESERVED"
+	CodeNameConflict        = "TUNNEL_NAME_CONFLICT"
+	CodeInvalidEndpoint     = "INVALID_ENDPOINT"
+	CodeEndpointFamily      = "ENDPOINT_FAMILY_MISMATCH"
+	CodeEndpointsIdentical  = "ENDPOINTS_IDENTICAL"
+	CodeEndpointConflict    = "TUNNEL_ENDPOINT_CONFLICT"
+	CodeInvalidMtu          = "INVALID_MTU"
+	CodeInvalidTtl          = "INVALID_TTL"
+	CodeInvalidTos          = "INVALID_TOS"
+	CodeInvalidTrafficClass = "INVALID_TRAFFIC_CLASS"
+	CodeInvalidFlowLabel    = "INVALID_FLOW_LABEL"
+	CodeInvalidKey          = "INVALID_GRE_KEY"
+	CodeInvalidFwMark       = "INVALID_FWMARK"
+	CodeInvalidNumber       = "INVALID_TUNNEL_NUMBER"
+	CodeInvalidQueueLength  = "INVALID_QUEUE_LENGTH"
+	// CodeInvalidErspan covers an ERSPAN version, index, direction or hardware
+	// identifier outside its accepted range or vocabulary.
+	CodeInvalidErspan = "INVALID_ERSPAN"
+	// CodeInvalidBareUDP covers a BareUDP port, source port or ethertype that is
+	// malformed or out of range.
+	CodeInvalidBareUDP = "INVALID_BAREUDP"
+	// CodeInvalidMonitorOverride covers a monitoring value outside the bounds
+	// the global setting it overrides declares.
 	CodeInvalidMonitorOverride = "INVALID_MONITOR_OVERRIDE"
 	CodeInvalidAddress         = "INVALID_ADDRESS"
 	CodeInvalidPrefixLen       = "INVALID_PREFIX_LENGTH"
@@ -83,6 +91,7 @@ const (
 	CodeInvalidCidr            = "INVALID_CIDR"
 	CodeInvalidWeight          = "INVALID_WEIGHT"
 	CodeInvalidConnectionLimit = "INVALID_CONNECTION_LIMIT"
+	CodeInvalidRouteMonitor    = "INVALID_ROUTE_MONITOR"
 	CodeInterfaceNotFound      = "INTERFACE_NOT_FOUND"
 	CodeUnknownTunnel          = "UNKNOWN_TUNNEL"
 )

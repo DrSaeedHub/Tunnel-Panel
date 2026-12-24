@@ -34,7 +34,7 @@ function status(overrides: Partial<UpdateStatus> = {}): UpdateStatus {
     latest: { version: 'v0.2.0', url: 'https://example.invalid/r/v0.2.0', notes: 'Fixed things.' },
     update_available: true,
     checking: false,
-    source: 'DrSaeedHub/Tunnel-Panel',
+    source: 'AirShark/Tunnel-Panel',
     enabled: true,
     can_apply: true,
     state: { stage: 'idle' },

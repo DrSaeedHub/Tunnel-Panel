@@ -36,8 +36,12 @@ COMMIT
 *filter
 :GRE_PANEL_ACCT - [0:0]
 :GRE_PANEL_FWD - [0:0]
+:GRE_PANEL_COUNTER_OUT - [0:0]
+:GRE_PANEL_COUNTER_IN - [0:0]
 -F GRE_PANEL_ACCT
 -F GRE_PANEL_FWD
+-F GRE_PANEL_COUNTER_OUT
+-F GRE_PANEL_COUNTER_IN
 # route 1 "Web relay": tcp 203.0.113.10:2044 -> 198.51.100.20:2044 [nat masquerade]
 -A GRE_PANEL_ACCT -d 198.51.100.20/32 -p tcp --dport 2044 -m conntrack --ctorigdst 203.0.113.10/32 --ctorigdstport 2044 -m comment --comment "grep:1"
 -A GRE_PANEL_ACCT -s 198.51.100.20/32 -p tcp --sport 2044 -m conntrack --ctorigdst 203.0.113.10/32 --ctorigdstport 2044 -m comment --comment "grep:1"

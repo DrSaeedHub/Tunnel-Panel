@@ -10,6 +10,7 @@ import {
   GripVertical,
   Loader2,
   MoreHorizontal,
+  Pencil,
   Plus,
   RefreshCw,
   Search,
@@ -98,6 +99,7 @@ export default function RoutesPage() {
     queryKey: ['routes', 'list'],
     queryFn: () => api.get<RouteListResponse>('/routes'),
     staleTime: 10_000,
+    refetchInterval: 30_000,
   })
 
   // Live relay figures ride the metrics stream, which is where §5.4 puts them
@@ -127,6 +129,7 @@ export default function RoutesPage() {
     queryKey: ['forwarding'],
     queryFn: () => api.get<ForwardingResponse>('/system/forwarding'),
     staleTime: 30_000,
+    refetchInterval: 30_000,
   })
 
   const setParam = (key: string, value: string) => {
@@ -189,6 +192,14 @@ export default function RoutesPage() {
   }, [entries, search, protocolFilter, statusFilter, natFilter, tunnelFilter, sortKey, trafficById])
 
   const filtersActive = Boolean(search || protocolFilter || statusFilter || natFilter || tunnelFilter)
+  const enabledCount = entries.filter((entry) => entry.route.is_enabled).length
+  const attentionCount = entries.filter(
+    (entry) => ['impaired', 'failed', 'inconsistent'].includes(entry.health.state),
+  ).length
+  const selectedRoutes = useMemo(
+    () => entries.filter((entry) => selected.has(entry.route.route_rule_id)).map((entry) => entry.route),
+    [entries, selected],
+  )
   // Dragging rewrites the emission order of the whole list, so it is only
   // offered when the list on screen is that order in full. Reordering a
   // filtered or differently sorted view would move rules the operator cannot
@@ -225,110 +236,150 @@ export default function RoutesPage() {
     <div className="space-y-4">
       <ForwardingBanner
         forwarding={forwardingQuery.data}
-        enabledRules={entries.filter((entry) => entry.route.is_enabled).length}
+        enabledRules={enabledCount}
         onChanged={() => void forwardingQuery.refetch()}
       />
 
-      <div className="flex flex-wrap items-center gap-2">
-        <div className="relative min-w-0 flex-1 sm:max-w-xs">
-          <Search
-            className="pointer-events-none absolute top-1/2 size-4 -translate-y-1/2 text-muted-foreground [inset-inline-start:0.625rem]"
-            aria-hidden="true"
-          />
-          <Input
-            data-shortcut="search"
-            value={search}
-            onChange={(event) => setParam('q', event.target.value)}
-            placeholder={t('routes.search')}
-            aria-label={t('routes.search')}
-            className="rounded-full [padding-inline-start:2.25rem]"
-          />
-        </div>
+      <StaleWrapper stale={metrics.stream.stale}>
+        <Card>
+          <CardContent className="grid gap-3 sm:grid-cols-3">
+            <Link
+              to="/routes?status=healthy"
+              className="rounded-xl bg-surface-sunken/70 p-3 transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="block text-xs text-muted-foreground">{t('routes.workspace.healthy')}</span>
+              <span className="readout mt-1 block text-2xl">
+                {formatCount(entries.filter((entry) => entry.health.state === 'healthy').length, digits, language)}
+              </span>
+            </Link>
+            <Link
+              to="/routes?sort=status"
+              className="rounded-xl bg-surface-sunken/70 p-3 transition-colors hover:bg-muted focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              <span className="block text-xs text-muted-foreground">{t('routes.workspace.attention')}</span>
+              <span className="readout mt-1 block text-2xl">
+                {formatCount(attentionCount, digits, language)}
+              </span>
+            </Link>
+            <div className="rounded-xl bg-surface-sunken/70 p-3">
+              <span className="block text-xs text-muted-foreground">{t('routes.workspace.enabled')}</span>
+              <span className="readout mt-1 block text-2xl">
+                {formatCount(enabledCount, digits, language)}
+              </span>
+            </div>
+          </CardContent>
+        </Card>
+      </StaleWrapper>
 
-        <Select
-          value={protocolFilter}
-          onValueChange={(value) => setParam('protocol', value === 'all' ? '' : value)}
-          aria-label={t('routes.filter.protocol')}
-          className="w-auto min-w-28"
-          options={[
-            { value: 'all', label: t('routes.filter.all') },
-            ...Object.values(RouteProtocol).map((id) => ({
-              value: String(id),
-              label: t(`routes.protocol.${id}`),
-            })),
-          ]}
-        />
+      <Card>
+        <CardContent className="space-y-3">
+          <div>
+            <h2 className="text-sm font-semibold">{t('routes.workspace.title')}</h2>
+            <p className="mt-0.5 text-xs text-muted-foreground">{t('routes.workspace.hint')}</p>
+          </div>
 
-        <Select
-          value={statusFilter}
-          onValueChange={(value) => setParam('status', value === 'all' ? '' : value)}
-          aria-label={t('routes.filter.status')}
-          className="w-auto min-w-32"
-          options={[
-            { value: 'all', label: t('routes.filter.all') },
-            ...(['healthy', 'impaired', 'failed', 'inconsistent', 'pending', 'disabled'] as const).map(
-              (state) => ({ value: state, label: t(`routes.state.${state}`) }),
-            ),
-          ]}
-        />
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="relative min-w-0 flex-1 sm:max-w-xs">
+              <Search
+                className="pointer-events-none absolute top-1/2 size-4 -translate-y-1/2 text-muted-foreground [inset-inline-start:0.625rem]"
+                aria-hidden="true"
+              />
+              <Input
+                data-shortcut="search"
+                value={search}
+                onChange={(event) => setParam('q', event.target.value)}
+                placeholder={t('routes.search')}
+                aria-label={t('routes.search')}
+                className="rounded-full [padding-inline-start:2.25rem]"
+              />
+            </div>
 
-        <Select
-          value={natFilter}
-          onValueChange={(value) => setParam('nat', value === 'all' ? '' : value)}
-          aria-label={t('routes.filter.natMode')}
-          className="hidden w-auto min-w-32 sm:flex"
-          options={[
-            { value: 'all', label: t('routes.filter.all') },
-            ...Object.values(NatMode).map((id) => ({
-              value: String(id),
-              label: t(`routes.natMode.${id}`),
-            })),
-          ]}
-        />
+            <Select
+              value={protocolFilter}
+              onValueChange={(value) => setParam('protocol', value === 'all' ? '' : value)}
+              aria-label={t('routes.filter.protocol')}
+              className="w-auto min-w-28"
+              options={[
+                { value: 'all', label: t('routes.filter.all') },
+                ...Object.values(RouteProtocol).map((id) => ({
+                  value: String(id),
+                  label: t(`routes.protocol.${id}`),
+                })),
+              ]}
+            />
 
-        {tunnelsById.size ? (
-          <Select
-            value={tunnelFilter}
-            onValueChange={(value) => setParam('tunnel', value === 'all' ? '' : value)}
-            aria-label={t('routes.filter.tunnel')}
-            className="hidden w-auto min-w-32 lg:flex"
-            options={[
-              { value: 'all', label: t('routes.filter.all') },
-              { value: 'none', label: t('routes.filter.noTunnel') },
-              ...[...tunnelsById].map(([id, tunnel]) => ({
-                value: String(id),
-                label: tunnelLabel(tunnel),
-              })),
-            ]}
-          />
-        ) : null}
+            <Select
+              value={statusFilter}
+              onValueChange={(value) => setParam('status', value === 'all' ? '' : value)}
+              aria-label={t('routes.filter.status')}
+              className="w-auto min-w-32"
+              options={[
+                { value: 'all', label: t('routes.filter.all') },
+                ...(['healthy', 'impaired', 'failed', 'inconsistent', 'pending', 'disabled'] as const).map(
+                  (state) => ({ value: state, label: t(`routes.state.${state}`) }),
+                ),
+              ]}
+            />
 
-        {filtersActive ? (
-          <Button variant="ghost" size="sm" onClick={() => setParams(new URLSearchParams(), { replace: true })}>
-            {t('actions.clearFilters')}
-          </Button>
-        ) : null}
+            <Select
+              value={natFilter}
+              onValueChange={(value) => setParam('nat', value === 'all' ? '' : value)}
+              aria-label={t('routes.filter.natMode')}
+              className="w-auto min-w-32"
+              options={[
+                { value: 'all', label: t('routes.filter.all') },
+                ...Object.values(NatMode).map((id) => ({
+                  value: String(id),
+                  label: t(`routes.natMode.${id}`),
+                })),
+              ]}
+            />
 
-        <div className="ms-auto flex items-center gap-2">
-          <Button
-            variant="secondary"
-            loading={actions.bulkPending}
-            onClick={() => void actions.applyAll()}
-            title={t('routes.applyAll')}
-          >
-            <RefreshCw className="size-4" aria-hidden="true" />
-            <span className="hidden sm:inline">{t('actions.applyAll')}</span>
-          </Button>
-          <Button variant="primary" onClick={openCreate} data-shortcut="create">
-            <Plus className="size-4" aria-hidden="true" />
-            {t('actions.createRoute')}
-          </Button>
-        </div>
-      </div>
+            {tunnelsById.size ? (
+              <Select
+                value={tunnelFilter}
+                onValueChange={(value) => setParam('tunnel', value === 'all' ? '' : value)}
+                aria-label={t('routes.filter.tunnel')}
+                className="w-auto min-w-32"
+                options={[
+                  { value: 'all', label: t('routes.filter.all') },
+                  { value: 'none', label: t('routes.filter.noTunnel') },
+                  ...[...tunnelsById].map(([id, tunnel]) => ({
+                    value: String(id),
+                    label: tunnelLabel(tunnel),
+                  })),
+                ]}
+              />
+            ) : null}
 
-      {selected.size ? (
+            {filtersActive ? (
+              <Button variant="ghost" size="sm" onClick={() => setParams(new URLSearchParams(), { replace: true })}>
+                {t('actions.clearFilters')}
+              </Button>
+            ) : null}
+
+            <div className="ms-auto flex items-center gap-2">
+              <Button
+                variant="secondary"
+                loading={actions.bulkPending}
+                onClick={() => void actions.applyAll()}
+                title={t('routes.applyAll')}
+              >
+                <RefreshCw className="size-4" aria-hidden="true" />
+                <span className="hidden sm:inline">{t('actions.applyAll')}</span>
+              </Button>
+              <Button variant="primary" onClick={openCreate} data-shortcut="create">
+                <Plus className="size-4" aria-hidden="true" />
+                {t('actions.createRoute')}
+              </Button>
+            </div>
+          </div>
+        </CardContent>
+      </Card>
+
+      {selectedRoutes.length ? (
         <BulkBar
-          count={selected.size}
+          count={selectedRoutes.length}
           onClear={() => setSelected(new Set())}
           onAction={(action) => setBulk(action)}
         />
@@ -386,7 +437,47 @@ export default function RoutesPage() {
           </div>
 
           <StaleWrapper stale={metrics.stream.stale}>
-            <Card className="overflow-hidden">
+            <div className="grid gap-3 md:hidden">
+              {rows.map((row, index) => (
+                <RouteCard
+                  key={row.route.route_rule_id}
+                  entry={row}
+                  quota={ruleQuota(quotaQuery.data, row.route.route_rule_id)}
+                  index={index}
+                  count={rows.length}
+                  traffic={trafficById.get(row.route.route_rule_id)}
+                  tunnel={row.route.tunnel_id ? tunnelsById.get(row.route.tunnel_id) : undefined}
+                  selected={selected.has(row.route.route_rule_id)}
+                  onSelect={() => toggleSelected(row.route.route_rule_id)}
+                  expanded={expandedId === String(row.route.route_rule_id)}
+                  onToggleExpand={() =>
+                    setParam(
+                      'expanded',
+                      expandedId === String(row.route.route_rule_id) ? '' : String(row.route.route_rule_id),
+                    )
+                  }
+                  busy={actions.pending === row.route.route_rule_id || actions.bulkPending}
+                  canReorder={canReorder}
+                  onMove={(delta) => void move(index, index + delta)}
+                  onAction={(action) =>
+                    void actions.run(row.route.route_rule_id, action, row.route.route_rule_title)
+                  }
+                  onEdit={() => {
+                    setEditing(row.route)
+                    setFormOpen(true)
+                  }}
+                  onDuplicate={() =>
+                    void actions.duplicate(row.route.route_rule_id, row.route.route_rule_title)
+                  }
+                  onDelete={() => setDeleting(row.route)}
+                  rate={rate}
+                  formatVolumeText={(bytes) => formatVolume(bytes, units).text}
+                  formatCountText={(value) => formatCount(value, digits, language)}
+                />
+              ))}
+            </div>
+
+            <Card className="hidden overflow-hidden md:block">
               <table className="w-full border-collapse text-sm">
                 <caption className="sr-only">{t('routes.title')}</caption>
                 <thead className="display hidden border-b border-border bg-surface-sunken/70 text-2xs font-semibold text-muted-foreground md:table-header-group">
@@ -491,7 +582,7 @@ export default function RoutesPage() {
       {bulk ? (
         <BulkRouteDialog
           action={bulk}
-          routes={rows.filter((row) => selected.has(row.route.route_rule_id)).map((row) => row.route)}
+          routes={selectedRoutes}
           open={Boolean(bulk)}
           onOpenChange={(open) => !open && setBulk(null)}
           onDone={() => {
@@ -724,6 +815,26 @@ function RouteRow({
             <Button
               variant="ghost"
               size="iconSm"
+              disabled={busy}
+              onClick={onEdit}
+              title={t('actions.edit')}
+              aria-label={`${t('actions.edit')} ${rule.route_rule_title}`}
+            >
+              <Pencil className="size-4" aria-hidden="true" />
+            </Button>
+            <Button
+              variant="dangerOutline"
+              size="iconSm"
+              disabled={busy}
+              onClick={onDelete}
+              title={t('actions.delete')}
+              aria-label={`${t('actions.delete')} ${rule.route_rule_title}`}
+            >
+              <Trash2 className="size-4" aria-hidden="true" />
+            </Button>
+            <Button
+              variant="ghost"
+              size="iconSm"
               onClick={onToggleExpand}
               aria-expanded={expanded}
               aria-label={expanded ? t('routes.rowCollapse') : t('routes.rowExpand')}
@@ -741,9 +852,7 @@ function RouteRow({
               last={index === count - 1}
               onMove={onMove}
               onAction={onAction}
-              onEdit={onEdit}
               onDuplicate={onDuplicate}
-              onDelete={onDelete}
             />
           </div>
         </td>
@@ -757,6 +866,171 @@ function RouteRow({
         </tr>
       ) : null}
     </>
+  )
+}
+
+function RouteCard({
+  entry,
+  quota,
+  index,
+  count,
+  traffic,
+  tunnel,
+  selected,
+  onSelect,
+  expanded,
+  onToggleExpand,
+  busy,
+  canReorder,
+  onMove,
+  onAction,
+  onEdit,
+  onDuplicate,
+  onDelete,
+  rate,
+  formatVolumeText,
+  formatCountText,
+}: {
+  entry: RouteResponse
+  quota?: QuotaStatus
+  index: number
+  count: number
+  traffic?: RelayTraffic
+  tunnel?: NamedTunnel
+  selected: boolean
+  onSelect: () => void
+  expanded: boolean
+  onToggleExpand: () => void
+  busy: boolean
+  canReorder: boolean
+  onMove: (delta: number) => void
+  onAction: (action: 'enable' | 'disable' | 'reapply') => void
+  onEdit: () => void
+  onDuplicate: () => void
+  onDelete: () => void
+  rate: (traffic: RelayTraffic | undefined) => { rx: string; tx: string }
+  formatVolumeText: (bytes: number) => string
+  formatCountText: (value: number) => string
+}) {
+  const { t } = useTranslation()
+  const rule = entry.route
+  const { rx, tx } = rate(traffic)
+  const bind = endpointLabel(
+    isAnyAddress(rule.bind_address) ? t('routes.anyAddress') : rule.bind_address,
+    rule.bind_port,
+    rule.bind_port_range_end,
+  )
+  const primary = rule.destinations[0]
+  const destination = primary
+    ? endpointLabel(primary.address, primary.port, primary.port_range_end)
+    : endpointLabel(rule.destination_address, rule.destination_port, rule.destination_port_range_end)
+  const extra = Math.max(0, (rule.destinations ?? []).length - 1)
+
+  return (
+    <Card className={cn('p-3', busy && 'animate-pulse-once')}>
+      <div className="flex items-start gap-2">
+        <Checkbox
+          checked={selected}
+          onCheckedChange={onSelect}
+          aria-label={t('a11y.selectRow', { name: rule.route_rule_title })}
+          className="mt-1"
+        />
+        <div className="min-w-0 flex-1">
+          <div className="flex flex-wrap items-center gap-2">
+            <Link
+              to={`/routes/${rule.route_rule_id}`}
+              className="font-semibold hover:underline focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+            >
+              {rule.route_rule_title}
+            </Link>
+            <RouteStatusPill state={entry.health.state} detail={entry.health.detail} size="sm" />
+            <ApplyStatusBadge statusId={rule.apply_status_id} />
+          </div>
+          <div className="mt-2 flex flex-wrap items-center gap-1">
+            <Badge>{t(`routes.protocol.${rule.route_protocol_id}`)}</Badge>
+            {tunnel ? (
+              <Badge tone="neutral">
+                <TunnelName tunnel={tunnel} className="text-2xs" />
+              </Badge>
+            ) : null}
+            {index === 0 && count > 1 ? <Badge tone="neutral">{t('routes.order.hint')}</Badge> : null}
+            <QuotaBadge status={quota} />
+          </div>
+        </div>
+        <div className="flex items-center gap-1">
+          {busy ? <Loader2 className="size-4 animate-spin text-muted-foreground" aria-hidden="true" /> : null}
+          <Button
+            variant="ghost"
+            size="iconSm"
+            disabled={busy}
+            onClick={onEdit}
+            title={t('actions.edit')}
+            aria-label={`${t('actions.edit')} ${rule.route_rule_title}`}
+          >
+            <Pencil className="size-4" aria-hidden="true" />
+          </Button>
+          <Button
+            variant="dangerOutline"
+            size="iconSm"
+            disabled={busy}
+            onClick={onDelete}
+            title={t('actions.delete')}
+            aria-label={`${t('actions.delete')} ${rule.route_rule_title}`}
+          >
+            <Trash2 className="size-4" aria-hidden="true" />
+          </Button>
+          <Button
+            variant="ghost"
+            size="iconSm"
+            onClick={onToggleExpand}
+            aria-expanded={expanded}
+            aria-label={expanded ? t('routes.rowCollapse') : t('routes.rowExpand')}
+          >
+            <ChevronDown
+              className={cn('size-4 transition-transform duration-250', expanded && 'rotate-180')}
+              aria-hidden="true"
+            />
+          </Button>
+          <RowMenu
+            rule={rule}
+            busy={busy}
+            canReorder={canReorder}
+            first={index === 0}
+            last={index === count - 1}
+            onMove={onMove}
+            onAction={onAction}
+            onDuplicate={onDuplicate}
+          />
+        </div>
+      </div>
+
+      <div className="mt-3 space-y-3 border-t border-border pt-3">
+        <RouteFlow
+          bind={bind}
+          destination={destination}
+          destinationNote={extra ? t('routes.moreDestinations', { count: extra }) : undefined}
+        />
+        <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-xs">
+          <span className="tabular flex items-center gap-1">
+            <ArrowDown className="size-3 text-ok" aria-hidden="true" />
+            {rx}
+          </span>
+          <span className="tabular flex items-center gap-1 text-muted-foreground">
+            <ArrowUp className="size-3 text-accent" aria-hidden="true" />
+            {tx}
+          </span>
+          <span className="text-muted-foreground">
+            {t('routes.columns.volume')} · {formatVolumeText(
+              (traffic?.rx_bytes_since_creation ?? 0) + (traffic?.tx_bytes_since_creation ?? 0),
+            )}
+          </span>
+          <span className="text-muted-foreground">
+            {formatCountText(traffic?.active_connections ?? 0)} {t('routes.columns.connections')}
+          </span>
+        </div>
+        {expanded ? <RouteExpansion entry={entry} tunnel={tunnel} /> : null}
+      </div>
+    </Card>
   )
 }
 
@@ -908,9 +1182,7 @@ function RowMenu({
   last,
   onMove,
   onAction,
-  onEdit,
   onDuplicate,
-  onDelete,
 }: {
   rule: RouteRule
   busy: boolean
@@ -919,9 +1191,7 @@ function RowMenu({
   last: boolean
   onMove: (delta: number) => void
   onAction: (action: 'enable' | 'disable' | 'reapply') => void
-  onEdit: () => void
   onDuplicate: () => void
-  onDelete: () => void
 }) {
   const { t } = useTranslation()
 
@@ -936,7 +1206,6 @@ function RowMenu({
         <DropdownMenuItem asChild>
           <Link to={`/routes/${rule.route_rule_id}`}>{t('actions.viewDetails')}</Link>
         </DropdownMenuItem>
-        <DropdownMenuItem onSelect={onEdit}>{t('actions.edit')}</DropdownMenuItem>
         <DropdownMenuItem onSelect={onDuplicate}>{t('actions.duplicate')}</DropdownMenuItem>
         <DropdownMenuSeparator />
         {rule.is_enabled ? (
@@ -961,11 +1230,6 @@ function RowMenu({
             </DropdownMenuItem>
           </>
         ) : null}
-        <DropdownMenuSeparator />
-        <DropdownMenuItem tone="danger" onSelect={onDelete}>
-          <Trash2 className="size-4" aria-hidden="true" />
-          {t('actions.delete')}
-        </DropdownMenuItem>
       </DropdownMenuContent>
     </DropdownMenu>
   )

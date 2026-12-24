@@ -71,6 +71,11 @@ func (h *HealthRegistry) Register(name string, check HealthCheck) {
 	h.checks[name] = check
 }
 
+// healthCheckTimeout bounds each component check independently of the caller's
+// context: a check that waits on its context cannot hold a snapshot open past
+// this deadline.
+var healthCheckTimeout = 2 * time.Second
+
 // Snapshot runs every check and returns the components plus the overall status,
 // which is the worst individual status.
 func (h *HealthRegistry) Snapshot(ctx context.Context) (string, []ComponentHealth) {
@@ -86,7 +91,9 @@ func (h *HealthRegistry) Snapshot(ctx context.Context) (string, []ComponentHealt
 	components := make([]ComponentHealth, 0, len(names))
 	overall := StatusOK
 	for _, name := range names {
-		c := checks[name](ctx)
+		cctx, cancel := context.WithTimeout(ctx, healthCheckTimeout)
+		c := checks[name](cctx)
+		cancel()
 		c.Name = name
 		components = append(components, c)
 		overall = worseStatus(overall, c.Status)
@@ -98,12 +105,56 @@ func (h *HealthRegistry) Snapshot(ctx context.Context) (string, []ComponentHealt
 // Unknown ranks below degraded: not knowing is a weaker signal than knowing
 // something is wrong, but it is still not "ok".
 func worseStatus(a, b string) string {
-	rank := map[string]int{StatusOK: 0, StatusUnknown: 1, StatusDegraded: 2, StatusError: 3}
-	if rank[b] > rank[a] {
+	if statusRank(b) > statusRank(a) {
 		return b
 	}
 	return a
 }
+
+// statusRank orders the statuses from least to most alarming. It is a plain
+// switch rather than a map: worseStatus runs once per component on every
+// health request, and an unrecognized status carries no signal of a fault.
+func statusRank(s string) int {
+	switch s {
+	case StatusError:
+		return 3
+	case StatusDegraded:
+		return 2
+	case StatusUnknown:
+		return 1
+	case StatusOK:
+		return 0
+	default:
+		return -1
+	}
+}
+
+// probeCache memoizes a link probe for a few seconds. One health request runs
+// two checks that each want the probe, and the endpoint is unauthenticated, so
+// without a cache any origin can drive full probes at request rate. Holding
+// the lock across the fetch also collapses concurrent requests into one probe.
+type probeCache struct {
+	mu    sync.Mutex
+	ttl   time.Duration
+	fetch func() link.Availability
+	res   link.Availability
+	at    time.Time
+}
+
+func (c *probeCache) get() link.Availability {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.at.IsZero() || time.Since(c.at) >= c.ttl {
+		c.res = c.fetch()
+		c.at = time.Now()
+	}
+	return c.res
+}
+
+// healthProbe is the cache the link checks share. The probe describes the
+// host, not the requester, so a few seconds of staleness costs nothing and a
+// health request stops running two full probes.
+var healthProbe = &probeCache{ttl: 5 * time.Second, fetch: link.Probe}
 
 // RegisterCoreComponents wires the checks the panel can answer on its own.
 func (s *Server) RegisterCoreComponents() {
@@ -116,30 +167,32 @@ func (s *Server) RegisterCoreComponents() {
 		if err := s.db.Healthy(ctx); err != nil {
 			return ComponentHealth{Status: StatusError, Detail: err.Error()}
 		}
-		return ComponentHealth{Status: StatusOK, Data: map[string]any{"path": s.db.Path}}
+		// The database path stays out of this unauthenticated, any-origin
+		// response (CR-047).
+		return ComponentHealth{Status: StatusOK}
 	})
 
 	s.health.Register(ComponentListenAddress, func(ctx context.Context) ComponentHealth {
+		// The port and web_path values stay out of this unauthenticated,
+		// any-origin response (A3-017), as do the kernel's own words; where
+		// each address came from is not sensitive, so the sources remain.
 		data := map[string]any{
-			"port": s.cfg.BindPort, "web_path": s.cfg.WebPath,
 			"port_source": s.addressSources.Port, "web_path_source": s.addressSources.WebPath,
 		}
 		if s.addressFallback == nil {
 			return ComponentHealth{Status: StatusOK, Data: data}
 		}
-		data["configured_port"] = s.addressFallback.Wanted
-		data["bind_error"] = s.addressFallback.Reason
-		// The reason is the bind error verbatim, the kernel's own words.
+		// The bind error and the port numbers are the host's own words and
+		// numbers; they stay in the log, not in a public response (CR-047).
 		return ComponentHealth{
 			Status: StatusDegraded,
-			Detail: i18n.T(ctx, "port %d could not be bound, so the panel is serving on %d instead: %s",
-				s.addressFallback.Wanted, s.addressFallback.Serving, s.addressFallback.Reason),
-			Data: data,
+			Detail: i18n.T(ctx, "the configured port could not be bound, so the panel is serving on a fallback port instead"),
+			Data:   data,
 		}
 	})
 
 	s.health.Register(ComponentNetlink, func(ctx context.Context) ComponentHealth {
-		a := link.Probe()
+		a := healthProbe.get()
 		if !a.NetlinkAvailable {
 			return ComponentHealth{
 				Status: StatusError,
@@ -150,7 +203,7 @@ func (s *Server) RegisterCoreComponents() {
 	})
 
 	s.health.Register(ComponentKernelModule, func(ctx context.Context) ComponentHealth {
-		a := link.Probe()
+		a := healthProbe.get()
 		loaded := a.LoadedModules[link.GreModule]
 		// Not loaded is the normal state on a server with no tunnels yet: the
 		// module autoloads the first time one is created. Reporting that as a
@@ -159,13 +212,14 @@ func (s *Server) RegisterCoreComponents() {
 		if !loaded {
 			detail = i18n.T(ctx, "not loaded; it autoloads when the first tunnel is created")
 		}
+		// The kernel release stays out of this unauthenticated, any-origin
+		// response (A3-017).
 		return ComponentHealth{
 			Status: StatusOK,
 			Detail: detail,
 			Data: map[string]any{
-				"module":         link.GreModule,
-				"loaded":         loaded,
-				"kernel_release": a.KernelRelease,
+				"module": link.GreModule,
+				"loaded": loaded,
 			},
 		}
 	})

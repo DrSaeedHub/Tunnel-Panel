@@ -125,20 +125,43 @@ func (s *Store) notify(changed []string) {
 	}
 }
 
-// Get returns the effective value of a key.
+// Get returns the effective value of a key. A secret is write-only: its value
+// is never handed back, so Get reports the empty string for one. Internal code
+// that must read a secret uses Secret.
 func (s *Store) Get(key string) (any, bool) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	v, ok := s.values[key]
-	return v, ok
+	if !ok {
+		return nil, false
+	}
+	if def, isSecret := Lookup(key); isSecret && def.Type == KindSecret {
+		return "", true
+	}
+	return v, true
 }
 
-// All returns every effective value, keyed by setting key.
+// Secret returns the stored value of a secret setting. It is the one accessor
+// that does not mask, and is for trusted internal callers only -- the Telegram
+// notifier reading the bot token, never a request path.
+func (s *Store) Secret(key string) string {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	v, _ := s.values[key].(string)
+	return v
+}
+
+// All returns every effective value, keyed by setting key. Secrets are masked
+// to the empty string, so a response built from All never carries one.
 func (s *Store) All() map[string]any {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make(map[string]any, len(s.values))
 	for k, v := range s.values {
+		if def, ok := Lookup(k); ok && def.Type == KindSecret {
+			out[k] = ""
+			continue
+		}
 		out[k] = v
 	}
 	return out
@@ -152,13 +175,29 @@ type SchemaEntry struct {
 	Value any `json:"value"`
 }
 
-// Schema returns the metadata for every setting with its current value.
+// SecretMask is what a secret setting's value reads as in the schema once one
+// is stored: a fixed mask, never the secret itself. Sending it back -- or
+// sending nothing -- is the same request: keep the stored value.
+const SecretMask = "••••••••"
+
+// Schema returns the metadata for every setting with its current value. A
+// secret is never carried: a stored one reads as SecretMask, an unset one as
+// the empty string, so the schema the frontend renders from shows that a token
+// is set without ever revealing it.
 func (s *Store) Schema() []SchemaEntry {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	out := make([]SchemaEntry, 0, len(definitions))
 	for _, d := range definitions {
-		out = append(out, SchemaEntry{Definition: d, Value: s.values[d.Key]})
+		value := s.values[d.Key]
+		if d.Type == KindSecret {
+			if stored, _ := s.values[d.Key].(string); stored != "" {
+				value = SecretMask
+			} else {
+				value = ""
+			}
+		}
+		out = append(out, SchemaEntry{Definition: d, Value: value})
 	}
 	return out
 }
@@ -263,6 +302,15 @@ func (s *Store) Validate(ctx context.Context, updates map[string]any) (map[strin
 		if !ok {
 			errs[key] = i18n.T(ctx, "unknown setting")
 			continue
+		}
+		// A secret is write-only: an empty value -- or the mask the schema
+		// shows for a stored one -- means "leave the stored one alone", so a
+		// settings form that sends every field back cannot erase a token the
+		// operator never retyped. Reset is how a secret is cleared.
+		if def.Type == KindSecret {
+			if s, isStr := raw.(string); isStr && (s == "" || s == SecretMask) {
+				continue
+			}
 		}
 		v, err := def.coerce(ctx, raw)
 		if err != nil {

@@ -6,7 +6,8 @@ import type { ReactNode } from 'react'
 import { PreferencesProvider } from '@/providers/PreferencesProvider'
 import { ToastProvider } from '@/providers/ToastProvider'
 import { TooltipProvider } from '@/components/ui/overlay'
-import { TunnelSide } from '@/lib/types'
+import { TunnelSide, TunnelType } from '@/lib/types'
+import { defaultsFrom, MAX_ERSPAN_HARDWARE_ID, MAX_ERSPAN_INDEX, MAX_ERSPAN_KEY } from './tunnelForm/model'
 
 vi.mock('@/lib/api', async () => {
   const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api')
@@ -16,7 +17,9 @@ vi.mock('@/lib/api', async () => {
   }
 })
 
-const { randomGreKey, toPatch, TunnelFormDialog } = await import('./TunnelFormDialog')
+const { nextGreKeys, randomGreKey, resetTypeSpecificFields, toPatch, TunnelFormDialog } =
+  await import('./TunnelFormDialog')
+const { TypeSpecificFields } = await import('./tunnelForm/TypeSpecificFields')
 
 afterEach(() => {
   cleanup()
@@ -84,14 +87,14 @@ describe('toPatch', () => {
     expect(patch.address_pool_id).toBe(1)
   })
 
-  it('sends the tunnel number, which picks the subnet and renders the name', () => {
-    expect(toPatch(form(), false).tunnel_number).toBe(2)
+  it('does not send the stored tunnel number, which would pin a changed pool to the old slot', () => {
+    expect(toPatch(form(), false).tunnel_number).toBeUndefined()
   })
 
-  it('still asks the panel to allocate when the form holds no addresses', () => {
+  it('sends an explicit empty list so a pool change allocates a fresh subnet', () => {
     const patch = toPatch(form({ addresses: [], tunnel_number: null }), false)
 
-    expect(patch.addresses).toBeUndefined()
+    expect(patch.addresses).toEqual([])
     expect(patch.tunnel_number).toBeUndefined()
     expect(patch.address_pool_id).toBe(1)
   })
@@ -108,7 +111,136 @@ describe('toPatch', () => {
       form({ addresses: [{ address: '', prefix_length: 30, is_primary: true }] }),
       false,
     )
-    expect(patch.addresses).toBeUndefined()
+    expect(patch.addresses).toEqual([])
+  })
+
+  it('treats ERSPAN as a GRE-keyed type', () => {
+    const patch = toPatch(form({ tunnel_type_id: TunnelType.ERSPAN, ikey: 7, okey: 7 }), false)
+
+    expect(patch.ikey).toBe(7)
+    expect(patch.okey).toBe(7)
+  })
+
+  it('sends the advanced limits the form edits', () => {
+    const patch = toPatch(
+      form({
+        tunnel_type_id: TunnelType.IP6GRE,
+        hop_limit: 64,
+        encap_limit: 4,
+        fwmark: 7,
+        tx_queue_length: 2048,
+        traffic_class: '0x10',
+        flow_label: '0x1f',
+      }),
+      false,
+    )
+
+    expect(patch).toMatchObject({
+      hop_limit: 64,
+      encap_limit: 4,
+      fwmark: 7,
+      tx_queue_length: 2048,
+      traffic_class: '0x10',
+      flow_label: '0x1f',
+    })
+  })
+
+  it('clears the IPv6-only fields when the tunnel is not IPv6', () => {
+    const patch = toPatch(
+      form({
+        tunnel_type_id: TunnelType.GRE,
+        hop_limit: 64,
+        encap_limit: 4,
+        traffic_class: '0x10',
+        flow_label: '0x1f',
+      }),
+      false,
+    )
+
+    expect(patch).toMatchObject({
+      hop_limit: null,
+      encap_limit: null,
+      traffic_class: '',
+      flow_label: '',
+    })
+  })
+
+  it('always sends bind_device, so clearing it actually clears it', () => {
+    expect(toPatch(form({ bind_device: '' }), false).bind_device).toBe('')
+    expect(toPatch(form({ bind_device: 'eth0' }), false).bind_device).toBe('eth0')
+  })
+
+  it('keeps an asymmetric key pair rather than mirroring it', () => {
+    const patch = toPatch(form({ tunnel_type_id: TunnelType.GRE, ikey: 111, okey: 222 }), false)
+
+    expect(patch.ikey).toBe(111)
+    expect(patch.okey).toBe(222)
+  })
+})
+
+describe('resetting type-specific fields', () => {
+  it('clears ERSPAN fields when the type changes away from ERSPAN', () => {
+    const next = resetTypeSpecificFields(
+      form({
+        tunnel_type_id: TunnelType.ERSPAN,
+        erspan_version: 2,
+        erspan_index: 4,
+        erspan_direction: 'egress',
+        erspan_hardware_id: 7,
+        bareudp_port: 4789,
+      }),
+      TunnelType.GRE,
+    )
+
+    expect(next.erspan_version).toBeNull()
+    expect(next.erspan_index).toBeNull()
+    expect(next.erspan_direction).toBe('')
+    expect(next.erspan_hardware_id).toBeNull()
+    expect(next.bareudp_port).toBeNull()
+  })
+
+  describe('ERSPAN form bounds', () => {
+    it('matches the kernel-supported index and hardware identifier ranges', () => {
+      const form = { ...defaultsFrom({}), tunnel_type_id: TunnelType.ERSPAN }
+      render(
+        wrapDialog(
+          <TypeSpecificFields form={form} set={() => undefined} fieldErrors={{}} />,
+        ),
+      )
+
+      expect(screen.getByLabelText('ERSPAN index')).toHaveAttribute('max', String(MAX_ERSPAN_INDEX))
+      expect(screen.getByLabelText('ERSPAN hardware identifier')).toHaveAttribute(
+        'max',
+        String(MAX_ERSPAN_HARDWARE_ID),
+      )
+    })
+  })
+
+  it('keeps the fields that belong to the type being selected', () => {
+    const next = resetTypeSpecificFields(
+      form({ tunnel_type_id: TunnelType.GRE, bareudp_port: 4789 }),
+      TunnelType.BAREUDP,
+    )
+
+    expect(next.bareudp_port).toBe(4789)
+  })
+
+  it('redraws a 32-bit key that ERSPAN cannot carry', () => {
+    const next = resetTypeSpecificFields(
+      form({ tunnel_type_id: TunnelType.GRE, ikey: 424242, okey: 424242 }),
+      TunnelType.ERSPAN,
+    )
+
+    expect(next.ikey).toBeGreaterThanOrEqual(0)
+    expect(next.ikey).toBeLessThanOrEqual(MAX_ERSPAN_KEY)
+    expect(next.okey).toBe(next.ikey)
+  })
+
+  it('moves both keys together only while they are equal', () => {
+    expect(nextGreKeys({ ikey: 1, okey: 1 }, 'ikey', 5)).toEqual({ ikey: 5, okey: 5 })
+    expect(nextGreKeys({ ikey: 1, okey: 1 }, 'okey', 5)).toEqual({ ikey: 5, okey: 5 })
+    expect(nextGreKeys({ ikey: 1, okey: 2 }, 'ikey', 5)).toEqual({ ikey: 5, okey: 2 })
+    expect(nextGreKeys({ ikey: 1, okey: 2 }, 'okey', 5)).toEqual({ ikey: 1, okey: 5 })
   })
 })
 
@@ -130,6 +262,18 @@ describe('the GRE key a new tunnel starts with', () => {
     expect(drawn.size).toBeGreaterThan(45)
   })
 
+  it('creates fresh defaults only for tunnel types that carry GRE keys', () => {
+    const first = defaultsFrom({ 'tunnel.default_type': TunnelType.GRE })
+    const second = defaultsFrom({ 'tunnel.default_type': TunnelType.GRE })
+    expect(first.ikey).toBeGreaterThan(0)
+    expect(first.ikey).toBe(first.okey)
+    expect(second.ikey).not.toBe(first.ikey)
+
+    const ipip = defaultsFrom({ 'tunnel.default_type': TunnelType.IPIP })
+    expect(ipip.ikey).toBeNull()
+    expect(ipip.okey).toBeNull()
+  })
+
   it('never returns zero, which the kernel reads as no key at all', () => {
     for (let i = 0; i < 200; i++) expect(randomGreKey()).not.toBe(0)
   })
@@ -138,19 +282,40 @@ describe('the GRE key a new tunnel starts with', () => {
     // Every value but one is taken, so the only legal answer is that one.
     const used = new Set<number>()
     const free = 4242
-    const original = crypto.getRandomValues.bind(crypto)
     let call = 0
     // The first few draws land on taken keys; the generator has to keep going
     // rather than return one of them or give up.
     vi.spyOn(crypto, 'getRandomValues').mockImplementation(((array: Uint32Array) => {
-      array[0] = call++ < 3 ? 7 : free
+      array[0] = call++ < 3 ? 6 : free - 1
       return array
     }) as never)
     used.add(7)
 
     expect(randomGreKey(used)).toBe(free)
     vi.mocked(crypto.getRandomValues).mockRestore()
-    void original
+  })
+
+  it('draws an ERSPAN key inside its ten-bit range', () => {
+    for (let i = 0; i < 200; i++) {
+      const key = randomGreKey(new Set<number>(), MAX_ERSPAN_KEY)
+      expect(key).toBeGreaterThanOrEqual(1)
+      expect(key).toBeLessThanOrEqual(MAX_ERSPAN_KEY)
+    }
+  })
+
+  it('does not reuse a key when every value in a range is taken', () => {
+    const used = new Set(Array.from({ length: MAX_ERSPAN_KEY }, (_, index) => index + 1))
+    expect(() => randomGreKey(used, MAX_ERSPAN_KEY)).toThrow(/no unused GRE keys/i)
+  })
+
+  it('does not leave a GRE tunnel keyless when switching from a non-GRE type', () => {
+    const next = resetTypeSpecificFields(
+      form({ tunnel_type_id: TunnelType.IPIP, ikey: null, okey: null }),
+      TunnelType.IP6GRE,
+    )
+
+    expect(next.ikey).toBeGreaterThan(0)
+    expect(next.okey).toBe(next.ikey)
   })
 })
 
@@ -219,12 +384,20 @@ describe('changing something that needs the tunnel rebuilt', () => {
     }
   }
 
-  async function openEditor(previewResponse: Record<string, unknown>) {
+  async function openEditor(
+    previewResponse: Record<string, unknown>,
+    tunnelTypes: {
+      tunnel_type_id: number
+      title: string
+      supported: boolean
+      state?: 'supported' | 'unsupported' | 'unknown'
+    }[] = [{ tunnel_type_id: 1, title: 'GRE', supported: true, state: 'supported' }],
+  ) {
     const { api } = await import('@/lib/api')
     vi.mocked(api.get).mockImplementation(async (path: string) => {
       if (path === '/settings') return { settings: {} }
       if (path === '/system/capabilities') {
-        return { tunnel_types: [{ id: 1, name: 'gre', supported: true }], persistence: [] }
+        return { tunnel_types: tunnelTypes, persistence: [] }
       }
       if (path === '/pools') return { pools: [] }
       if (path === '/tunnels') return { tunnels: [] }
@@ -252,6 +425,20 @@ describe('changing something that needs the tunnel rebuilt', () => {
     } as any)
     return api
   }
+
+  it('shows unsupported tunnel types but prevents selecting them', async () => {
+    await openEditor(preview(), [
+      { tunnel_type_id: TunnelType.GRE, title: 'GRE', supported: true, state: 'supported' },
+      { tunnel_type_id: TunnelType.ERSPAN, title: 'ERSPAN', supported: false, state: 'unsupported' },
+    ])
+    const tunnel = { ...existing, tunnel_type_id: TunnelType.GRE }
+    render(wrapDialog(<TunnelFormDialog open onOpenChange={() => {}} tunnel={tunnel} />))
+
+    fireEvent.click(await screen.findByRole('combobox', { name: /tunnel type/i }))
+    const erspan = await screen.findByRole('option', { name: /erspan/i })
+    expect(erspan).toHaveAttribute('aria-disabled', 'true')
+    expect(screen.getByText(/not supported by the installed backend/i)).toBeInTheDocument()
+  })
 
   it('lets the button be pressed and explains the rebuild instead', async () => {
     const api = await openEditor(preview())

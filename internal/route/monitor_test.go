@@ -273,6 +273,144 @@ func TestATurnedOffMonitorReturnsWhatItTookOut(t *testing.T) {
 	}
 }
 
+// gateProber holds every probe until the test lets go of them, and remembers
+// how many were in flight at the same moment at the most.
+type gateProber struct {
+	mu      sync.Mutex
+	active  int
+	maxSeen int
+	total   int
+
+	release chan struct{}
+	full    chan struct{}
+	once    sync.Once
+}
+
+func (p *gateProber) Probe(ctx context.Context, params ReachabilityParams) ReachabilityResult {
+	p.mu.Lock()
+	p.active++
+	p.total++
+	if p.active > p.maxSeen {
+		p.maxSeen = p.active
+	}
+	inFlight := p.active
+	p.mu.Unlock()
+	if inFlight >= 6 {
+		p.once.Do(func() { close(p.full) })
+	}
+	<-p.release
+	p.mu.Lock()
+	p.active--
+	p.mu.Unlock()
+	return ReachabilityResult{Reachable: true, Conclusive: true, LatencyMs: 1}
+}
+
+// The monitor ticks every second and the ruleset does not change every
+// second, so reading the store every tick is work nobody asked for. Within
+// the TTL the monitor keeps working from the list it has; a rule saved
+// meanwhile waits for the read that follows, which is never more than the
+// TTL away -- bounded, not immediate.
+func TestMonitorPicksUpNewRulesOnlyAfterTheListTTL(t *testing.T) {
+	h := newMonitorHarness(t, model.RouteMonitorModeReport)
+	h.monitor.Sample(h.ctx) // the read that fills the cache
+
+	in := validate.RouteInput{
+		RouteRuleTitle:  "Backup relay",
+		RouteProtocolID: model.RouteProtocolTCP,
+		AddressFamilyID: model.AddressFamilyIPv4,
+		BindAddress:     "203.0.113.10", BindPort: 2144,
+		DestinationAddress: "198.51.100.40", DestinationPort: 2144,
+		NatModeID:         model.NatModeMasquerade,
+		LoadBalanceModeID: model.LoadBalanceModeRoundRobin,
+		IsEnabled:         true,
+		IsMonitorEnabled:  boolPtr(true),
+		Destinations: []validate.RouteDestinationInput{
+			{Address: "198.51.100.40", Port: 2144, IsEnabled: true},
+			{Address: "198.51.100.41", Port: 2144, IsEnabled: true},
+		},
+	}
+	if _, err := h.repo.Insert(h.ctx, in); err != nil {
+		t.Fatalf("storing the second rule failed: %v", err)
+	}
+
+	// A second later, still inside the TTL, the new rule is not watched yet.
+	h.clock = h.clock.Add(time.Second)
+	h.monitor.Sample(h.ctx)
+	if got := h.monitor.Health(2); len(got) != 0 {
+		t.Errorf("a rule saved a second ago was already picked up: %d destinations", len(got))
+	}
+
+	// Past the TTL the next tick rereads the store and the rule is watched.
+	h.clock = h.clock.Add(5 * time.Second)
+	h.monitor.Sample(h.ctx)
+	if got := h.monitor.Health(2); len(got) != 2 {
+		t.Errorf("destinations monitored after the TTL = %d, want 2", len(got))
+	}
+}
+
+// Probes are independent and mostly waiting, but each one can hold a
+// connection attempt open for a whole timeout, so a ruleset with many dead
+// destinations must not turn into that many connections in the same second.
+// They go together, but only a bounded number of them.
+func TestMonitorCapsConcurrentProbes(t *testing.T) {
+	h := newMonitorHarness(t, model.RouteMonitorModeReport)
+
+	// Ten destinations, every one of them due at once.
+	rec, err := h.repo.ByID(h.ctx, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	in := inputFrom(rec)
+	for _, address := range []string{
+		"198.51.100.30", "198.51.100.31", "198.51.100.32", "198.51.100.33",
+		"198.51.100.34", "198.51.100.35", "198.51.100.36", "198.51.100.37",
+	} {
+		in.Destinations = append(in.Destinations, validate.RouteDestinationInput{
+			Address: address, Port: 2044, IsEnabled: true,
+		})
+	}
+	if err := h.repo.Update(h.ctx, 1, in); err != nil {
+		t.Fatalf("widening the rule to ten destinations failed: %v", err)
+	}
+
+	prober := &gateProber{release: make(chan struct{}), full: make(chan struct{})}
+	h.monitor = NewMonitor(MonitorDeps{
+		Repo: h.repo, Prober: prober, Settings: stubSettings{}, Store: h.repo,
+		Now: func() time.Time { return h.clock },
+	})
+
+	done := make(chan struct{})
+	go func() { h.monitor.Sample(h.ctx); close(done) }()
+
+	select {
+	case <-prober.full:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the probes never reached the expected concurrency")
+	}
+	// Whatever else can pile in has had ample time to by now.
+	time.Sleep(100 * time.Millisecond)
+
+	prober.mu.Lock()
+	peak := prober.maxSeen
+	prober.mu.Unlock()
+	if peak != 6 {
+		t.Errorf("peak probes in flight = %d, want 6", peak)
+	}
+
+	close(prober.release)
+	select {
+	case <-done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("Sample did not finish after the probes were released")
+	}
+	prober.mu.Lock()
+	total := prober.total
+	prober.mu.Unlock()
+	if total != 10 {
+		t.Errorf("probes run = %d, want 10", total)
+	}
+}
+
 // inputFrom turns a stored rule back into the request that would recreate it,
 // which is what an edit through the API amounts to.
 func inputFrom(rec Record) validate.RouteInput {

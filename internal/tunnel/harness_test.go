@@ -290,6 +290,15 @@ func parseCreate(argv []string) (link.TunnelSpec, error) {
 		case "tos":
 			i++
 			spec.Tos = argv[i]
+		case "key":
+			i++
+			n, err := strconv.ParseUint(argv[i], 10, 32)
+			if err != nil {
+				return spec, err
+			}
+			value := uint32(n)
+			spec.IKey = &value
+			spec.OKey = &value
 		case "ikey", "okey":
 			key := argv[i]
 			i++
@@ -335,6 +344,32 @@ func parseCreate(argv []string) (link.TunnelSpec, error) {
 		case "flowlabel":
 			i++
 			spec.FlowLabel = argv[i]
+		case "erspan_ver":
+			i++
+			n, _ := strconv.Atoi(argv[i])
+			spec.ErspanVersion = &n
+		case "erspan":
+			i++
+			n, _ := strconv.Atoi(argv[i])
+			spec.ErspanIndex = &n
+		case "erspan_dir":
+			i++
+			spec.ErspanDirection = argv[i]
+		case "erspan_hwid":
+			i++
+			n, _ := strconv.Atoi(argv[i])
+			spec.ErspanHardwareID = &n
+		case "dstport":
+			i++
+			n, _ := strconv.Atoi(argv[i])
+			spec.BareUDPPort = &n
+		case "srcportmin":
+			i++
+			n, _ := strconv.Atoi(argv[i])
+			spec.BareUDPSrcPort = &n
+		case "ethertype":
+			i++
+			spec.BareUDPEtherType = argv[i]
 		}
 	}
 	if spec.Name == "" || spec.Kind == "" {

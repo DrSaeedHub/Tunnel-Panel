@@ -96,6 +96,8 @@ const CSRF_COOKIE = 'gre_panel_csrf'
 const CSRF_HEADER = 'X-CSRF-Token'
 /** Must match i18n.Header in the Go package internal/i18n. */
 const LANGUAGE_HEADER = 'X-Panel-Language'
+/** Maximum response body size to read (10 MiB). */
+const MAX_RESPONSE_SIZE = 10 * 1024 * 1024
 
 /**
  * The header naming the language this page is showing, for a request made
@@ -136,13 +138,19 @@ export function setUnauthorizedHandler(handler: UnauthorizedHandler | null) {
   onUnauthorized = handler
 }
 
+export function notifyUnauthorized() {
+  onUnauthorized?.()
+}
+
 /** Endpoints whose 401 is the answer rather than a session problem. */
 const SESSION_PROBES = ['/auth/me', '/auth/login', '/auth/refresh', '/auth/logout']
 
 export function buildQuery(query: RequestOptions['query']): string {
   if (!query) return ''
+  const entries = Object.entries(query)
+  if (entries.length === 0) return ''
   const params = new URLSearchParams()
-  for (const [key, value] of Object.entries(query)) {
+  for (const [key, value] of entries) {
     if (value === undefined || value === null || value === '') continue
     params.set(key, String(value))
   }
@@ -178,7 +186,8 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
 
   if (response.status === 204) return undefined as T
 
-  const parsed = parseJson(await response.text())
+  const text = await readResponseText(response)
+  const parsed = parseJson(text)
 
   if (!response.ok) {
     const error = errorFromBody(response.status, parsed)
@@ -188,7 +197,63 @@ export async function request<T>(path: string, options: RequestOptions = {}): Pr
     throw error
   }
 
+  if (text.trim() !== '' && parsed === undefined) {
+    throw new ApiError(response.status, {
+      code: 'INVALID_RESPONSE',
+      message: '',
+      field: '',
+      details: {},
+    })
+  }
+
   return parsed as T
+}
+
+async function readResponseText(response: Response): Promise<string> {
+  const contentLength = response.headers.get('Content-Length')
+  if (contentLength && parseInt(contentLength, 10) > MAX_RESPONSE_SIZE) {
+    await response.body?.cancel()
+    throw responseTooLargeError(response.status)
+  }
+  if (!response.body) return ''
+
+  const reader = response.body.getReader()
+  const chunks: Uint8Array[] = []
+  let totalSize = 0
+
+  let done = false
+  while (!done) {
+    const result = await reader.read()
+    if (result.done) {
+      done = true
+      continue
+    }
+    const value = result.value
+
+    totalSize += value.byteLength
+    if (totalSize > MAX_RESPONSE_SIZE) {
+      await reader.cancel()
+      throw responseTooLargeError(response.status)
+    }
+    chunks.push(value)
+  }
+
+  const bytes = new Uint8Array(totalSize)
+  let offset = 0
+  for (const chunk of chunks) {
+    bytes.set(chunk, offset)
+    offset += chunk.byteLength
+  }
+  return new TextDecoder().decode(bytes)
+}
+
+function responseTooLargeError(status: number): ApiError {
+  return new ApiError(status, {
+    code: 'RESPONSE_TOO_LARGE',
+    message: 'Response exceeds maximum allowed size',
+    field: '',
+    details: {},
+  })
 }
 
 function parseJson(text: string): unknown {

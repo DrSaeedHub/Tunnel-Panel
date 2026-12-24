@@ -50,7 +50,7 @@ function status(overrides: Partial<UpdateStatus> = {}): UpdateStatus {
     latest: { version: SERVED },
     update_available: false,
     checking: false,
-    source: 'DrSaeedHub/Tunnel-Panel',
+    source: 'AirShark/Tunnel-Panel',
     enabled: true,
     can_apply: true,
     state: { stage: 'idle' },

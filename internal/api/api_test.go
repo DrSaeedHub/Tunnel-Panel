@@ -85,6 +85,7 @@ func newHarnessWith(t *testing.T, webPath string, adjust func(*Deps)) *harness {
 		BindHost: "127.0.0.1",
 		BindPort: 18787,
 		WebPath:  webPath,
+		HTTPEnabled: true,
 		// What a real installation looks like on its first start: the
 		// environment file said the same thing the panel is serving. Leaving
 		// these zero would make every test resolve as though the file had been
@@ -114,7 +115,7 @@ func newHarnessWith(t *testing.T, webPath string, adjust func(*Deps)) *harness {
 	if err != nil {
 		t.Fatalf("creating the signer failed: %v", err)
 	}
-	authService, err := auth.NewService(ctx, database, store, signer)
+	authService, err := auth.NewService(ctx, database, store, signer, slog.Default())
 	if err != nil {
 		t.Fatalf("creating the auth service failed: %v", err)
 	}
@@ -534,6 +535,7 @@ func TestSecurityHeadersAreSet(t *testing.T) {
 		"X-Content-Type-Options": "nosniff",
 		"X-Frame-Options":        "DENY",
 		"Referrer-Policy":        "no-referrer",
+		"X-Robots-Tag":           "noindex, nofollow, noarchive",
 		"Cache-Control":          "no-store",
 	}
 	for header, value := range want {
@@ -548,6 +550,23 @@ func TestSecurityHeadersAreSet(t *testing.T) {
 	// worst, so it must not be sent here.
 	if hsts := rec.Header().Get("Strict-Transport-Security"); hsts != "" {
 		t.Errorf("Strict-Transport-Security = %q over plain HTTP, want it absent", hsts)
+	}
+}
+
+func TestFirstAccountUsernameIsNotWrittenToProcessLogs(t *testing.T) {
+	h := newHarness(t, testWebPath)
+	var logs bytes.Buffer
+	h.server.log = slog.New(slog.NewTextHandler(&logs, nil))
+
+	response := h.do(t, http.MethodPost, h.api("/auth/setup"),
+		map[string]string{"username": testUser, "password": testPassword})
+	if response.Code != http.StatusCreated {
+		t.Fatalf("creating the first account = %d, want %d\n%s", response.Code, http.StatusCreated, response.Body.String())
+	}
+	if strings.Contains(logs.String(), "username=") ||
+		strings.Contains(logs.String(), testPassword) ||
+		strings.Contains(logs.String(), "/auth/setup") {
+		t.Errorf("process logs contain setup credentials: %s", logs.String())
 	}
 }
 
@@ -792,10 +811,10 @@ func TestFullSessionFlow(t *testing.T) {
 		t.Errorf("the schema has %d entries, want %d", len(schema.Settings), len(settings.Keys()))
 	}
 	// One category per group the settings screen renders: tunnel, addressing,
-	// keepalive, monitor, diagnostics, metrics, routes, display, security and
-	// system.
-	if len(schema.Categories) != 10 {
-		t.Errorf("the schema reports %d categories, want 10: %v", len(schema.Categories), schema.Categories)
+	// keepalive, monitor, diagnostics, metrics, routes, display, security,
+	// system and notifications.
+	if len(schema.Categories) != 11 {
+		t.Errorf("the schema reports %d categories, want 11: %v", len(schema.Categories), schema.Categories)
 	}
 	for _, entry := range schema.Settings {
 		if entry.Description == "" || entry.Category == "" || entry.Type == "" {

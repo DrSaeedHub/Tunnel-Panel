@@ -1,7 +1,10 @@
-import { describe, expect, it } from 'vitest'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { act, cleanup, render, screen } from '@testing-library/react'
+import type { ReactNode } from 'react'
 
 import { formFromRoute, looksLikeAddressOrCidr, toPatch } from './RouteFormDialog'
-import { LoadBalanceMode, type RouteRule } from '@/lib/types'
+import { LoadBalanceMode, type RouteRule, type TunnelListResponse } from '@/lib/types'
 
 // Opening a rule for editing seeds the form from the rule. Both child lists
 // were read straight through — route.allowed_sources.map(...) and
@@ -155,21 +158,31 @@ describe('the parts of a destination this dialog does not edit', () => {
           {
             route_destination_id: 1, route_rule_id: 1, address: '198.51.100.20', port: 9300,
             weight: 1, is_enabled: true, monitor_failure_threshold: 5,
+            monitor_interval_seconds: 30, monitor_timeout_seconds: 2,
           },
           {
             route_destination_id: 2, route_rule_id: 1, address: '198.51.100.21', port: 9301,
             weight: 2, is_enabled: false, is_monitor_enabled: true, monitor_interval_seconds: 12,
+            monitor_timeout_seconds: 1.5, monitor_failure_threshold: 4, monitor_recovery_threshold: 6,
           },
         ] as unknown as RouteRule['destinations'],
       }),
     )
 
     const sent = toPatch(seeded).destinations as Record<string, unknown>[]
-    expect(sent[0]).toMatchObject({ is_enabled: true, monitor_failure_threshold: 5 })
+    expect(sent[0]).toMatchObject({
+      is_enabled: true,
+      monitor_interval_seconds: 30,
+      monitor_timeout_seconds: 2,
+      monitor_failure_threshold: 5,
+    })
     expect(sent[1]).toMatchObject({
       is_enabled: false,
       is_monitor_enabled: true,
       monitor_interval_seconds: 12,
+      monitor_timeout_seconds: 1.5,
+      monitor_failure_threshold: 4,
+      monitor_recovery_threshold: 6,
     })
   })
 
@@ -177,12 +190,61 @@ describe('the parts of a destination this dialog does not edit', () => {
     const seeded = formFromRoute(rule())
     const patch = toPatch({
       ...seeded,
-      destinations: [{ address: '198.51.100.30', port: '9302', weight: '1', monitor_port: '' }],
+      destinations: [{
+        address: '198.51.100.30',
+        port: '9302',
+        weight: '1',
+        monitor_port: '',
+        monitoring: {
+          is_monitor_enabled: null,
+          monitor_interval_seconds: '',
+          monitor_timeout_seconds: '',
+          monitor_failure_threshold: '',
+          monitor_recovery_threshold: '',
+        },
+      }],
     })
 
     const sent = patch.destinations as Record<string, unknown>[]
     expect(sent[1]).toMatchObject({ address: '198.51.100.30', is_enabled: true })
     expect(sent[1].is_monitor_enabled).toBeNull()
+  })
+
+  it('sends destination-specific monitoring overrides and preserves inheritance', () => {
+    const seeded = formFromRoute(rule({
+      destinations: [
+        {
+          route_destination_id: 1, route_rule_id: 1, address: '198.51.100.20', port: 9300,
+          weight: 1, is_enabled: true,
+        },
+        {
+          route_destination_id: 2, route_rule_id: 1, address: '198.51.100.21', port: 9301,
+          weight: 1, is_enabled: true,
+        },
+      ] as unknown as RouteRule['destinations'],
+    }))
+    const monitoring = {
+      ...seeded.destinations[0].monitoring,
+      is_monitor_enabled: false,
+      monitor_interval_seconds: '8',
+      monitor_timeout_seconds: '0.5',
+      monitor_failure_threshold: '2',
+      monitor_recovery_threshold: '4',
+    }
+
+    const sent = toPatch({
+      ...seeded,
+      destinations: [{ ...seeded.destinations[0], monitoring }],
+    }).destinations as Record<string, unknown>[]
+
+    expect(sent[1]).toMatchObject({
+      is_monitor_enabled: false,
+      monitor_interval_seconds: 8,
+      monitor_timeout_seconds: 0.5,
+      monitor_failure_threshold: 2,
+      monitor_recovery_threshold: 4,
+    })
+    expect(sent[0].is_monitor_enabled).toBeNull()
   })
 })
 
@@ -213,5 +275,105 @@ describe('what may become a source token', () => {
     '12345::z',
   ])('refuses %s', (value) => {
     expect(looksLikeAddressOrCidr(value)).toBe(false)
+  })
+})
+
+// vi.mock is hoisted above the static import of RouteFormDialog, so the dialog
+// module is loaded with the mocked `api` as well; the pure-function tests
+// above never reach the network either way.
+vi.mock('@/lib/api', async () => {
+  const actual = await vi.importActual<typeof import('@/lib/api')>('@/lib/api')
+  return {
+    ...actual,
+    api: { get: vi.fn(), post: vi.fn(), patch: vi.fn(), put: vi.fn(), delete: vi.fn() },
+  }
+})
+
+const { api } = await import('@/lib/api')
+const { TunnelDestination } = await import('./RouteFormDialog')
+
+/**
+ * The peer of a tunnel is what the destination is prefilled with. The prefill
+ * ran off the peer query resolving, without telling a tunnel picked inside the
+ * dialog from a rule that was loaded for editing: the parent's onPick
+ * substitutes the peer into destination_address, so opening the edit of a
+ * rule whose tunnel peer had changed since the rule was written, and pressing
+ * save, rewrote the relay target without the operator touching the field.
+ */
+describe('the tunnel destination peer prefill', () => {
+  afterEach(() => {
+    cleanup()
+    vi.clearAllMocks()
+  })
+
+  const tunnels = [
+    {
+      tunnel: {
+        tunnel_id: 7,
+        interface_name: 'gre-a-1',
+        display_name: null,
+        local_endpoint: '203.0.113.10',
+        remote_endpoint: '198.51.100.20',
+      },
+      observed: null,
+    },
+    {
+      tunnel: {
+        tunnel_id: 8,
+        interface_name: 'gre-b-1',
+        display_name: null,
+        local_endpoint: '203.0.113.10',
+        remote_endpoint: '198.51.100.30',
+      },
+      observed: null,
+    },
+  ] as unknown as TunnelListResponse['tunnels']
+
+  function client() {
+    return new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  }
+
+  function wrap(children: ReactNode) {
+    return <QueryClientProvider client={client()}>{children}</QueryClientProvider>
+  }
+
+  it('leaves the destination of a saved rule alone when its peer loads', async () => {
+    vi.mocked(api.get).mockResolvedValue({ peer_address: '198.51.100.99' } as never)
+    const onPick = vi.fn()
+
+    render(wrap(<TunnelDestination tunnels={tunnels} tunnelId={7} onPick={onPick} />))
+
+    // The peer query ran and the picker rendered with what came back.
+    expect(await screen.findByText(/Prefilled with gre-a-1/)).toBeInTheDocument()
+    expect(api.get).toHaveBeenCalledWith('/tunnels/7/routes')
+    // And still nothing was written over the destination the rule was saved
+    // with: the effect had its chance and took none of it.
+    await act(async () => {})
+    expect(onPick).not.toHaveBeenCalled()
+  })
+
+  it('prefills the destination once a tunnel is picked in the dialog', async () => {
+    vi.mocked(api.get).mockResolvedValue({ peer_address: '198.51.100.99' } as never)
+    const onPick = vi.fn()
+
+    const queryClient = client()
+    const view = render(
+      <QueryClientProvider client={queryClient}>
+        <TunnelDestination tunnels={tunnels} tunnelId={null} onPick={onPick} />
+      </QueryClientProvider>,
+    )
+    expect(api.get).not.toHaveBeenCalled()
+
+    // The dialog's own onPick stored the picked tunnel; what comes back here
+    // is the dialog rendering the picker with that id.
+    view.rerender(
+      <QueryClientProvider client={queryClient}>
+        <TunnelDestination tunnels={tunnels} tunnelId={7} onPick={onPick} />
+      </QueryClientProvider>,
+    )
+
+    expect(await screen.findByText(/Prefilled with gre-a-1/)).toBeInTheDocument()
+    await act(async () => {})
+    expect(onPick).toHaveBeenCalledWith(7, '198.51.100.99')
   })
 })

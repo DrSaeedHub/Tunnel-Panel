@@ -10,7 +10,16 @@
 // ---------------------------------------------------------------- lookups
 
 /** Fixed lookup identifiers, spaced by ten (internal/model/lookup.go). */
-export const TunnelType = { GRE: 10, GRETAP: 20, IP6GRE: 30, IP6GRETAP: 40 } as const
+export const TunnelType = {
+  GRE: 10,
+  GRETAP: 20,
+  IP6GRE: 30,
+  IP6GRETAP: 40,
+  IPIP: 50,
+  SIT: 60,
+  ERSPAN: 70,
+  BAREUDP: 80,
+} as const
 export const TunnelSide = { A: 10, B: 20 } as const
 export const PersistenceType = { Systemd: 10, Networkd: 20, Runtime: 30 } as const
 export const MonitorState = {
@@ -43,6 +52,8 @@ export interface User {
   username: string
   is_active: boolean
   last_login_date: string | null
+  failed_login_count: number
+  locked_until_date: string | null
   created_date: string
 }
 
@@ -84,6 +95,13 @@ export interface UpdateRelease {
   url?: string
   published_at?: string
   notes?: string
+  /** A release the repository published as a pre-release. */
+  prerelease?: boolean
+}
+
+/** The repository's releases, newest first, for the rollback picker. */
+export interface UpdateReleasesResponse {
+  releases: UpdateRelease[]
 }
 
 /**
@@ -158,12 +176,15 @@ export interface SystemInfo {
 }
 
 export interface Capabilities {
+  iproute2_version?: string
   tunnel_types: {
     tunnel_type_id: number
     title: string
     supported: boolean
     link_manager: string
     note?: string
+    candidates?: string[]
+    state?: 'supported' | 'unsupported' | 'unknown'
   }[]
   persistence: {
     persistence_type_id: number
@@ -172,7 +193,7 @@ export interface Capabilities {
     note?: string
   }[]
   link_managers: Record<string, unknown>
-  tools: { name: string; path?: string; available: boolean }[]
+  tools: { name: string; path?: string; available: boolean; version?: string }[]
   kernel: { release: string; loaded_modules: Record<string, boolean> }
   complete: boolean
 }
@@ -272,6 +293,17 @@ export interface Tunnel {
   encap_limit: number | null
   traffic_class: string | null
   flow_label: string | null
+
+  // ERSPAN tunnel modes only.
+  erspan_version: number | null
+  erspan_index: number | null
+  erspan_direction: string | null
+  erspan_hardware_id: number | null
+
+  // BareUDP tunnel modes only.
+  bareudp_port: number | null
+  bareudp_src_port: number | null
+  bareudp_ethertype: string | null
 
   address_pool_id: number | null
   is_enabled: boolean
@@ -499,6 +531,13 @@ export interface TunnelInput {
   encap_limit: number | null
   traffic_class?: string
   flow_label?: string
+  erspan_version?: number | null
+  erspan_index?: number | null
+  erspan_direction?: string
+  erspan_hardware_id?: number | null
+  bareudp_port?: number | null
+  bareudp_src_port?: number | null
+  bareudp_ethertype?: string
   address_pool_id: number | null
   addresses: AddressInput[]
   is_enabled: boolean
@@ -1761,6 +1800,12 @@ export interface RouteInput {
   fwmark?: number | null
   max_connections_per_source?: number | null
   connection_rate_limit?: number | null
+  is_monitor_enabled?: boolean | null
+  monitor_mode_id?: number | null
+  monitor_interval_seconds?: number | null
+  monitor_timeout_seconds?: number | null
+  monitor_failure_threshold?: number | null
+  monitor_recovery_threshold?: number | null
   is_enabled?: boolean
   sort_order?: number
   destinations?: RouteDestinationInput[]
@@ -1779,6 +1824,10 @@ export interface RouteDestinationInput {
   /** Null clears an override and goes back to inheriting the rule's. */
   is_monitor_enabled?: boolean | null
   monitor_port?: number | null
+  monitor_interval_seconds?: number | null
+  monitor_timeout_seconds?: number | null
+  monitor_failure_threshold?: number | null
+  monitor_recovery_threshold?: number | null
 }
 
 export interface RouteAllowedSourceInput {
@@ -1798,9 +1847,24 @@ export interface RouteAllowedSourceInput {
 export interface PanelAddress {
   bind_host: string
   port: number
+  /** Empty means the server chooses a certificate name or bind address. */
+  public_host: string
+  /** The host used in the URL reported to the operator. */
+  url_host: string
+  certificate_hosts: string[]
   web_path: string
   base_path: string
   url: string
+  tls_enabled: boolean
+  http_enabled: boolean
+  tls_cert_file: string
+  tls_key_file: string
+  tls_certificate_expiry?: {
+    expires_at: string
+    days_remaining: number
+    expired: boolean
+  }
+  tls_certificate_expiry_error?: boolean
   sources: { port: string; web_path: string }
   /** Present only when the configured port could not be bound. */
   fallback?: {
@@ -1830,8 +1894,11 @@ export interface PanelAddressChange {
   previous_url: string
   port: number
   web_path: string
+  tls_enabled: boolean
+  http_enabled: boolean
   health_url: string
   restarting: boolean
+  automatic_redirect: boolean
   /** False when the change moves the cookie path, so signing in again is expected. */
   session_survives: boolean
   detail: string

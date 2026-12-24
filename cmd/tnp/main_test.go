@@ -85,7 +85,8 @@ func TestEveryMenuOptionIsAlsoASubcommand(t *testing.T) {
 	// Every subcommand dispatch knows about, taken from the switch itself so a
 	// new one cannot be added without appearing here.
 	subcommands := []string{
-		"status", "url", "set-port", "set-web-path", "set-username", "reset-password",
+		"status", "url", "set-port", "set-web-path", "set-http-access", "set-https", "set-public-host",
+		"settings", "set-username", "reset-password",
 		"restart", "logs", "update", "reinstall", "uninstall",
 	}
 	for _, name := range subcommands {
@@ -161,6 +162,66 @@ func TestHelpAndVersionNeedNoRootAndNoInstallation(t *testing.T) {
 		if out.Len() == 0 {
 			t.Errorf("tnp %v printed nothing", args)
 		}
+	}
+}
+
+func TestUninstallPurgeOptionsRequirePanelRemoval(t *testing.T) {
+	for _, args := range [][]string{{"--purge-data"}, {"--purge-tunnels"}, {"--cli", "--purge-data"}} {
+		a := &app{out: &bytes.Buffer{}, err: &bytes.Buffer{}, assumeYes: true}
+		if got := a.cmdUninstall(context.Background(), args); got != exitUsage {
+			t.Errorf("cmdUninstall(%v) = %d, want usage error", args, got)
+		}
+	}
+	a := &app{out: &bytes.Buffer{}, err: &bytes.Buffer{}}
+	if got := a.cmdUninstall(context.Background(), []string{"--yes"}); got != exitUsage {
+		t.Errorf("cmdUninstall(--yes) = %d, want usage error for missing mode", got)
+	}
+	if !a.assumeYes {
+		t.Error("cmdUninstall did not recognize the global --yes flag")
+	}
+	if strings.Contains(a.err.(*bytes.Buffer).String(), `unknown flag "--yes"`) {
+		t.Error("cmdUninstall rejected the global confirmation flag")
+	}
+}
+
+func TestMenuPanelUninstallPassesOnlySubcommandFlags(t *testing.T) {
+	tests := []struct {
+		name                    string
+		purgeTunnels, purgeData bool
+		want                    []string
+	}{
+		{name: "keep data", want: []string{"--panel"}},
+		{name: "purge tunnels", purgeTunnels: true, want: []string{"--panel", "--purge-tunnels"}},
+		{name: "purge data", purgeData: true, want: []string{"--panel", "--purge-data"}},
+		{name: "purge both", purgeTunnels: true, purgeData: true, want: []string{"--panel", "--purge-tunnels", "--purge-data"}},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			got := menuPanelUninstallArgs(test.purgeTunnels, test.purgeData)
+			if strings.Join(got, " ") != strings.Join(test.want, " ") {
+				t.Errorf("menuPanelUninstallArgs() = %v, want %v", got, test.want)
+			}
+		})
+	}
+}
+
+func TestMaintenanceCommandsRejectUnexpectedArguments(t *testing.T) {
+	tests := []struct {
+		name string
+		run  func(*app) int
+	}{
+		{"restart", func(a *app) int { return a.cmdRestart(context.Background(), []string{"--force"}) }},
+		{"reinstall", func(a *app) int { return a.cmdReinstall(context.Background(), []string{"--force"}) }},
+		{"update", func(a *app) int { return a.cmdUpdate(context.Background(), []string{"--force"}) }},
+		{"logs", func(a *app) int { return a.cmdLogs(context.Background(), []string{"unexpected"}) }},
+	}
+	for _, test := range tests {
+		t.Run(test.name, func(t *testing.T) {
+			a := &app{out: &bytes.Buffer{}, err: &bytes.Buffer{}}
+			if got := test.run(a); got != exitUsage {
+				t.Errorf("command returned %d, want usage error", got)
+			}
+		})
 	}
 }
 

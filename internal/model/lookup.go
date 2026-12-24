@@ -15,6 +15,10 @@ const (
 	TunnelTypeGRETAP    int64 = 20
 	TunnelTypeIP6GRE    int64 = 30
 	TunnelTypeIP6GRETAP int64 = 40
+	TunnelTypeIPIP      int64 = 50
+	TunnelTypeSIT       int64 = 60
+	TunnelTypeERSPAN    int64 = 70
+	TunnelTypeBareUDP   int64 = 80
 )
 
 // TunnelSide identifiers. A and B are the two ends of one tunnel; neither has a
@@ -234,6 +238,10 @@ var tunnelTypeKinds = map[int64]string{
 	TunnelTypeGRETAP:    "gretap",
 	TunnelTypeIP6GRE:    "ip6gre",
 	TunnelTypeIP6GRETAP: "ip6gretap",
+	TunnelTypeIPIP:      "ipip",
+	TunnelTypeSIT:       "sit",
+	TunnelTypeERSPAN:    "erspan",
+	TunnelTypeBareUDP:   "bareudp",
 }
 
 // TunnelTypeKind returns the kernel's name for a tunnel type, or "" when the
@@ -310,6 +318,14 @@ func IsIPv6TunnelType(id int64) bool {
 	return id == TunnelTypeIP6GRE || id == TunnelTypeIP6GRETAP
 }
 
+// IsERSPANTunnelType reports whether a tunnel type is ERSPAN, which carries its
+// own version, index, direction and hardware identifier.
+func IsERSPANTunnelType(id int64) bool { return id == TunnelTypeERSPAN }
+
+// IsBareUDPTunnelType reports whether a tunnel type is BareUDP, which carries a
+// destination port, source port and ethertype.
+func IsBareUDPTunnelType(id int64) bool { return id == TunnelTypeBareUDP }
+
 // SideSlot returns the canonical slot letter for a TunnelSide identifier.
 // A and B are simply the two ends of one tunnel and neither has a special
 // role (§5.4).
@@ -364,6 +380,10 @@ func LookupTables() []LookupTable {
 			{TunnelTypeGRETAP, "GRETAP"},
 			{TunnelTypeIP6GRE, "IP6GRE"},
 			{TunnelTypeIP6GRETAP, "IP6GRETAP"},
+			{TunnelTypeIPIP, "IPIP"},
+			{TunnelTypeSIT, "SIT"},
+			{TunnelTypeERSPAN, "ERSPAN"},
+			{TunnelTypeBareUDP, "BareUDP"},
 		}},
 		{Name: "TunnelSide", Values: []LookupValue{
 			{TunnelSideA, "A"},

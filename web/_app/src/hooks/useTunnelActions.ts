@@ -1,11 +1,13 @@
 import { useCallback, useState } from 'react'
 import { useQueryClient } from '@tanstack/react-query'
+import type { TFunction } from 'i18next'
 import { useTranslation } from 'react-i18next'
 
 import { ApiError, api } from '@/lib/api'
-import type { ActionResponse, DeleteReport, VerifyReport } from '@/lib/types'
+import type { ActionResponse, DeleteReport } from '@/lib/types'
 import { useToast } from '@/providers/ToastProvider'
 import { describeError } from '@/components/ui/feedback'
+import { verificationFailures, verificationPassed } from '@/lib/verification'
 
 export type TunnelAction = 'up' | 'down' | 'restart' | 'reapply'
 
@@ -41,6 +43,8 @@ export function useTunnelActions(): ActionState {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['tunnels'] }),
       queryClient.invalidateQueries({ queryKey: ['monitor'] }),
+      queryClient.invalidateQueries({ queryKey: ['routes'] }),
+      queryClient.invalidateQueries({ queryKey: ['forwarding'] }),
       queryClient.invalidateQueries({ queryKey: ['reconcile'] }),
     ])
   }, [queryClient])
@@ -143,31 +147,10 @@ export function useTunnelActions(): ActionState {
   return { pending, run, remove, setMonitoring }
 }
 
-/**
- * Whether an apply actually succeeded.
- *
- * A skipped check is neither a pass nor a failure and must not be counted as
- * either, and a non-fatal check that failed — peer reachability, which depends
- * on the far end existing yet — is reported without failing the operation.
- */
-export function verificationPassed(report: VerifyReport | undefined): boolean {
-  if (!report) return true
-  if (report.ok) return true
-  return !(report.checks ?? []).some((check) => check.fatal && !check.ok && !check.skipped)
-}
-
-export function verificationFailures(report: VerifyReport | undefined): string[] {
-  if (!report) return []
-  if (report.failures?.length) return report.failures
-  return report.checks
-    .filter((check) => check.fatal && !check.ok && !check.skipped)
-    .map((check) => check.detail || check.name)
-}
-
 function describeAction(
   action: TunnelAction,
   name: string,
-  t: (key: string, options?: Record<string, unknown>) => string,
+  t: TFunction,
 ): string {
   const label = {
     up: t('actions.enable'),

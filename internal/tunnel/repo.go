@@ -41,6 +41,8 @@ const tunnelColumns = `
 	HasInputChecksum, HasOutputChecksum, HasInputSequence, HasOutputSequence,
 	IsPathMtuDiscovery, IsIgnoreDf, FwMark, TxQueueLength,
 	HopLimit, EncapLimit, TrafficClass, FlowLabel,
+	ErspanVersion, ErspanIndex, ErspanDirection, ErspanHardwareID,
+	BareUDPPort, BareUDPSrcPort, BareUDPEtherType,
 	AddressPoolID, IsEnabled, IsManaged, IsNameTemplated,
 	ApplyStatusID, LastAppliedDate, LastApplyError, Note, TagsJson,
 	MonitorIntervalSeconds, MonitorTimeoutSeconds, MonitorPacketSize, MonitorWindowSize,
@@ -76,7 +78,10 @@ func scanTunnel(scan func(...any) error) (model.Tunnel, error) {
 	var (
 		tunnelNumber, ikey, okey, fwMark, txQueueLength     sql.NullInt64
 		hopLimit, encapLimit, addressPoolID                 sql.NullInt64
+		erspanVersion, erspanIndex, erspanHardwareID        sql.NullInt64
+		bareudpPort, bareudpSrcPort                         sql.NullInt64
 		displayName, bindDevice, trafficClass, flowLabel    sql.NullString
+		erspanDirection, bareudpEtherType                   sql.NullString
 		lastAppliedDate, lastApplyError, note, tagsJson     sql.NullString
 		monitorTarget                                       sql.NullString
 		monitorInterval, monitorTimeout, monitorDegradedRtt sql.NullFloat64
@@ -98,6 +103,8 @@ func scanTunnel(scan func(...any) error) (model.Tunnel, error) {
 		&hasInputChecksum, &hasOutputChecksum, &hasInputSequence, &hasOutputSequence,
 		&isPathMtuDiscovery, &isIgnoreDf, &fwMark, &txQueueLength,
 		&hopLimit, &encapLimit, &trafficClass, &flowLabel,
+		&erspanVersion, &erspanIndex, &erspanDirection, &erspanHardwareID,
+		&bareudpPort, &bareudpSrcPort, &bareudpEtherType,
 		&addressPoolID, &isEnabled, &isManaged, &isNameTemplated,
 		&t.ApplyStatusID, &lastAppliedDate, &lastApplyError, &note, &tagsJson,
 		&monitorInterval, &monitorTimeout, &monitorPacketSize, &monitorWindowSize,
@@ -126,6 +133,13 @@ func scanTunnel(scan func(...any) error) (model.Tunnel, error) {
 	t.EncapLimit = nullInt(encapLimit)
 	t.TrafficClass = nullString(trafficClass)
 	t.FlowLabel = nullString(flowLabel)
+	t.ErspanVersion = nullInt(erspanVersion)
+	t.ErspanIndex = nullInt(erspanIndex)
+	t.ErspanDirection = nullString(erspanDirection)
+	t.ErspanHardwareID = nullInt(erspanHardwareID)
+	t.BareUDPPort = nullInt(bareudpPort)
+	t.BareUDPSrcPort = nullInt(bareudpSrcPort)
+	t.BareUDPEtherType = nullString(bareudpEtherType)
 	t.AddressPoolID = nullInt(addressPoolID)
 	t.IsEnabled = isEnabled != 0
 	t.IsManaged = isManaged != 0
@@ -281,11 +295,13 @@ func (r *Repo) ExistingTunnels(ctx context.Context) ([]validate.ExistingTunnel, 
 	for _, rec := range records {
 		existing := validate.ExistingTunnel{
 			TunnelID:       rec.TunnelID,
+			TunnelTypeID:   rec.TunnelTypeID,
 			InterfaceName:  rec.InterfaceName,
 			LocalEndpoint:  rec.LocalEndpoint,
 			RemoteEndpoint: rec.RemoteEndpoint,
 			IKey:           rec.IKey,
 			OKey:           rec.OKey,
+			BareUDPPort:    rec.BareUDPPort,
 		}
 		for _, a := range rec.Addresses {
 			existing.Addresses = append(existing.Addresses, validate.AddressInput{
@@ -320,13 +336,14 @@ func (r *Repo) Insert(ctx context.Context, in validate.TunnelInput, isManaged, i
 			HasInputChecksum, HasOutputChecksum, HasInputSequence, HasOutputSequence,
 			IsPathMtuDiscovery, IsIgnoreDf, FwMark, TxQueueLength,
 			HopLimit, EncapLimit, TrafficClass, FlowLabel,
+			ErspanVersion, ErspanIndex, ErspanDirection, ErspanHardwareID,
+			BareUDPPort, BareUDPSrcPort, BareUDPEtherType,
 			AddressPoolID, IsEnabled, IsManaged, IsNameTemplated,
 			MonitorIntervalSeconds, MonitorTimeoutSeconds, MonitorPacketSize, MonitorWindowSize,
 			MonitorDegradedLossPercent, MonitorDownLossPercent, MonitorDegradedRttMs,
 			MonitorStateChangeSamples,
 			ApplyStatusID, CreatedDate, UpdatedDate, IsDeleted
-		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?,
-		          ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
+		) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)`,
 		in.TunnelTypeID, in.TunnelSideID, in.PersistenceTypeID, in.InterfaceName, emptyToNull(in.DisplayName), in.TunnelNumber,
 		in.LocalEndpoint, in.RemoteEndpoint, emptyToNull(in.BindDevice),
 		in.Ttl, in.Tos, in.Mtu, in.IKey, in.OKey,
@@ -334,6 +351,8 @@ func (r *Repo) Insert(ctx context.Context, in validate.TunnelInput, isManaged, i
 		boolInt(in.HasInputSequence), boolInt(in.HasOutputSequence),
 		boolInt(in.IsPathMtuDiscovery), boolInt(in.IsIgnoreDf), in.FwMark, in.TxQueueLength,
 		in.HopLimit, in.EncapLimit, emptyToNull(in.TrafficClass), emptyToNull(in.FlowLabel),
+		in.ErspanVersion, in.ErspanIndex, emptyToNull(in.ErspanDirection), in.ErspanHardwareID,
+		in.BareUDPPort, in.BareUDPSrcPort, emptyToNull(in.BareUDPEtherType),
 		in.AddressPoolID, boolInt(in.IsEnabled), boolInt(isManaged), boolInt(isNameTemplated),
 		in.MonitorIntervalSeconds, in.MonitorTimeoutSeconds, in.MonitorPacketSize, in.MonitorWindowSize,
 		in.MonitorDegradedLossPercent, in.MonitorDownLossPercent, in.MonitorDegradedRttMs,
@@ -373,6 +392,8 @@ func (r *Repo) Update(ctx context.Context, id int64, in validate.TunnelInput, is
 			HasInputChecksum = ?, HasOutputChecksum = ?, HasInputSequence = ?, HasOutputSequence = ?,
 			IsPathMtuDiscovery = ?, IsIgnoreDf = ?, FwMark = ?, TxQueueLength = ?,
 			HopLimit = ?, EncapLimit = ?, TrafficClass = ?, FlowLabel = ?,
+			ErspanVersion = ?, ErspanIndex = ?, ErspanDirection = ?, ErspanHardwareID = ?,
+			BareUDPPort = ?, BareUDPSrcPort = ?, BareUDPEtherType = ?,
 			AddressPoolID = ?, IsEnabled = ?, IsNameTemplated = ?,
 			MonitorIntervalSeconds = ?, MonitorTimeoutSeconds = ?, MonitorPacketSize = ?,
 			MonitorWindowSize = ?, MonitorDegradedLossPercent = ?, MonitorDownLossPercent = ?,
@@ -386,6 +407,8 @@ func (r *Repo) Update(ctx context.Context, id int64, in validate.TunnelInput, is
 		boolInt(in.HasInputSequence), boolInt(in.HasOutputSequence),
 		boolInt(in.IsPathMtuDiscovery), boolInt(in.IsIgnoreDf), in.FwMark, in.TxQueueLength,
 		in.HopLimit, in.EncapLimit, emptyToNull(in.TrafficClass), emptyToNull(in.FlowLabel),
+		in.ErspanVersion, in.ErspanIndex, emptyToNull(in.ErspanDirection), in.ErspanHardwareID,
+		in.BareUDPPort, in.BareUDPSrcPort, emptyToNull(in.BareUDPEtherType),
 		in.AddressPoolID, boolInt(in.IsEnabled), boolInt(isNameTemplated),
 		in.MonitorIntervalSeconds, in.MonitorTimeoutSeconds, in.MonitorPacketSize,
 		in.MonitorWindowSize, in.MonitorDegradedLossPercent, in.MonitorDownLossPercent,

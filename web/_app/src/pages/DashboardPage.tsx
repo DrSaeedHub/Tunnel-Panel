@@ -18,9 +18,12 @@ import { Badge, EmptyState, ErrorState, Skeleton } from '@/components/ui/feedbac
 import { Technical } from '@/components/ui/technical'
 import { StaleWrapper } from '@/components/layout/LiveIndicator'
 import { AttentionCard } from '@/components/dashboard/AttentionCard'
+import { CertificateExpiryCard } from '@/components/dashboard/CertificateExpiryCard'
 import { CpuCard, DiskCard, MemoryCard, SwapCard } from '@/components/dashboard/ResourceCards'
 import { TrafficCard } from '@/components/dashboard/TrafficCard'
 import { RoutesStrip } from '@/components/dashboard/RoutesStrip'
+import { SmartAdvisorCard } from '@/components/dashboard/SmartAdvisorCard'
+import { LoginActivityCard } from '@/components/auth/LoginActivityCard'
 import { useDocumentTitle } from '@/hooks/useDocumentTitle'
 
 type MonitorContext = ReturnType<typeof useMonitorSummary>
@@ -69,8 +72,13 @@ export default function DashboardPage() {
 
   return (
     <div className="space-y-4 sm:space-y-5">
+      <SystemStrip />
+
       {/* Absent unless something actually disagrees, so it means something
           when it appears. The machine itself always leads. */}
+      <CertificateExpiryCard />
+      <SmartAdvisorCard monitor={monitor} />
+      <LoginActivityCard compact />
       <AttentionCard />
 
       {metrics.isLoading || !metrics.latest ? (
@@ -116,8 +124,6 @@ export default function DashboardPage() {
 
       {/* Relaying is the other half of what this server does. */}
       <RoutesStrip snapshot={metrics.latest} />
-
-      <SystemStrip />
     </div>
   )
 }

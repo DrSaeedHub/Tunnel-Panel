@@ -3,6 +3,7 @@ import { initReactI18next } from 'react-i18next'
 
 import en from './locales/en'
 import fa from './locales/fa'
+import ru from './locales/ru'
 
 /**
  * The language registry.
@@ -26,6 +27,7 @@ export interface LanguageDefinition {
 export const languages: LanguageDefinition[] = [
   { code: 'en', nativeName: 'English', dir: 'ltr', digits: 'latin', resources: en },
   { code: 'fa', nativeName: 'فارسی', dir: 'rtl', digits: 'persian', resources: fa },
+  { code: 'ru', nativeName: 'Русский', dir: 'ltr', digits: 'latin', resources: ru },
 ]
 
 export const defaultLanguage = 'en'

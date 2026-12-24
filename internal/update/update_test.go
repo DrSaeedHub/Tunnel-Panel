@@ -58,22 +58,123 @@ func TestParseVersionRejectsWhatItCannotOrder(t *testing.T) {
 	}
 }
 
+func TestDefaultInstallerURLTracksLiveAlfaBranch(t *testing.T) {
+	const want = "https://raw.githubusercontent.com/profazel/Tunnel-Panel/alfa/scripts/install.sh"
+	if DefaultInstallerURL != want {
+		t.Fatalf("DefaultInstallerURL = %q, want live alfa URL %q", DefaultInstallerURL, want)
+	}
+}
+
+// The suffix reaches the installer as an argument and may shape a download
+// path, so it is a version grammar rather than free text.
+func TestVersionSuffixIsRestrictedToVersionCharacters(t *testing.T) {
+	for _, bad := range []string{
+		"v1.2.3-../../x", "v1.2.3-; reboot", "v1.2.3-", "v1.2.3-rc 1",
+		"v1.2.3+../../x", "v1.2.3-$(reboot)", "v1.2.3-rc/1",
+	} {
+		if _, ok := ParseVersion(bad); ok {
+			t.Errorf("ParseVersion(%q) accepted a suffix that is not a version", bad)
+		}
+	}
+	for _, good := range []string{"v1.2.3-rc.1", "v1.2.3-abc1234", "v1.2.3+build.7", "v1.2.3-0"} {
+		if _, ok := ParseVersion(good); !ok {
+			t.Errorf("ParseVersion(%q) refused a real tag", good)
+		}
+	}
+}
+
+// Build metadata is ignored for ordering: v1.2.3-rc.1+build.5 is the rc.1
+// prerelease, and v1.2.3+build.7 is the plain release. A build stamped with
+// metadata must still be told about newer releases, which it is not while the
+// metadata makes it read as a prerelease or fails to parse at all.
+func TestBuildMetadataIsIgnoredForOrdering(t *testing.T) {
+	v, ok := ParseVersion("v1.2.3-rc.1+build.5")
+	if !ok || v.Pre != "rc.1" || v.Raw != "v1.2.3-rc.1+build.5" {
+		t.Fatalf("ParseVersion(v1.2.3-rc.1+build.5) = %+v, %v", v, ok)
+	}
+	v, ok = ParseVersion("v1.2.3+build.7")
+	if !ok || v.Pre != "" || !v.IsRelease() {
+		t.Fatalf("ParseVersion(v1.2.3+build.7) = %+v, %v", v, ok)
+	}
+	if !Newer("v1.2.3+build.7", "v1.2.4") {
+		t.Error("a build with metadata was never told a newer release exists")
+	}
+	if Newer("v1.2.3", "v1.2.3+build.7") {
+		t.Error("build metadata alone counts as an update")
+	}
+	if Newer("v1.2.3", "v1.2.3-rc.1+build.5") {
+		t.Error("a prerelease with metadata counts as an update")
+	}
+}
+
+// Prerelease identifiers order the way semantic versioning orders them:
+// numerically when they are numbers, so rc.10 is newer than rc.9, numbers
+// before words, and more identifiers after fewer equal ones.
+func TestPrereleasesOrderTheWaySemverOrdersThem(t *testing.T) {
+	rc9, _ := ParseVersion("v1.2.3-rc.9")
+	rc10, _ := ParseVersion("v1.2.3-rc.10")
+	if !rc9.Less(rc10) || rc10.Less(rc9) {
+		t.Errorf("rc.9 < rc.10 = %v, rc.10 < rc.9 = %v", rc9.Less(rc10), rc10.Less(rc9))
+	}
+	number, _ := ParseVersion("v1.2.3-1")
+	word, _ := ParseVersion("v1.2.3-alpha")
+	if !number.Less(word) || word.Less(number) {
+		t.Errorf("numeric vs alphanumeric: %v, %v", number.Less(word), word.Less(number))
+	}
+	alpha, _ := ParseVersion("v1.2.3-alpha")
+	alphaDot, _ := ParseVersion("v1.2.3-alpha.1")
+	if !alpha.Less(alphaDot) || alphaDot.Less(alpha) {
+		t.Errorf("alpha vs alpha.1: %v, %v", alpha.Less(alphaDot), alphaDot.Less(alpha))
+	}
+	same, _ := ParseVersion("v1.2.3-rc.9")
+	if rc9.Less(same) || same.Less(rc9) {
+		t.Error("equal prereleases ordered against each other")
+	}
+}
+
 // The check has to follow the installation. A fork's panel that checked this
 // repository would offer its operator a version its own release base does not
 // serve, and the install would then fail on a 404.
 func TestTheRepositoryFollowsTheReleaseBase(t *testing.T) {
 	cases := map[string]string{
-		DefaultReleaseBase: "DrSaeedHub/Tunnel-Panel",
-		"https://github.com/someone/their-fork/releases/download": "someone/their-fork",
+		DefaultReleaseBase: "profazel/Tunnel-Panel",
+		"https://github.com/drs/gre-panel/releases/download":          "profazel/Tunnel-Panel",
+		"https://github.com/Shellgate/Tunnel-Panel/releases/download": "profazel/Tunnel-Panel",
+		"https://github.com/AirShark/Tunnel-Panel/releases/download":  "profazel/Tunnel-Panel",
+		"https://github.com/sageparadax/Tunnel-Panel/releases/download": "profazel/Tunnel-Panel",
+		"https://github.com/someone/their-fork/releases/download":     "someone/their-fork",
 		// Not a GitHub URL, and an offline bundle's local directory: neither
 		// names a repository, and the default is the only place left to ask.
-		"https://mirror.example.com/panel": "DrSaeedHub/Tunnel-Panel",
-		"/opt/gre-panel-bundle/artifacts":  "DrSaeedHub/Tunnel-Panel",
-		"":                                 "DrSaeedHub/Tunnel-Panel",
+		"https://mirror.example.com/panel": "profazel/Tunnel-Panel",
+		"/opt/gre-panel-bundle/artifacts":  "profazel/Tunnel-Panel",
+		"":                                 "profazel/Tunnel-Panel",
 	}
 	for base, want := range cases {
 		if got := repositoryOf(base); got != want {
 			t.Errorf("repositoryOf(%q) = %q, want %q", base, got, want)
+		}
+	}
+}
+
+func TestNormalizeReleaseBaseMigratesOnlyTheOldUpstream(t *testing.T) {
+	for _, tc := range []struct {
+		base string
+		want string
+	}{
+		{"https://github.com/drs/gre-panel/releases/download", DefaultReleaseBase},
+		{"https://github.com/DRS/GRE-PANEL/releases/download", DefaultReleaseBase},
+		{"https://github.com/Shellgate/Tunnel-Panel/releases/download", DefaultReleaseBase},
+		{"https://github.com/SHELLGATE/TUNNEL-PANEL/releases/download", DefaultReleaseBase},
+		{"https://github.com/AirShark/Tunnel-Panel/releases/download", DefaultReleaseBase},
+		{"https://github.com/AIRSHARK/TUNNEL-PANEL/releases/download", DefaultReleaseBase},
+		{"https://github.com/sageparadax/Tunnel-Panel/releases/download", DefaultReleaseBase},
+		{"https://github.com/SAGEPARADAX/TUNNEL-PANEL/releases/download", DefaultReleaseBase},
+		{DefaultReleaseBase, DefaultReleaseBase},
+		{"https://github.com/someone/their-fork/releases/download", "https://github.com/someone/their-fork/releases/download"},
+		{"https://mirror.example.com/panel", "https://mirror.example.com/panel"},
+	} {
+		if got := NormalizeReleaseBase(tc.base); got != tc.want {
+			t.Errorf("NormalizeReleaseBase(%q) = %q, want %q", tc.base, got, tc.want)
 		}
 	}
 }
@@ -123,7 +224,7 @@ func TestAnAvailableUpdateIsReportedWithWhereItCameFrom(t *testing.T) {
 	if status.CheckedAt == "" || status.Error != "" {
 		t.Errorf("a successful check reported %q at %q", status.Error, status.CheckedAt)
 	}
-	if status.Source != "DrSaeedHub/Tunnel-Panel" {
+	if status.Source != "profazel/Tunnel-Panel" {
 		t.Errorf("source = %q", status.Source)
 	}
 }
@@ -510,9 +611,59 @@ func TestWhatCannotUpdateSaysWhy(t *testing.T) {
 
 func TestOnlyAVersionOrLatestIsAccepted(t *testing.T) {
 	applier, _ := newApplier(t, exec.NewFakeRunner(), nil)
-	for _, bad := range []string{"; reboot", "main", "v0.1", "../../etc"} {
+	for _, bad := range []string{"; reboot", "main", "v0.1", "../../etc", "v1.2.3-../../x", "v1.2.3-; reboot"} {
 		if _, err := applier.Start(context.Background(), bad, "admin"); err == nil {
 			t.Errorf("%q was accepted as a version to install", bad)
+		}
+	}
+}
+
+// A state file that cannot be parsed is not "no update has happened": treating
+// it as idle would let a panel forget a run that may still be going.
+func TestACorruptStateFileIsNotMistakenForIdle(t *testing.T) {
+	applier, dir := newApplier(t, exec.NewFakeRunner(), nil)
+	path := filepath.Join(dir, "update-state.json")
+	if err := os.WriteFile(path, []byte("{not json"), 0o600); err != nil {
+		t.Fatalf("writing the corrupt state: %v", err)
+	}
+
+	if _, err := applier.Start(context.Background(), "v0.2.0", "admin"); err == nil {
+		t.Fatal("an update was started over a corrupt state record")
+	}
+	if state := applier.State(context.Background()); state.Stage == StageIdle {
+		t.Fatal("a corrupt state was read as an idle panel")
+	}
+	// The record is left in place so an operator can see what is wrong with it.
+	if body, err := os.ReadFile(path); err != nil || string(body) != "{not json" {
+		t.Errorf("the corrupt record was overwritten: %q, %v", body, err)
+	}
+}
+
+// The state file is replaced, not truncated in place, so a reader never sees a
+// half-written record and a crash leaves either the old run or the new one.
+func TestTheStateFileIsWrittenWholeAndLeavesNoTemporary(t *testing.T) {
+	applier, dir := newApplier(t, exec.NewFakeRunner(), nil)
+	applier.write(State{Stage: StageRunning, TargetVersion: "v0.2.0", FromVersion: "v0.1.5"})
+
+	body, err := os.ReadFile(filepath.Join(dir, "update-state.json"))
+	if err != nil {
+		t.Fatalf("the state file was not written: %v", err)
+	}
+	var state State
+	if err := json.Unmarshal(body, &state); err != nil {
+		t.Fatalf("the written state is not whole: %v\n%s", err, body)
+	}
+	if state.Stage != StageRunning || state.TargetVersion != "v0.2.0" {
+		t.Errorf("the written state is %+v", state)
+	}
+
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if strings.Contains(entry.Name(), ".tmp") {
+			t.Errorf("the atomic write left a temporary file: %s", entry.Name())
 		}
 	}
 }

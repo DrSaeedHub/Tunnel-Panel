@@ -55,6 +55,7 @@ var routeDescriptions = map[string]routeSummary{
 	"GET /api/v1/system/metrics/stream":  {"Live metrics stream", "Server-sent events, one per sampling interval.", "metrics"},
 	"GET /api/v1/system/metrics/history": {"Recent readings", "The in-memory ring buffer, for sparklines.", "metrics"},
 
+	"POST /api/v1/tunnels/{id}/diagnostics/ping-once":  {"Temporary ping measurement", "Runs a bounded ping without storing a diagnostic run; useful for comparing configured tunnels.", "diagnostics"},
 	"POST /api/v1/tunnels/{id}/diagnostics/ping":       {"High-precision ping", "Streams each packet as it is decided. Delete the run to stop it.", "diagnostics"},
 	"POST /api/v1/tunnels/{id}/diagnostics/mtu-probe":  {"Path MTU probe", "Binary search with the Don't-Fragment bit set. Returns the recommended tunnel MTU and how to apply it.", "diagnostics"},
 	"POST /api/v1/tunnels/{id}/diagnostics/traceroute": {"Trace the path", "", "diagnostics"},
@@ -87,12 +88,14 @@ var routeDescriptions = map[string]routeSummary{
 	"GET /api/v1/system/interfaces":   {"Every interface on the host", "Classified physical, tunnel, loopback or other.", "system"},
 	"GET /api/v1/system/routes":       {"The routing table", "", "system"},
 	"GET /api/v1/system/address": {"Where the panel is served",
-		"The port and web path in effect, where each came from, and whether the configured port " +
-			"could actually be bound. An empty web path means the panel is served at the root.", "system"},
-	"POST /api/v1/system/address": {"Move the panel to a new port or web path",
-		"The port is bind-tested and checked against the protected ports before anything is stored. " +
-			"The response carries the new URL and is sent before the restart, because the connection " +
-			"asking the question is the one the restart breaks.", "system"},
+		"The active scheme, port, web path and TLS certificate paths, where address values came from, " +
+			"whether HTTP is enabled, the active TLS certificate's expiration time and remaining days, and whether the configured " +
+			"port could actually be bound. An empty web path means the panel is served at the root.", "system"},
+	"POST /api/v1/system/address": {"Change panel address or HTTPS",
+		"The port is bind-tested and checked against protected ports. TLS paths must be an absolute, " +
+			"matching certificate/key pair; they are atomically saved to the systemd environment file. " +
+			"http_enabled controls unencrypted HTTP and can be set to false only when HTTPS is configured. " +
+			"The response carries the new URL before the restart breaks this connection.", "system"},
 	"GET /api/v1/system/health": {"Component health", "Unauthenticated and reachable before setup, for the installer's readiness poll.", "system"},
 
 	"GET /api/v1/system/update": {"Whether a newer panel is being served",
@@ -237,7 +240,8 @@ func (s *Server) handleOpenAPI(w http.ResponseWriter, r *http.Request) {
 			"title":   "GRE Tunnel Web Panel",
 			"version": s.build.Version,
 			"description": "The panel's HTTP API. Every path below is read from the running router, " +
-				"so this document describes what this build actually serves.",
+				"so this document describes what this build actually serves. When HTTP is enabled, " +
+				"API requests may also use unencrypted HTTP; use HTTPS on untrusted networks.",
 		},
 		"servers": []map[string]any{{"url": s.cfg.PathPrefix() + "/"}},
 		"tags":    tagList,

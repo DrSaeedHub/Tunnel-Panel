@@ -150,6 +150,20 @@ type countingStore struct {
 	forgotten []int64
 }
 
+type blockingSocketTable struct {
+	once    sync.Once
+	entered chan struct{}
+	release chan struct{}
+}
+
+func (b *blockingSocketTable) Listeners() ([]rules.Listener, error) {
+	b.once.Do(func() {
+		close(b.entered)
+		<-b.release
+	})
+	return nil, nil
+}
+
 func (c *countingStore) Snapshot(ctx context.Context) error {
 	c.mu.Lock()
 	c.snapshots++
@@ -270,7 +284,7 @@ func TestCreateAppliesVerifiesAndPersists(t *testing.T) {
 	if err != nil {
 		t.Fatalf("the restore unit was not written: %v", err)
 	}
-	for _, want := range []string{"After=network-online.target", "Before=docker.service", payloadPath} {
+	for _, want := range []string{"After=network-online.target", "Before=docker.service", persist.UnitArg(payloadPath)} {
 		if !strings.Contains(string(unit), want) {
 			t.Errorf("the restore unit does not contain %q:\n%s", want, unit)
 		}
@@ -285,6 +299,96 @@ func TestCreateAppliesVerifiesAndPersists(t *testing.T) {
 	}
 	if !strings.Contains(string(sysctl), persist.PreviousMarker+"net.ipv4.ip_forward=0") {
 		t.Errorf("the sysctl file does not record what forwarding was before:\n%s", sysctl)
+	}
+}
+
+func TestCreateRevalidatesAfterWaitingForMutationLock(t *testing.T) {
+	h := newHarness(t)
+	releaseLock, err := h.service.mutation.Acquire(h.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock := func() {
+		releaseLock()
+		releaseLock = func() {}
+	}
+	defer unlock()
+
+	sockets := &blockingSocketTable{entered: make(chan struct{}), release: make(chan struct{})}
+	h.service.validator.Sockets = sockets
+	result := make(chan error, 1)
+	go func() {
+		_, err := h.service.Create(h.ctx, request("Queued relay", 2044))
+		result <- err
+	}()
+
+	// Validation has collected the stored rules and is now blocked on the
+	// socket snapshot. Adding a competing rule here makes the first validation
+	// stale before Create reaches the held mutation lock.
+	<-sockets.entered
+	if _, err := h.repo.Insert(h.ctx, request("Earlier relay", 2044).RouteInput); err != nil {
+		close(sockets.release)
+		t.Fatal(err)
+	}
+	close(sockets.release)
+	unlock()
+
+	err = <-result
+	if err == nil || !strings.Contains(err.Error(), "already forwards") {
+		t.Fatalf("Create error = %v, want the concurrent listener conflict", err)
+	}
+	records, err := h.repo.List(h.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(records) != 1 || records[0].RouteRuleTitle != "Earlier relay" {
+		t.Errorf("stale create wrote a conflicting rule: %+v", records)
+	}
+}
+
+func TestUpdateRevalidatesAfterWaitingForMutationLock(t *testing.T) {
+	h := newHarness(t)
+	created, err := h.service.Create(h.ctx, request("Existing relay", 2044))
+	if err != nil {
+		t.Fatal(err)
+	}
+	releaseLock, err := h.service.mutation.Acquire(h.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	unlock := func() {
+		releaseLock()
+		releaseLock = func() {}
+	}
+	defer unlock()
+
+	sockets := &blockingSocketTable{entered: make(chan struct{}), release: make(chan struct{})}
+	h.service.validator.Sockets = sockets
+	update := request("Updated relay", 2055)
+	result := make(chan error, 1)
+	go func() {
+		_, err := h.service.Update(h.ctx, created.Route.RouteRuleID, update)
+		result <- err
+	}()
+
+	<-sockets.entered
+	if _, err := h.repo.Insert(h.ctx, request("Earlier relay", 2055).RouteInput); err != nil {
+		close(sockets.release)
+		t.Fatal(err)
+	}
+	close(sockets.release)
+	unlock()
+
+	err = <-result
+	if err == nil || !strings.Contains(err.Error(), "already forwards") {
+		t.Fatalf("Update error = %v, want the concurrent listener conflict", err)
+	}
+	stored, err := h.repo.ByID(h.ctx, created.Route.RouteRuleID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.RouteRuleTitle != "Existing relay" || stored.BindPort != 2044 {
+		t.Errorf("stale update changed the rule despite its conflict: %+v", stored)
 	}
 }
 

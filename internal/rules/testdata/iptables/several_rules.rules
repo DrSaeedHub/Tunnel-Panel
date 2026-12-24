@@ -38,8 +38,12 @@ COMMIT
 *filter
 :GRE_PANEL_ACCT - [0:0]
 :GRE_PANEL_FWD - [0:0]
+:GRE_PANEL_COUNTER_OUT - [0:0]
+:GRE_PANEL_COUNTER_IN - [0:0]
 -F GRE_PANEL_ACCT
 -F GRE_PANEL_FWD
+-F GRE_PANEL_COUNTER_OUT
+-F GRE_PANEL_COUNTER_IN
 # route 3 "First": udp 203.0.113.10:51820 -> 172.31.7.2:51820 [nat masquerade]
 -A GRE_PANEL_ACCT -d 172.31.7.2/32 -p udp --dport 51820 -m conntrack --ctorigdst 203.0.113.10/32 --ctorigdstport 51820 -m comment --comment "grep:3"
 -A GRE_PANEL_ACCT -s 172.31.7.2/32 -p udp --sport 51820 -m conntrack --ctorigdst 203.0.113.10/32 --ctorigdstport 51820 -m comment --comment "grep:3"

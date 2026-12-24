@@ -1,13 +1,13 @@
 // Package address owns where the panel listens: the port it binds and the web
 // path it is served under.
 //
-// These two values used to live only in /etc/gre-panel.env, read by systemd and
-// handed to the process as environment variables. That made them unchangeable
-// from the panel itself, because the unit runs with ProtectSystem=full and
-// carves out only the directories the panel writes during ordinary operation —
-// /etc is read-only to it, measured on both live hosts:
+// These two values used to live only in the systemd environment file, handed
+// to the process as environment variables. That made them unchangeable from
+// the panel itself, because the unit runs with ProtectSystem=full and carves
+// out only the directories the panel writes during ordinary operation — /etc
+// is read-only to it, measured on both live hosts:
 //
-//	touch: cannot touch '/etc/gre-panel.env.probe': Read-only file system
+//	touch: cannot touch '/etc/gre-panel/gre-panel.env.probe': Read-only file system
 //
 // So they moved into the database, which the panel already owns. The
 // environment file keeps two jobs: it seeds the values on first run, and

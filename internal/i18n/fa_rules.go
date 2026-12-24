@@ -19,6 +19,8 @@ func init() {
 		"rules: the rule has no enabled destination: rule %d":              "قانون %d هیچ مقصد فعالی ندارد",
 		"rules: rule %d uses SNAT but names no source address":             "قانون %d از SNAT استفاده می‌کند اما هیچ نشانی مبدأ نمی‌دهد",
 		"rules: the bind and destination port ranges are different widths: rule %d binds %s (%d ports) and sends to %s (%d ports)": "بازه‌های پورت شنود و مقصد هم‌اندازه نیستند: قانون %d روی %s (%d پورت) گوش می‌دهد و به %s (%d پورت) می‌فرستد",
+		"rules: unsupported by this backend: the rule matches the source set %q, which the ruleset does not declare":               "این پیاده‌سازی پشتیبانی نمی‌کند: قانون با مجموعهٔ مبدأ «%q» تطبیق می‌کند که در مجموعهٔ قوانین تعریف نشده است",
+		"reading the panel's IPv6 counters: %w": "خواندن شمارنده‌های IPv6 پنل: %w",
 
 		// internal/rules/detect.go
 		"development mode: rules are rendered but never applied to this host":                                                           "حالت توسعه: قانون‌ها ساخته می‌شوند اما هرگز روی این سرور اعمال نمی‌شوند",

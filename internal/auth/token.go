@@ -40,8 +40,18 @@ type Claims struct {
 	// TokenVersion pins the token to a generation of the user's credentials.
 	// Changing a password increments it, which invalidates every token already
 	// issued without keeping any server-side session state (§18).
-	TokenVersion int64  `json:"token_version"`
-	TokenUse     string `json:"token_use"`
+	TokenVersion   int64  `json:"token_version"`
+	TokenUse       string `json:"token_use"`
+	SessionID      string `json:"sid,omitempty"`
+	Generation     int64  `json:"gen,omitempty"`
+	AbsoluteExpiry int64  `json:"aexp,omitempty"`
+}
+
+// SessionRef identifies one refresh-token family and the generation issued.
+type SessionRef struct {
+	ID             string
+	Generation     int64
+	AbsoluteExpiry time.Time
 }
 
 // Signer issues and verifies tokens with a single HMAC key.
@@ -110,6 +120,15 @@ func LoadOrCreateSecret(path string) ([]byte, error) {
 
 // Issue mints a token for a user.
 func (s *Signer) Issue(userID int64, username string, tokenVersion int64, use string, ttl time.Duration) (string, time.Time, error) {
+	return s.issue(userID, username, tokenVersion, use, ttl, SessionRef{})
+}
+
+// IssueInSession mints a token that belongs to a refresh-token family.
+func (s *Signer) IssueInSession(userID int64, username string, tokenVersion int64, use string, ttl time.Duration, ref SessionRef) (string, time.Time, error) {
+	return s.issue(userID, username, tokenVersion, use, ttl, ref)
+}
+
+func (s *Signer) issue(userID int64, username string, tokenVersion int64, use string, ttl time.Duration, ref SessionRef) (string, time.Time, error) {
 	now := time.Now()
 	expires := now.Add(ttl)
 	jti, err := randomToken(16)
@@ -128,6 +147,13 @@ func (s *Signer) Issue(userID int64, username string, tokenVersion int64, use st
 		Username:     username,
 		TokenVersion: tokenVersion,
 		TokenUse:     use,
+	}
+	if ref.ID != "" {
+		claims.SessionID = ref.ID
+		claims.Generation = ref.Generation
+		if !ref.AbsoluteExpiry.IsZero() {
+			claims.AbsoluteExpiry = ref.AbsoluteExpiry.Unix()
+		}
 	}
 	signed, err := jwt.NewWithClaims(jwt.SigningMethodHS256, claims).SignedString(s.secret)
 	if err != nil {

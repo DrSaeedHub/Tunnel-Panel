@@ -9,13 +9,16 @@ import { apiUrl } from '@/lib/bootstrap'
 import type { BackupImportAction, User } from '@/lib/types'
 import { useAuth } from '@/providers/AuthProvider'
 import { useToast } from '@/providers/ToastProvider'
+import { LoginActivityCard } from '@/components/auth/LoginActivityCard'
 import { Button } from '../ui/button'
 import { Card, CardContent, CardHeader, CardTitle } from '../ui/card'
 import { Field, Input } from '../ui/form'
 import { Badge, describeError } from '../ui/feedback'
 import { Technical } from '../ui/technical'
 
-const MIN_PASSWORD_LENGTH = 1
+const MIN_USERNAME_LENGTH = 4
+const MIN_PASSWORD_LENGTH = 4
+const RECOMMENDED_PASSWORD_LENGTH = 12
 
 export function AccountSection() {
   const { t } = useTranslation()
@@ -55,11 +58,12 @@ export function AccountSection() {
   })
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle>{t('settings.account.title')}</CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-3">
+    <>
+      <Card>
+        <CardHeader>
+          <CardTitle>{t('settings.account.title')}</CardTitle>
+        </CardHeader>
+        <CardContent className="space-y-3">
         <div className="grid gap-3 sm:grid-cols-2">
           <Field label={t('settings.account.username')} error={errors['username']}>
             {(props) => (
@@ -67,6 +71,8 @@ export function AccountSection() {
                 {...props}
                 dir="ltr"
                 autoComplete="username"
+                minLength={MIN_USERNAME_LENGTH}
+                maxLength={64}
                 value={username}
                 onChange={(event) => setUsername(event.target.value)}
               />
@@ -84,7 +90,11 @@ export function AccountSection() {
               />
             )}
           </Field>
-          <Field label={t('settings.account.newPassword')} error={errors['new_password']}>
+          <Field
+            label={t('settings.account.newPassword')}
+            description={t('setup.passwordHint', { count: RECOMMENDED_PASSWORD_LENGTH })}
+            error={errors['new_password']}
+          >
             {(props) => (
               <Input
                 {...props}
@@ -123,8 +133,10 @@ export function AccountSection() {
         >
           {t('actions.saveChanges')}
         </Button>
-      </CardContent>
-    </Card>
+        </CardContent>
+      </Card>
+      <LoginActivityCard />
+    </>
   )
 }
 
@@ -153,7 +165,11 @@ export function BackupSection() {
   const [backup, setBackup] = useState<unknown>(null)
 
   const importMutation = useMutation({
-    mutationFn: ({ dryRun }: { dryRun: boolean }) =>
+    // The parsed document travels with the request. Reading it from state
+    // would capture the value of this render, so the dry run ran against the
+    // previous file (or null) — the preview described one backup while Apply
+    // imported another.
+    mutationFn: ({ backup, dryRun }: { backup: unknown; dryRun: boolean }) =>
       api.post<{ actions: BackupImportAction[] }>('/backup/import', { backup, dry_run: dryRun }),
     onSuccess: (result, variables) => {
       if (variables.dryRun) {
@@ -173,7 +189,7 @@ export function BackupSection() {
       const parsed = JSON.parse(await file.text())
       setBackup(parsed)
       setPreview(null)
-      importMutation.mutate({ dryRun: true })
+      importMutation.mutate({ backup: parsed, dryRun: true })
     } catch {
       toast({ tone: 'error', title: t('settings.backup.import'), description: t('errors.validation') })
     }
@@ -260,7 +276,7 @@ export function BackupSection() {
                   variant="primary"
                   size="sm"
                   loading={importMutation.isPending}
-                  onClick={() => importMutation.mutate({ dryRun: false })}
+                  onClick={() => importMutation.mutate({ backup, dryRun: false })}
                 >
                   {t('settings.backup.apply')}
                 </Button>

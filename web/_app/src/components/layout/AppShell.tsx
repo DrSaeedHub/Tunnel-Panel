@@ -5,15 +5,18 @@ import { useQuery } from '@tanstack/react-query'
 import {
   ChevronDown,
   ExternalLink,
+  FlaskConical,
   Gauge,
   Github,
   KeyRound,
+  Keyboard,
   LogOut,
   Moon,
   Network,
   PanelLeftClose,
   PanelLeftOpen,
   Settings as SettingsIcon,
+  Search,
   Waypoints,
   Sun,
   User as UserIcon,
@@ -49,6 +52,7 @@ import { HealthIndicator } from './HealthIndicator'
 import { LiveIndicator } from './LiveIndicator'
 import { LanguageMenu } from './LanguageMenu'
 import { ShortcutsDialog, useShortcuts } from './ShortcutsDialog'
+import { QuickActionsDialog } from './QuickActionsDialog'
 
 const NAV_ITEMS: Array<{
   to: string
@@ -60,6 +64,7 @@ const NAV_ITEMS: Array<{
   { to: '/', labelKey: 'nav.dashboard', Icon: Gauge, end: true },
   { to: '/tunnels', labelKey: 'nav.tunnels', Icon: Network, end: false, tree: 'tunnels' },
   { to: '/routes', labelKey: 'nav.routes', Icon: Waypoints, end: false, tree: 'routes' },
+  { to: '/tests', labelKey: 'nav.tests', Icon: FlaskConical, end: false },
   { to: '/settings', labelKey: 'nav.settings', Icon: SettingsIcon, end: false, tree: 'settings' },
 ]
 
@@ -87,11 +92,15 @@ export function AppShell() {
   const { t } = useTranslation()
   const [collapsed, setCollapsed] = useState(() => localStorage.getItem('gre-panel:sidebar') === 'collapsed')
   const [shortcutsOpen, setShortcutsOpen] = useState(false)
+  const [quickActionsOpen, setQuickActionsOpen] = useState(false)
 
   // One monitoring subscription for the whole application.
   const monitor = useMonitorSummary(true)
 
-  useShortcuts({ onShowShortcuts: () => setShortcutsOpen(true) })
+  useShortcuts({
+    onShowShortcuts: () => setShortcutsOpen(true),
+    onShowQuickActions: () => setQuickActionsOpen(true),
+  })
 
   useEffect(() => {
     localStorage.setItem('gre-panel:sidebar', collapsed ? 'collapsed' : 'expanded')
@@ -134,7 +143,11 @@ export function AppShell() {
           {/* The plate: everything the pages draw floats on this. On a phone it
               runs edge to edge, the way an app does. */}
           <div className="flex min-w-0 flex-1 flex-col bg-plate sm:rounded-[1.75rem] sm:border sm:border-border/50 sm:shadow-card">
-            <TopBar monitor={monitor} onShowShortcuts={() => setShortcutsOpen(true)} />
+            <TopBar
+              monitor={monitor}
+              onShowShortcuts={() => setShortcutsOpen(true)}
+              onShowQuickActions={() => setQuickActionsOpen(true)}
+            />
             {/* tabIndex -1 so the skip link can move focus here; it is not a tab
                 stop. The bottom padding under lg clears the tab bar. */}
             <main
@@ -152,12 +165,13 @@ export function AppShell() {
         <MobileTabBar />
 
         <ShortcutsDialog open={shortcutsOpen} onOpenChange={setShortcutsOpen} />
+        <QuickActionsDialog open={quickActionsOpen} onOpenChange={setQuickActionsOpen} />
       </div>
     </UpdateProvider>
   )
 }
 
-/** The phone navigation: four fixed tabs at the bottom edge. */
+/** The phone navigation uses fixed tabs at the bottom edge. */
 function MobileTabBar() {
   const { t } = useTranslation()
   return (
@@ -166,7 +180,7 @@ function MobileTabBar() {
       style={{ paddingBottom: 'env(safe-area-inset-bottom)' }}
       aria-label={t('nav.dashboard')}
     >
-      <div className="mx-auto grid max-w-md grid-cols-4">
+      <div className="mx-auto grid max-w-md grid-cols-5">
         {NAV_ITEMS.map(({ to, labelKey, Icon, end }) => (
           <NavLink
             key={to}
@@ -384,7 +398,7 @@ function TunnelTree({ monitor }: { monitor: ReturnType<typeof useMonitorSummary>
  * check and this link all name the same repository and a second spelling of it
  * is a second thing to keep right.
  */
-const PROJECT_NAME = 'DrSaeedHub/Tunnel-Panel'
+const PROJECT_NAME = 'AirShark/Tunnel-Panel'
 const PROJECT_URL = `https://github.com/${PROJECT_NAME}`
 
 const ROUTE_DOT_TONE: Record<RouteHealthState, string> = {
@@ -426,8 +440,8 @@ function RouteTree() {
 }
 
 /**
- * Tree rows under Settings: one leaf per section page, each with its icon.
- * Active state follows the ?section= parameter, defaulting to the first page.
+ * Tree rows under Settings: one direct link for each primary settings group.
+ * Active state follows the selected ?section= page.
  */
 function SettingsTree() {
   const { t } = useTranslation()
@@ -441,20 +455,25 @@ function SettingsTree() {
 
   const pages = settingsPages(schemaQuery.data?.categories ?? [])
   const onSettings = location.pathname.startsWith('/settings')
-  const current = onSettings
+  const currentKey = onSettings
     ? (new URLSearchParams(location.search).get('section') ?? pages[0]?.key)
     : null
+  const currentPage = pages.find((page) => page.key === currentKey) ?? pages[0]
+  const groups = [...new Set(pages.map((page) => page.group))]
 
   return (
     <TreeRail>
-      {pages.map(({ key, Icon, labelKey }) => {
-        const active = current === key
+      {groups.map((group) => {
+        const firstPage = pages.find((page) => page.group === group)
+        if (!firstPage) return null
+        const Icon = firstPage.Icon
+        const active = onSettings && currentPage?.group === group
         return (
           <RouterLink
-            key={key}
-            to={`/settings?section=${key}`}
+            key={group}
+            to={`/settings?section=${firstPage.key}`}
             className={cn(
-              'relative flex h-7 min-w-0 items-center gap-2 rounded-e-full ps-4 pe-2 transition-colors',
+              'relative flex h-8 min-w-0 items-center gap-2 rounded-e-full ps-4 pe-2 transition-colors',
               'before:absolute before:top-1/2 before:h-px before:w-2.5 before:bg-border/80 before:[inset-inline-start:0]',
               'focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring',
               active ? 'font-semibold text-accent' : 'text-muted-foreground hover:bg-surface hover:text-foreground',
@@ -462,7 +481,7 @@ function SettingsTree() {
             aria-current={active ? 'page' : undefined}
           >
             <Icon className="size-3.5 shrink-0" aria-hidden="true" />
-            <span className="truncate text-xs">{t(labelKey)}</span>
+            <span className="truncate text-xs">{t(`settings.group.${group}`)}</span>
           </RouterLink>
         )
       })}
@@ -496,9 +515,11 @@ function TreeLeaf({ to, children }: { to: string; children: React.ReactNode }) {
 function TopBar({
   monitor,
   onShowShortcuts,
+  onShowQuickActions,
 }: {
   monitor: ReturnType<typeof useMonitorSummary>
   onShowShortcuts: () => void
+  onShowQuickActions: () => void
 }) {
   const { t } = useTranslation()
   const location = useLocation()
@@ -508,7 +529,9 @@ function TopBar({
     if (location.pathname.startsWith('/tunnels')) return t('tunnels.title')
     if (location.pathname.startsWith('/routes')) return t('routes.title')
     if (location.pathname.startsWith('/settings')) return t('settings.title')
-    return t('app.name')
+    if (location.pathname === '/tests') return t('tests.title')
+    if (location.pathname === '/restore') return t('restore.title')
+    return t('errors.notFound')
   })()
 
   return (
@@ -516,6 +539,20 @@ function TopBar({
       <h1 className="display min-w-0 flex-1 truncate text-lg font-bold tracking-tight sm:text-xl">{title}</h1>
 
       <div className="flex items-center gap-1 sm:gap-2">
+        <Button
+          variant="secondary"
+          size="sm"
+          onClick={onShowQuickActions}
+          aria-keyshortcuts="Control+K Meta+K"
+          aria-label={t('quickActions.open')}
+          className="size-9 shrink-0 gap-2 px-0 text-xs sm:h-8 sm:w-auto sm:px-3"
+        >
+          <Search className="size-3.5" aria-hidden="true" />
+          <span className="sr-only sm:not-sr-only">{t('quickActions.open')}</span>
+          <kbd dir="ltr" className="hidden rounded border border-border/70 bg-muted px-1.5 py-0.5 text-2xs text-muted-foreground md:inline">
+            Ctrl K
+          </kbd>
+        </Button>
         <HealthIndicator counts={monitor.counts} />
         <LiveIndicator stream={monitor.stream} />
         <ThemeMenu />
@@ -590,7 +627,7 @@ function UserMenu({ onShowShortcuts }: { onShowShortcuts: () => void }) {
           {t('settings.account.title')}
         </DropdownMenuItem>
         <DropdownMenuItem onSelect={onShowShortcuts}>
-          <SettingsIcon className="size-4" aria-hidden="true" />
+          <Keyboard className="size-4" aria-hidden="true" />
           {t('shortcuts.open')}
         </DropdownMenuItem>
         <DropdownMenuSeparator />

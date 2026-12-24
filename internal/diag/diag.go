@@ -441,6 +441,36 @@ func (s *Service) Ping(ctx context.Context, tunnelID int64, params PingParams,
 	return run, nil
 }
 
+// PingOnce measures a tunnel without creating a stored diagnostic run. It is
+// intended for short comparative tests whose results live only in the caller.
+func (s *Service) PingOnce(ctx context.Context, tunnelID int64, params PingParams) (monitor.PingResult, error) {
+	if params.Count <= 0 {
+		params.Count = 10
+	}
+	if params.Count > 20 {
+		params.Count = 20
+	}
+	if !(params.IntervalSecs >= 0.05 && params.IntervalSecs <= 0.5) {
+		params.IntervalSecs = 0.2
+	}
+	if !(params.TimeoutSecs > 0 && params.TimeoutSecs <= 1) {
+		params.TimeoutSecs = 1
+	}
+	if params.PacketSize > 1400 {
+		params.PacketSize = 1400
+	}
+
+	rec, err := s.repo.ByID(ctx, tunnelID)
+	if err != nil {
+		return monitor.PingResult{}, err
+	}
+	request, err := s.pingRequest(ctx, rec, params)
+	if err != nil {
+		return monitor.PingResult{}, err
+	}
+	return monitor.Ping(ctx, s.dialer, request, nil)
+}
+
 // pingRequest resolves the parameters against the settings and the tunnel.
 func (s *Service) pingRequest(ctx context.Context, rec tunnel.Record, params PingParams) (monitor.PingRequest, error) {
 	request := monitor.PingRequest{

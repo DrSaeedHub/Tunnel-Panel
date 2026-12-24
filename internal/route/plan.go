@@ -202,12 +202,21 @@ func (p *planner) Plan(ctx context.Context, in planInput) (Plan, error) {
 	// chain inventory. A rollback restores the host to what it was; converging
 	// the inventory is a forward change, and doing it on the way back would make
 	// a failed apply leave a shape neither the old nor the new ruleset asked for.
-	previousPayload, err := p.backend.Render(DesiredOf(in.previous))
-	if err != nil {
-		// The previous state was rendered once already to be applied, so
-		// failing here means the stored state has become unrenderable. Saying so
-		// is better than planning a rollback that cannot run.
-		return Plan{}, i18n.Errorf(ctx, "rendering the current ruleset for rollback: %w", err)
+	//
+	// The render is skipped when the payload this host last accepted is
+	// retained, because the rollback below restores that instead: the previous
+	// state is not needed, and a stored state that has become unrenderable must
+	// not refuse a change whose rollback is still possible.
+	var previousPayload rules.Payload
+	if in.lastApplied == nil {
+		rendered, err := p.backend.Render(DesiredOf(in.previous))
+		if err != nil {
+			// The previous state was rendered once already to be applied, so
+			// failing here means the stored state has become unrenderable. Saying
+			// so is better than planning a rollback that cannot run.
+			return Plan{}, i18n.Errorf(ctx, "rendering the current ruleset for rollback: %w", err)
+		}
+		previousPayload = rendered
 	}
 
 	plan := Plan{

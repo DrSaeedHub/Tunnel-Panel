@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/drs/gre-panel/internal/auth"
+	"github.com/drs/gre-panel/internal/config"
 	"github.com/drs/gre-panel/internal/i18n"
 	"github.com/drs/gre-panel/internal/model"
 )
@@ -68,6 +69,23 @@ func (s *statusRecorder) Flush() {
 func (s *Server) requestContext(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		id := r.Header.Get("X-Request-Id")
+		// A3-019: limit length and allow only safe characters to prevent
+		// log injection or storage issues.
+		if len(id) > 64 {
+			id = ""
+		} else if id != "" {
+			valid := true
+			for i := 0; i < len(id); i++ {
+				c := id[i]
+				if !(c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || c == '-' || c == '_') {
+					valid = false
+					break
+				}
+			}
+			if !valid {
+				id = ""
+			}
+		}
 		if id == "" {
 			id = newRequestID()
 		}
@@ -85,7 +103,7 @@ func (s *Server) requestContext(next http.Handler) http.Handler {
 		}
 		args := []any{
 			"method", r.Method,
-			"path", r.URL.Path,
+			"path", s.requestLogPath(r.URL.Path),
 			"status", rec.status,
 			"duration_ms", time.Since(start).Milliseconds(),
 			"client_ip", ClientIP(r),
@@ -100,6 +118,20 @@ func (s *Server) requestContext(next http.Handler) http.Handler {
 			s.log.Debug("request", args...)
 		}
 	})
+}
+
+func (s *Server) requestLogPath(path string) string {
+	prefix := s.cfg.PathPrefix()
+	if prefix == "" {
+		return path
+	}
+	if path == prefix {
+		return "/"
+	}
+	if strings.HasPrefix(path, prefix+"/") {
+		return strings.TrimPrefix(path, prefix)
+	}
+	return path
 }
 
 // recoverPanic turns a panic into a 500 with the standard envelope rather than
@@ -152,13 +184,21 @@ func toError(v any) error {
 // an operator already reached it on is precisely the case the product creates.
 // A bare "*" would have been the easy fix and would have let the page talk to
 // anywhere on the internet.
-func connectSrc(requestHost string) string {
-	const self = "connect-src 'self'"
-	host := hostWithoutPort(requestHost)
-	if host == "" {
-		return self
+func connectSrc(requestHost string, additionalHosts ...string) string {
+	sources := []string{"connect-src 'self'"}
+	seen := map[string]bool{}
+	for _, candidate := range append([]string{hostWithoutPort(requestHost)}, additionalHosts...) {
+		host, err := config.NormalizePublicHost(candidate)
+		if err != nil || host == "" || seen[host] {
+			continue
+		}
+		seen[host] = true
+		if strings.Contains(host, ":") {
+			host = "[" + host + "]"
+		}
+		sources = append(sources, "http://"+host+":*", "https://"+host+":*")
 	}
-	return self + " http://" + host + ":* https://" + host + ":*"
+	return strings.Join(sources, " ")
 }
 
 // hostWithoutPort returns the host of a Host header, keeping the brackets an
@@ -211,24 +251,47 @@ func (s *Server) securityHeaders(next http.Handler) http.Handler {
 		h.Set("X-Content-Type-Options", "nosniff")
 		h.Set("X-Frame-Options", "DENY")
 		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Robots-Tag", "noindex, nofollow, noarchive")
 		h.Set("Cross-Origin-Opener-Policy", "same-origin")
 		h.Set("Cross-Origin-Resource-Policy", "same-origin")
 		h.Set("Permissions-Policy", "geolocation=(), microphone=(), camera=(), interest-cohort=()")
-		h.Set("Content-Security-Policy", cspHead+connectSrc(r.Host)+cspTail)
+		connectHosts := []string{s.cfg.PublicHost}
+		connectHosts = append(connectHosts, s.certificateHosts...)
+		h.Set("Content-Security-Policy", cspHead+connectSrc(r.Host, connectHosts...)+cspTail)
 		// Only assert HSTS when the request actually arrived over TLS; sending it
 		// over plain HTTP would be ignored at best and lock out a panel reached
 		// by IP at worst.
-		if r.TLS != nil || strings.EqualFold(firstForwardedProto(r), "https") {
+		if auth.SecureRequest(r, s.settings.StringSlice("security.trusted_proxies")) {
 			h.Set("Strict-Transport-Security", "max-age=31536000")
 		}
 		next.ServeHTTP(w, r)
 	})
 }
 
-func firstForwardedProto(r *http.Request) string {
-	proto := r.Header.Get("X-Forwarded-Proto")
-	first, _, _ := strings.Cut(proto, ",")
-	return strings.TrimSpace(first)
+// requireSecureTransport enforces the operator's HTTP access setting. When
+// HTTP is enabled, API traffic follows the selected transport; operators who
+// need confidentiality should configure HTTPS or a trusted HTTPS proxy.
+func (s *Server) requireSecureTransport(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if s.cfg.DevMode || s.cfg.HTTPEnabled ||
+			auth.SecureRequest(r, s.settings.StringSlice("security.trusted_proxies")) ||
+			loopbackPeer(r.RemoteAddr) {
+			next.ServeHTTP(w, r)
+			return
+		}
+		writeError(w, http.StatusUpgradeRequired, CodeHTTPSRequired,
+			i18n.T(r.Context(), "HTTPS is required for panel API requests. Configure TLS or use a trusted HTTPS proxy."),
+			"", nil)
+	})
+}
+
+func loopbackPeer(remoteAddr string) bool {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return false
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }
 
 // noStore marks API responses as uncacheable. Settings, status and metrics all

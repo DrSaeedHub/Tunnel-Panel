@@ -2,7 +2,9 @@ package auth
 
 import (
 	"crypto/subtle"
+	"net"
 	"net/http"
+	"net/netip"
 	"strings"
 	"time"
 )
@@ -23,7 +25,8 @@ const CSRFHeader = "X-CSRF-Token"
 // installation. Path is the panel base path, so an unrelated application on
 // another path of the same host never receives these cookies.
 type CookieWriter struct {
-	Path string
+	Path           string
+	TrustedProxies []string
 }
 
 // NewCookieWriter returns a writer for the given base path, which must begin
@@ -38,15 +41,38 @@ func NewCookieWriter(basePath string) *CookieWriter {
 	return &CookieWriter{Path: basePath}
 }
 
+// NewCookieWriterWithTrustedProxies returns a cookie writer that trusts
+// X-Forwarded-Proto only from explicitly configured proxy IPs/CIDRs.
+func NewCookieWriterWithTrustedProxies(basePath string, trusted []string) *CookieWriter {
+	w := NewCookieWriter(basePath)
+	w.TrustedProxies = append([]string(nil), trusted...)
+	return w
+}
+
 // isSecureRequest reports whether the response will travel over TLS, directly
 // or through a terminating proxy. The Secure attribute cannot simply be set
 // unconditionally: a browser silently drops a Secure cookie sent over plain
 // HTTP, which would lock an operator out of a panel reached over a private
 // network or an SSH tunnel.
+//
+// The X-Forwarded-Proto header is trusted only from an explicitly configured
+// proxy or a loopback peer. The loopback exception supports a local TLS
+// terminator before the first account has configured trusted proxy ranges.
 func isSecureRequest(r *http.Request) bool {
+	return secureRequestFromTrustedProxy(r, nil)
+}
+
+// secureRequestFromTrustedProxy is shared by cookie and HSTS policy. Forwarded
+// scheme is trusted only when the direct peer matches explicit proxy config.
+func secureRequestFromTrustedProxy(r *http.Request, trusted []string) bool {
 	if r.TLS != nil {
 		return true
 	}
+	peer := parsePeerIP(r.RemoteAddr)
+	if !peer.IsValid() || (!peer.IsLoopback() && !trustedProxy(r.RemoteAddr, trusted)) {
+		return false
+	}
+
 	proto := r.Header.Get("X-Forwarded-Proto")
 	if proto == "" {
 		return false
@@ -57,13 +83,70 @@ func isSecureRequest(r *http.Request) bool {
 	return strings.EqualFold(strings.TrimSpace(first), "https")
 }
 
+// SecureRequest applies the same transport/proxy trust decision used by the
+// session cookies. HTTP middleware should use this instead of interpreting
+// X-Forwarded-Proto independently.
+func SecureRequest(r *http.Request, trusted []string) bool {
+	return secureRequestFromTrustedProxy(r, trusted)
+}
+
+func trustedProxy(remoteAddr string, trusted []string) bool {
+	peer := parsePeerIP(remoteAddr)
+	if !peer.IsValid() {
+		return false
+	}
+	for _, value := range trusted {
+		if prefix, err := netip.ParsePrefix(value); err == nil && prefix.Contains(peer) {
+			return true
+		}
+		if ip, err := netip.ParseAddr(value); err == nil && ip.Unmap() == peer {
+			return true
+		}
+	}
+	return false
+}
+
+func parsePeerIP(remoteAddr string) netip.Addr {
+	host, _, err := net.SplitHostPort(remoteAddr)
+	if err != nil {
+		return netip.Addr{}
+	}
+	ip, err := netip.ParseAddr(host)
+	if err != nil {
+		return netip.Addr{}
+	}
+	return ip.Unmap()
+}
+
+// parseClientIP extracts the IP address from a "host:port" string.
+func parseClientIP(addr string) net.IP {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil
+	}
+	return net.ParseIP(host)
+}
+
+// isPrivateIP reports whether ip is in a private range (RFC1918).
+func isPrivateIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	if ip4 := ip.To4(); ip4 != nil {
+		return ip4[0] == 10 ||
+			(ip4[0] == 172 && ip4[1] >= 16 && ip4[1] <= 31) ||
+			(ip4[0] == 192 && ip4[1] == 168)
+	}
+	return false
+}
+
 func (w *CookieWriter) base(r *http.Request, name, value string, httpOnly bool, expires time.Time) *http.Cookie {
 	c := &http.Cookie{
 		Name:     name,
 		Value:    value,
 		Path:     w.Path,
 		HttpOnly: httpOnly,
-		Secure:   isSecureRequest(r),
+		Secure:   secureRequestFromTrustedProxy(r, w.TrustedProxies),
 		SameSite: http.SameSiteStrictMode,
 	}
 	if !expires.IsZero() {

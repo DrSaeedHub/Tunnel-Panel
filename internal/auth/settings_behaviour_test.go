@@ -4,6 +4,8 @@ import (
 	"errors"
 	"testing"
 	"time"
+
+	"github.com/drs/gre-panel/internal/model"
 )
 
 // The lockout window is the one security.* setting nothing asserted the value
@@ -18,9 +20,21 @@ import (
 // defect in both directions.
 func TestTheLockoutDurationFollowsTheSetting(t *testing.T) {
 	for _, minutes := range []int64{2, 240} {
-		ctx, _, store, service := newTestService(t)
-		if _, err := service.Setup(ctx, "operator", testPassword); err != nil {
+		ctx, database, store, service := newTestService(t)
+		user, err := service.Setup(ctx, "operator", testPassword)
+		if err != nil {
 			t.Fatalf("Setup failed: %v", err)
+		}
+		// A second active account keeps hard lockout in play; the sole
+		// administrator is deliberately exempt (CR-049).
+		now := model.NowUTC()
+		if _, err := database.Write.ExecContext(ctx,
+			`INSERT INTO AppUser
+				(Username, PasswordHash, IsActive, FailedLoginCount, TokenVersion,
+				 CreatedDate, UpdatedDate, IsDeleted)
+			 VALUES (?, ?, 1, 0, 1, ?, ?, 0)`,
+			"second", user.PasswordHash, now, now); err != nil {
+			t.Fatalf("creating the second account failed: %v", err)
 		}
 		// A generous rate limit, so this exercises lockout rather than
 		// throttling, and a threshold small enough to reach quickly.
@@ -38,7 +52,7 @@ func TestTheLockoutDurationFollowsTheSetting(t *testing.T) {
 		}
 
 		before := time.Now()
-		_, err := service.Authenticate(ctx, "operator", testPassword, "")
+		_, err = service.Authenticate(ctx, "operator", testPassword, "")
 		var locked *LockedError
 		if !errors.As(err, &locked) {
 			t.Fatalf("Authenticate past the threshold = %v, want a LockedError", err)

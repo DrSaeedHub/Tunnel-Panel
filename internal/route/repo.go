@@ -489,8 +489,15 @@ func DesiredOf(records []Record) rules.Ruleset {
 			continue
 		}
 		spec := rec.Spec()
+		set, ok := sourceSetOf(rec, spec)
+		if spec.SourceSet != "" && !ok {
+			// The rule names a set, but every range that would fill it belongs
+			// to the other family, so no set is declared. Referencing it anyway
+			// would install a rule against an undeclared set.
+			continue
+		}
 		rs.Routes = append(rs.Routes, spec)
-		if set, ok := sourceSetOf(rec, spec); ok {
+		if ok {
 			rs.SourceSets = append(rs.SourceSets, set)
 		}
 	}

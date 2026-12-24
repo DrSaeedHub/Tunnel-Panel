@@ -1,6 +1,12 @@
 package model
 
-import "time"
+import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"net/netip"
+	"time"
+)
 
 // TimeFormat is the ISO-8601 UTC layout used for every date column (§6).
 // Milliseconds are always emitted and the trailing Z is literal, so the text
@@ -15,6 +21,86 @@ func FormatTime(t time.Time) string { return t.UTC().Format(TimeFormat) }
 
 // ParseTime parses a canonical storage timestamp.
 func ParseTime(s string) (time.Time, error) { return time.Parse(TimeFormat, s) }
+
+// Numeric bounds used by domain validation (§7.3 / §11).
+const (
+	MinPort          = 0
+	MaxPort          = 65535
+	MinPrefixLength  = 0
+	MaxPrefixLength  = 128
+	MinLossPercent   = 0
+	MaxLossPercent   = 100
+)
+
+// validatePort reports an error when v is not a valid port number.
+func validatePort(v int64) error {
+	if v < MinPort || v > MaxPort {
+		return fmt.Errorf("port %d must be between %d and %d", v, MinPort, MaxPort)
+	}
+	return nil
+}
+
+// validatePrefixLength reports an error when v is not a valid CIDR prefix
+// length for either address family.
+func validatePrefixLength(v int64) error {
+	if v < MinPrefixLength || v > MaxPrefixLength {
+		return fmt.Errorf("prefix length %d must be between %d and %d", v, MinPrefixLength, MaxPrefixLength)
+	}
+	return nil
+}
+
+// validateIP reports an error when s is non-empty and is not a parsable IP
+// address.
+func validateIP(s string) error {
+	if s == "" {
+		return nil
+	}
+	if _, err := netip.ParseAddr(s); err != nil {
+		return fmt.Errorf("%q is not a valid IP address", s)
+	}
+	return nil
+}
+
+// validateCIDR reports an error when s is non-empty and is not a parsable CIDR
+// network.
+func validateCIDR(s string) error {
+	if s == "" {
+		return nil
+	}
+	if _, err := netip.ParsePrefix(s); err != nil {
+		return fmt.Errorf("%q is not a valid CIDR network", s)
+	}
+	return nil
+}
+
+// validateLossPercent reports an error when v is not a valid loss percentage.
+func validateLossPercent(v float64) error {
+	if v < MinLossPercent || v > MaxLossPercent {
+		return fmt.Errorf("loss percent %f must be between %d and %d", v, MinLossPercent, MaxLossPercent)
+	}
+	return nil
+}
+
+// safeAddInt64 returns a+b, or an error when the addition would overflow or
+// underflow int64.
+func safeAddInt64(a, b int64) (int64, error) {
+	if b > 0 && a > math.MaxInt64-b {
+		return 0, fmt.Errorf("int64 overflow adding %d to %d", b, a)
+	}
+	if b < 0 && a < math.MinInt64-b {
+		return 0, fmt.Errorf("int64 underflow adding %d to %d", b, a)
+	}
+	return a + b, nil
+}
+
+// validateInt64NonNeg reports an error when v is negative, which is the
+// underflow guard for cumulative counters.
+func validateInt64NonNeg(v int64, field string) error {
+	if v < 0 {
+		return fmt.Errorf("%s must not be negative, got %d", field, v)
+	}
+	return nil
+}
 
 // Standard carries the columns every entity table has (§6). Rows are
 // soft-deleted; business rows are never hard-deleted.
@@ -102,6 +188,17 @@ type Tunnel struct {
 	EncapLimit   *int64  `json:"encap_limit"`
 	TrafficClass *string `json:"traffic_class"`
 	FlowLabel    *string `json:"flow_label"`
+
+	// ERSPAN tunnel modes only (erspan-version/index/direction/hardware-id).
+	ErspanVersion    *int64  `json:"erspan_version"`
+	ErspanIndex      *int64  `json:"erspan_index"`
+	ErspanDirection  *string `json:"erspan_direction"`
+	ErspanHardwareID *int64  `json:"erspan_hardware_id"`
+
+	// BareUDP tunnel modes only (port/src-port/ethertype).
+	BareUDPPort      *int64  `json:"bareudp_port"`
+	BareUDPSrcPort   *int64  `json:"bareudp_src_port"`
+	BareUDPEtherType *string `json:"bareudp_ethertype"`
 
 	AddressPoolID   *int64 `json:"address_pool_id"`
 	IsEnabled       bool   `json:"is_enabled"`
@@ -409,6 +506,404 @@ type AuditLog struct {
 	IsSuccess      bool    `json:"is_success"`
 	ErrorMessage   *string `json:"error_message"`
 	DurationMs     int64   `json:"duration_ms"`
-	ClientIp       string  `json:"client_ip"`
-	CreatedDate    string  `json:"created_date"`
+	ClientIp       string `json:"client_ip"`
+	CreatedDate    string `json:"created_date"`
+}
+
+// Standard has no domain-constrained fields.
+func (s Standard) Validate() error { return nil }
+
+func (u AppUser) Validate() error {
+	if err := validateInt64NonNeg(u.TokenVersion, "token_version"); err != nil {
+		return err
+	}
+	if err := validateInt64NonNeg(int64(u.FailedLoginCount), "failed_login_count"); err != nil {
+		return err
+	}
+	return nil
+}
+
+func (q QuotaStatus) Validate() error {
+	fields := []struct {
+		v   int64
+		name string
+	}{
+		{q.LimitBytes, "limit_bytes"},
+		{q.UsedBytes, "used_bytes"},
+		{q.UsedRxBytes, "used_rx_bytes"},
+		{q.UsedTxBytes, "used_tx_bytes"},
+	}
+	for _, f := range fields {
+		if err := validateInt64NonNeg(f.v, f.name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (t Tunnel) Validate() error {
+	if t.BareUDPPort != nil {
+		if err := validatePort(*t.BareUDPPort); err != nil {
+			return fmt.Errorf("bareudp_port: %w", err)
+		}
+	}
+	if t.BareUDPSrcPort != nil {
+		if err := validatePort(*t.BareUDPSrcPort); err != nil {
+			return fmt.Errorf("bareudp_src_port: %w", err)
+		}
+	}
+	if err := validateIP(t.LocalEndpoint); err != nil {
+		return fmt.Errorf("local_endpoint: %w", err)
+	}
+	if err := validateIP(t.RemoteEndpoint); err != nil {
+		return fmt.Errorf("remote_endpoint: %w", err)
+	}
+	if t.MonitorDegradedLossPercent != nil {
+		if err := validateLossPercent(*t.MonitorDegradedLossPercent); err != nil {
+			return fmt.Errorf("monitor_degraded_loss_percent: %w", err)
+		}
+	}
+	if t.MonitorDownLossPercent != nil {
+		if err := validateLossPercent(*t.MonitorDownLossPercent); err != nil {
+			return fmt.Errorf("monitor_down_loss_percent: %w", err)
+		}
+	}
+	return nil
+}
+
+func (a TunnelAddress) Validate() error {
+	if err := validatePrefixLength(a.PrefixLength); err != nil {
+		return fmt.Errorf("prefix_length: %w", err)
+	}
+	if err := validateIP(a.Address); err != nil {
+		return fmt.Errorf("address: %w", err)
+	}
+	if a.PeerAddress != nil {
+		if err := validateIP(*a.PeerAddress); err != nil {
+			return fmt.Errorf("peer_address: %w", err)
+		}
+	}
+	return nil
+}
+
+func (p AddressPool) Validate() error {
+	if err := validatePrefixLength(p.PrefixLength); err != nil {
+		return fmt.Errorf("prefix_length: %w", err)
+	}
+	if err := validateCIDR(p.Cidr); err != nil {
+		return fmt.Errorf("cidr: %w", err)
+	}
+	return nil
+}
+
+func (s MonitorSample) Validate() error {
+	if err := validateInt64NonNeg(s.SentCount, "sent_count"); err != nil {
+		return err
+	}
+	if err := validateInt64NonNeg(s.ReceivedCount, "received_count"); err != nil {
+		return err
+	}
+	if err := validateLossPercent(s.LossPercent); err != nil {
+		return fmt.Errorf("loss_percent: %w", err)
+	}
+	return nil
+}
+
+func (e MonitorEvent) Validate() error {
+	if e.LossPercent != nil {
+		if err := validateLossPercent(*e.LossPercent); err != nil {
+			return fmt.Errorf("loss_percent: %w", err)
+		}
+	}
+	return nil
+}
+
+func (d DiagnosticRun) Validate() error { return nil }
+
+func (c InterfaceTrafficCounter) Validate() error {
+	fields := []struct {
+		v   int64
+		name string
+	}{
+		{c.RxBytesTotal, "rx_bytes_total"},
+		{c.TxBytesTotal, "tx_bytes_total"},
+		{c.LastRawRxBytes, "last_raw_rx_bytes"},
+		{c.LastRawTxBytes, "last_raw_tx_bytes"},
+	}
+	for _, f := range fields {
+		if err := validateInt64NonNeg(f.v, f.name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (r RouteRule) Validate() error {
+	if err := validatePort(r.BindPort); err != nil {
+		return fmt.Errorf("bind_port: %w", err)
+	}
+	if r.BindPortRangeEnd != nil {
+		if err := validatePort(*r.BindPortRangeEnd); err != nil {
+			return fmt.Errorf("bind_port_range_end: %w", err)
+		}
+	}
+	if err := validatePort(r.DestinationPort); err != nil {
+		return fmt.Errorf("destination_port: %w", err)
+	}
+	if r.DestinationPortRangeEnd != nil {
+		if err := validatePort(*r.DestinationPortRangeEnd); err != nil {
+			return fmt.Errorf("destination_port_range_end: %w", err)
+		}
+	}
+	if err := validateIP(r.BindAddress); err != nil {
+		return fmt.Errorf("bind_address: %w", err)
+	}
+	if err := validateIP(r.DestinationAddress); err != nil {
+		return fmt.Errorf("destination_address: %w", err)
+	}
+	if r.SnatAddress != nil {
+		if err := validateIP(*r.SnatAddress); err != nil {
+			return fmt.Errorf("snat_address: %w", err)
+		}
+	}
+	return nil
+}
+
+func (d RouteDestination) Validate() error {
+	if err := validatePort(d.Port); err != nil {
+		return fmt.Errorf("port: %w", err)
+	}
+	if d.PortRangeEnd != nil {
+		if err := validatePort(*d.PortRangeEnd); err != nil {
+			return fmt.Errorf("port_range_end: %w", err)
+		}
+	}
+	if d.MonitorPort != nil {
+		if err := validatePort(*d.MonitorPort); err != nil {
+			return fmt.Errorf("monitor_port: %w", err)
+		}
+	}
+	if err := validateIP(d.Address); err != nil {
+		return fmt.Errorf("address: %w", err)
+	}
+	return nil
+}
+
+func (s SourceList) Validate() error { return nil }
+
+func (e SourceListEntry) Validate() error {
+	if err := validateCIDR(e.Cidr); err != nil {
+		return fmt.Errorf("cidr: %w", err)
+	}
+	return nil
+}
+
+func (s RouteAllowedSource) Validate() error {
+	if err := validateCIDR(s.Cidr); err != nil {
+		return fmt.Errorf("cidr: %w", err)
+	}
+	return nil
+}
+
+func (c RouteTrafficCounter) Validate() error {
+	fields := []struct {
+		v   int64
+		name string
+	}{
+		{c.RxBytesTotal, "rx_bytes_total"},
+		{c.TxBytesTotal, "tx_bytes_total"},
+		{c.RxPacketsTotal, "rx_packets_total"},
+		{c.TxPacketsTotal, "tx_packets_total"},
+		{c.LastRawRxBytes, "last_raw_rx_bytes"},
+		{c.LastRawTxBytes, "last_raw_tx_bytes"},
+		{c.LastRawRxPackets, "last_raw_rx_packets"},
+		{c.LastRawTxPackets, "last_raw_tx_packets"},
+	}
+	for _, f := range fields {
+		if err := validateInt64NonNeg(f.v, f.name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s RouteTrafficSample) Validate() error {
+	fields := []struct {
+		v   int64
+		name string
+	}{
+		{s.RxBytes, "rx_bytes"},
+		{s.TxBytes, "tx_bytes"},
+		{s.RxPackets, "rx_packets"},
+		{s.TxPackets, "tx_packets"},
+		{s.ActiveConnections, "active_connections"},
+		{s.NewConnections, "new_connections"},
+	}
+	for _, f := range fields {
+		if err := validateInt64NonNeg(f.v, f.name); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s AppSetting) Validate() error { return nil }
+
+func (a AuditLog) Validate() error {
+	if err := validateIP(a.ClientIp); err != nil {
+		return fmt.Errorf("client_ip: %w", err)
+	}
+	return nil
+}
+
+// CR-025: custom JSON unmarshalers run domain validation on every decode.
+
+func (t *Tunnel) UnmarshalJSON(raw []byte) error {
+	type tunnel Tunnel
+	var aux tunnel
+	if err := json.Unmarshal(raw, &aux); err != nil {
+		return err
+	}
+	*t = Tunnel(aux)
+	return t.Validate()
+}
+
+func (a *TunnelAddress) UnmarshalJSON(raw []byte) error {
+	type tunnelAddress TunnelAddress
+	var aux tunnelAddress
+	if err := json.Unmarshal(raw, &aux); err != nil {
+		return err
+	}
+	*a = TunnelAddress(aux)
+	return a.Validate()
+}
+
+func (p *AddressPool) UnmarshalJSON(raw []byte) error {
+	type addressPool AddressPool
+	var aux addressPool
+	if err := json.Unmarshal(raw, &aux); err != nil {
+		return err
+	}
+	*p = AddressPool(aux)
+	return p.Validate()
+}
+
+func (s *MonitorSample) UnmarshalJSON(raw []byte) error {
+	type monitorSample MonitorSample
+	var aux monitorSample
+	if err := json.Unmarshal(raw, &aux); err != nil {
+		return err
+	}
+	*s = MonitorSample(aux)
+	return s.Validate()
+}
+
+func (e *MonitorEvent) UnmarshalJSON(raw []byte) error {
+	type monitorEvent MonitorEvent
+	var aux monitorEvent
+	if err := json.Unmarshal(raw, &aux); err != nil {
+		return err
+	}
+	*e = MonitorEvent(aux)
+	return e.Validate()
+}
+
+func (c *InterfaceTrafficCounter) UnmarshalJSON(raw []byte) error {
+	type interfaceTrafficCounter InterfaceTrafficCounter
+	var aux interfaceTrafficCounter
+	if err := json.Unmarshal(raw, &aux); err != nil {
+		return err
+	}
+	*c = InterfaceTrafficCounter(aux)
+	return c.Validate()
+}
+
+func (r *RouteRule) UnmarshalJSON(raw []byte) error {
+	type routeRule RouteRule
+	var aux routeRule
+	if err := json.Unmarshal(raw, &aux); err != nil {
+		return err
+	}
+	*r = RouteRule(aux)
+	return r.Validate()
+}
+
+func (d *RouteDestination) UnmarshalJSON(raw []byte) error {
+	type routeDestination RouteDestination
+	var aux routeDestination
+	if err := json.Unmarshal(raw, &aux); err != nil {
+		return err
+	}
+	*d = RouteDestination(aux)
+	return d.Validate()
+}
+
+func (e *SourceListEntry) UnmarshalJSON(raw []byte) error {
+	type sourceListEntry SourceListEntry
+	var aux sourceListEntry
+	if err := json.Unmarshal(raw, &aux); err != nil {
+		return err
+	}
+	*e = SourceListEntry(aux)
+	return e.Validate()
+}
+
+func (s *RouteAllowedSource) UnmarshalJSON(raw []byte) error {
+	type routeAllowedSource RouteAllowedSource
+	var aux routeAllowedSource
+	if err := json.Unmarshal(raw, &aux); err != nil {
+		return err
+	}
+	*s = RouteAllowedSource(aux)
+	return s.Validate()
+}
+
+func (c *RouteTrafficCounter) UnmarshalJSON(raw []byte) error {
+	type routeTrafficCounter RouteTrafficCounter
+	var aux routeTrafficCounter
+	if err := json.Unmarshal(raw, &aux); err != nil {
+		return err
+	}
+	*c = RouteTrafficCounter(aux)
+	return c.Validate()
+}
+
+func (s *RouteTrafficSample) UnmarshalJSON(raw []byte) error {
+	type routeTrafficSample RouteTrafficSample
+	var aux routeTrafficSample
+	if err := json.Unmarshal(raw, &aux); err != nil {
+		return err
+	}
+	*s = RouteTrafficSample(aux)
+	return s.Validate()
+}
+
+func (u *AppUser) UnmarshalJSON(raw []byte) error {
+	type appUser AppUser
+	var aux appUser
+	if err := json.Unmarshal(raw, &aux); err != nil {
+		return err
+	}
+	*u = AppUser(aux)
+	return u.Validate()
+}
+
+func (q *QuotaStatus) UnmarshalJSON(raw []byte) error {
+	type quotaStatus QuotaStatus
+	var aux quotaStatus
+	if err := json.Unmarshal(raw, &aux); err != nil {
+		return err
+	}
+	*q = QuotaStatus(aux)
+	return q.Validate()
+}
+
+func (a *AuditLog) UnmarshalJSON(raw []byte) error {
+	type auditLog AuditLog
+	var aux auditLog
+	if err := json.Unmarshal(raw, &aux); err != nil {
+		return err
+	}
+	*a = AuditLog(aux)
+	return a.Validate()
 }

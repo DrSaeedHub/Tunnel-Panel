@@ -12,8 +12,10 @@ package tunnel
 
 import (
 	"context"
+	cryptorand "crypto/rand"
 	"fmt"
 	"log/slog"
+	"math/big"
 	"net/netip"
 	"strings"
 	"sync"
@@ -343,16 +345,22 @@ func (s *Service) ApplyDefaults(ctx context.Context, in *validate.TunnelInput) e
 	if strings.TrimSpace(in.Tos) == "" {
 		in.Tos = s.settings.String("tunnel.default_tos")
 	}
-	// The default key is applied only when creating. On an update, no key is a
-	// deliberate instruction — an operator clearing the keys means it — and
-	// putting the default back would silently undo it.
-	if in.TunnelID == 0 && in.IKey == nil && in.OKey == nil {
-		if key := s.settings.IntPtr("tunnel.default_key"); key != nil {
-			value := *key
-			in.IKey = &value
-			second := *key
-			in.OKey = &second
+	// A new GRE-family tunnel gets its own random key when neither direction
+	// was supplied. Other tunnel kinds do not carry GRE keys, and on update an
+	// absent key is a deliberate instruction to leave it unset.
+	if in.TunnelID == 0 && in.IKey == nil && in.OKey == nil &&
+		(link.IsGREFamilyKind(in.Kind()) || model.IsERSPANTunnelType(in.TunnelTypeID)) {
+		maxKey := uint64(validate.MaxGreKey)
+		if model.IsERSPANTunnelType(in.TunnelTypeID) {
+			maxKey = uint64(validate.MaxErspanKey)
 		}
+		key, err := s.randomUnusedGreKey(ctx, maxKey)
+		if err != nil {
+			return err
+		}
+		in.IKey = &key
+		outboundKey := key
+		in.OKey = &outboundKey
 	}
 
 	if in.AddressPoolID == nil && len(in.Addresses) == 0 {
@@ -429,6 +437,62 @@ func (s *Service) ApplyDefaults(ctx context.Context, in *validate.TunnelInput) e
 	return nil
 }
 
+// randomUnusedGreKey returns a cryptographically random nonzero key that is
+// not already assigned to another saved tunnel.
+func (s *Service) randomUnusedGreKey(ctx context.Context, max uint64) (int64, error) {
+	used, err := s.usedGreKeys(ctx, max)
+	if err != nil {
+		return 0, err
+	}
+	if uint64(len(used)) >= max {
+		return 0, i18n.Errorf(ctx, "no unused GRE keys remain in the supported range")
+	}
+
+	// ERSPAN has a small, bounded key space. Drawing from the available values
+	// directly avoids a long rejection loop when that range is nearly full.
+	if max <= 65536 {
+		available := make([]uint32, 0, int(max)-len(used))
+		for key := uint32(1); uint64(key) <= max; key++ {
+			if _, exists := used[key]; !exists {
+				available = append(available, key)
+			}
+		}
+		random, err := cryptorand.Int(cryptorand.Reader, big.NewInt(int64(len(available))))
+		if err != nil {
+			return 0, i18n.Errorf(ctx, "generating a random GRE key: %w", err)
+		}
+		return int64(available[random.Int64()]), nil
+	}
+
+	for attempt := 0; attempt < 128; attempt++ {
+		random, err := cryptorand.Int(cryptorand.Reader, new(big.Int).SetUint64(max))
+		if err != nil {
+			return 0, i18n.Errorf(ctx, "generating a random GRE key: %w", err)
+		}
+		key := uint32(random.Uint64() + 1)
+		if _, exists := used[key]; !exists {
+			return int64(key), nil
+		}
+	}
+	return 0, i18n.Errorf(ctx, "could not find an unused random GRE key")
+}
+
+func (s *Service) usedGreKeys(ctx context.Context, max uint64) (map[uint32]struct{}, error) {
+	tunnels, err := s.repo.List(ctx)
+	if err != nil {
+		return nil, err
+	}
+	used := make(map[uint32]struct{}, len(tunnels)*2)
+	for _, rec := range tunnels {
+		for _, key := range []*int64{rec.IKey, rec.OKey} {
+			if key != nil && *key > 0 && uint64(*key) <= max {
+				used[uint32(*key)] = struct{}{}
+			}
+		}
+	}
+	return used, nil
+}
+
 // nameSearchLimit bounds the searches below. It is far above any real tunnel
 // count and exists only so a naming template that ignores {number} cannot spin
 // forever looking for a name it will never render differently.
@@ -478,8 +542,12 @@ func (s *Service) nextFreeAllocation(
 	if err != nil {
 		return alloc.Allocation{}, err
 	}
+	routes, err := s.alloc.RoutesForAllocation(ctx)
+	if err != nil {
+		return alloc.Allocation{}, err
+	}
 	for attempt := 0; attempt < nameSearchLimit; attempt++ {
-		allocation, err := alloc.NextFreeIn(pool, prefixLen, used)
+		allocation, err := alloc.NextFreeWithRoutes(pool, prefixLen, used, routes, in.InterfaceName)
 		if err != nil {
 			return alloc.Allocation{}, err
 		}
@@ -698,6 +766,34 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 	}
 	defer release()
 
+	// Defaults are prepared before taking the mutation lock so invalid input
+	// does not queue behind an apply. Recheck generated keys under the lock to
+	// close the small race where concurrent creates chose the same value.
+	if req.IKey == nil && req.OKey == nil &&
+		(link.IsGREFamilyKind(in.Kind()) || model.IsERSPANTunnelType(in.TunnelTypeID)) {
+		maxKey := uint64(validate.MaxGreKey)
+		if model.IsERSPANTunnelType(in.TunnelTypeID) {
+			maxKey = uint64(validate.MaxErspanKey)
+		}
+		used, err := s.usedGreKeys(ctx, maxKey)
+		if err != nil {
+			return Result{}, err
+		}
+		if _, taken := used[uint32(*in.IKey)]; taken {
+			key, err := s.randomUnusedGreKey(ctx, maxKey)
+			if err != nil {
+				return Result{}, err
+			}
+			in.IKey = &key
+			outboundKey := key
+			in.OKey = &outboundKey
+			validation, err = s.validator.Validate(ctx, in)
+			if err != nil {
+				return Result{}, err
+			}
+		}
+	}
+
 	trace := audit.NewTrace()
 	ctx = audit.WithTrace(ctx, trace)
 
@@ -738,29 +834,6 @@ func (s *Service) Update(ctx context.Context, id int64, req Request) (Result, er
 	if err != nil {
 		return Result{}, err
 	}
-	if len(diffs) == 0 {
-		// Nothing the kernel would notice. Some fields are stored and never
-		// applied — the monitoring overrides are read by the prober, not by ip
-		// link — so "no kernel diff" is not the same as "nothing to write". The
-		// early return used to cover both, which made an override that changed
-		// only the probe interval return 200 and change nothing at all.
-		if !storedFieldsDiffer(current, desired) {
-			return Result{Tunnel: current, Plan: Plan{Operation: OpUpdate, Interface: current.InterfaceName}}, nil
-		}
-		if err := s.repo.Update(ctx, id, mergedInput(desired), desired.IsNameTemplated); err != nil {
-			return Result{}, err
-		}
-		stored, err := s.repo.ByID(ctx, id)
-		if err != nil {
-			return Result{}, err
-		}
-		s.notifyChanged()
-		return Result{
-			Tunnel: stored,
-			Plan:   Plan{Operation: OpUpdate, Interface: current.InterfaceName},
-		}, nil
-	}
-
 	if recreate, reasons := RequiresRecreate(ctx, diffs); recreate && !req.ConfirmRecreate {
 		return Result{}, &RecreateRequiredError{
 			Interface: current.InterfaceName, Reasons: reasons, lang: i18n.Language(ctx),
@@ -777,6 +850,46 @@ func (s *Service) Update(ctx context.Context, id int64, req Request) (Result, er
 		return Result{}, err
 	}
 	defer release()
+
+	// Re-read and validate under the mutation lock. Without this refresh, two
+	// queued edits could both plan from the same old tunnel and the later write
+	// would silently discard the earlier one.
+	current, err = s.repo.ByID(ctx, id)
+	if err != nil {
+		return Result{}, err
+	}
+	desired, validation, diffs, err = s.prepareUpdate(ctx, current, req)
+	if err != nil {
+		return Result{}, err
+	}
+	if recreate, reasons := RequiresRecreate(ctx, diffs); recreate && !req.ConfirmRecreate {
+		return Result{}, &RecreateRequiredError{
+			Interface: current.InterfaceName, Reasons: reasons, lang: i18n.Language(ctx),
+		}
+	}
+	if err := safety.CheckClientConnection(req.ClientIP, AddressesOf(current), req.IUnderstandIMayLoseAccess); err != nil {
+		return Result{}, err
+	}
+
+	if len(diffs) == 0 {
+		// Stored-only fields include the monitoring overrides and display name;
+		// neither changes the kernel, but both still need a serialized DB write.
+		if !storedFieldsDiffer(current, desired) {
+			return Result{Tunnel: current, Plan: Plan{Operation: OpUpdate, Interface: current.InterfaceName}}, nil
+		}
+		if err := s.repo.Update(ctx, id, mergedInput(desired), desired.IsNameTemplated); err != nil {
+			return Result{}, err
+		}
+		stored, err := s.repo.ByID(ctx, id)
+		if err != nil {
+			return Result{}, err
+		}
+		s.notifyChanged()
+		return Result{
+			Tunnel: stored,
+			Plan:   Plan{Operation: OpUpdate, Interface: current.InterfaceName},
+		}, nil
+	}
 
 	trace := audit.NewTrace()
 	ctx = audit.WithTrace(ctx, trace)
@@ -873,7 +986,16 @@ func mergedInput(rec Record) validate.TunnelInput {
 		TrafficClass:       derefString(rec.TrafficClass),
 		FlowLabel:          derefString(rec.FlowLabel),
 		AddressPoolID:      rec.AddressPoolID,
-		IsEnabled:          rec.IsEnabled,
+
+		ErspanVersion:    rec.ErspanVersion,
+		ErspanIndex:      rec.ErspanIndex,
+		ErspanDirection:  derefString(rec.ErspanDirection),
+		ErspanHardwareID: rec.ErspanHardwareID,
+		BareUDPPort:      rec.BareUDPPort,
+		BareUDPSrcPort:   rec.BareUDPSrcPort,
+		BareUDPEtherType: derefString(rec.BareUDPEtherType),
+
+		IsEnabled: rec.IsEnabled,
 
 		MonitorIntervalSeconds:     rec.MonitorIntervalSeconds,
 		MonitorTimeoutSeconds:      rec.MonitorTimeoutSeconds,

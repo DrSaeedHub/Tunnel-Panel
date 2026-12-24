@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -97,4 +98,50 @@ func writeEnvFile(t *testing.T, content string) string {
 		t.Fatalf("writing the fixture: %v", err)
 	}
 	return path
+}
+
+func TestSetEnvFileValuesPreservesOtherSettingsAndQuotesPaths(t *testing.T) {
+	path := writeEnvFile(t, "# installer comment\nGRE_PANEL_BIND_PORT=8443\nGRE_PANEL_TLS_CERT_FILE=/old/fullchain.pem\nGRE_PANEL_TLS_KEY_FILE=/old/key.pem\n")
+
+	certPath := `/etc/panel "certs"/full\chain.pem`
+	keyPath := `/etc/panel "certs"/private\key.pem`
+	if err := SetEnvFileValues(path, map[string]string{
+		EnvTLSCertFile: certPath,
+		EnvTLSKeyFile:  keyPath,
+	}); err != nil {
+		t.Fatalf("updating environment file: %v", err)
+	}
+
+	got := readEnvFile(path)
+	if got[EnvBindPort] != "8443" {
+		t.Errorf("unrelated port setting = %q, want 8443", got[EnvBindPort])
+	}
+	if got[EnvTLSCertFile] != certPath || got[EnvTLSKeyFile] != keyPath {
+		t.Errorf("TLS values = %q and %q", got[EnvTLSCertFile], got[EnvTLSKeyFile])
+	}
+	body, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(body), "# installer comment") {
+		t.Error("the installer comment was not preserved")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info.Mode().Perm() != 0o600 {
+		t.Errorf("environment file permissions = %04o, want 0600", info.Mode().Perm())
+	}
+}
+
+func TestSetEnvFileValuesRejectsLineInjection(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "gre-panel.env")
+	err := SetEnvFileValues(path, map[string]string{EnvTLSCertFile: "/tmp/cert.pem\nGRE_PANEL_BIND_PORT=22"})
+	if err == nil {
+		t.Fatal("line injection was accepted")
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("invalid input created or changed the environment file: %v", err)
+	}
 }

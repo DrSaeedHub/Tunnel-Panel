@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -110,6 +111,23 @@ func Verify(ctx context.Context, path string) error {
 	if users == 0 {
 		return i18n.Errorf(ctx, "this database has no operator account, so restoring it would lock you out")
 	}
+
+	// Refuse a database from a newer panel version: migration only moves the
+	// version forward, so a backup from a newer build would have tables/columns
+	// this build doesn't understand.
+	backupDB, err := db.Open(ctx, path)
+	if err != nil {
+		return i18n.Errorf(ctx, "opening the uploaded database for schema check: %w", err)
+	}
+	defer backupDB.Close() //nolint:errcheck // short-lived
+	ver, err := db.CurrentSchemaVersion(ctx, backupDB)
+	if err != nil {
+		return i18n.Errorf(ctx, "reading the uploaded database's schema version: %w", err)
+	}
+	if ver > db.SchemaVersion {
+		return i18n.Errorf(ctx, "this backup was made by a newer panel version (%d), but this build is %d; update the panel first", ver, db.SchemaVersion)
+	}
+
 	return nil
 }
 
@@ -159,33 +177,162 @@ func Describe(ctx context.Context, path string) (Counts, error) {
 // Install is handed no request to speak for, so what goes wrong is said in the
 // panel's own language.
 func Install(livePath, uploaded string) error {
+	return install(livePath, uploaded, os.Chmod)
+}
+
+func install(livePath, uploaded string, chmod func(string, os.FileMode) error) (retErr error) {
 	ctx := context.Background()
 	if _, err := os.Stat(uploaded); err != nil {
 		return i18n.Errorf(ctx, "the uploaded database is not there: %w", err)
 	}
 	previous := livePath + ".previous"
-	if _, err := os.Stat(livePath); err == nil {
-		if err := os.Remove(previous); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return i18n.Errorf(ctx, "clearing the previous backup: %w", err)
+	previousWAL := previous + "-wal"
+	previousSHM := previous + "-shm"
+	previousPaths := []string{previous, previousWAL, previousSHM}
+	stagingDir, err := os.MkdirTemp(filepath.Dir(livePath), ".gre-panel-restore-")
+	if err != nil {
+		return i18n.Errorf(ctx, "creating restore staging directory: %w", err)
+	}
+	keepStaging := false
+	defer func() {
+		if keepStaging {
+			return
 		}
-		if err := os.Rename(livePath, previous); err != nil {
+		if err := os.RemoveAll(stagingDir); err != nil {
+			cleanupErr := i18n.Errorf(ctx, "removing restore staging directory: %w", err)
+			if retErr == nil {
+				retErr = cleanupErr
+			} else {
+				retErr = errors.Join(retErr, cleanupErr)
+			}
+		}
+	}()
+
+	stagedPrevious := make([]bool, len(previousPaths))
+	for i, path := range previousPaths {
+		if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+			continue
+		} else if err != nil {
+			return i18n.Errorf(ctx, "checking previous backup %s: %w", path, err)
+		}
+		stagedPath := filepath.Join(stagingDir, filepath.Base(path))
+		if err := copyFile(path, stagedPath); err != nil {
+			return i18n.Errorf(ctx, "preserving the previous backup %s: %w", path, err)
+		}
+		stagedPrevious[i] = true
+	}
+	restoreStagedPrevious := func() error {
+		for i, path := range previousPaths {
+			if !stagedPrevious[i] {
+				continue
+			}
+			stagedPath := filepath.Join(stagingDir, filepath.Base(path))
+			if err := copyFile(stagedPath, path); err != nil {
+				return fmt.Errorf("restoring %s: %w", path, err)
+			}
+		}
+		return nil
+	}
+
+	for _, path := range previousPaths {
+		if err := removeIfExists(path); err != nil {
+			if restoreErr := restoreStagedPrevious(); restoreErr != nil {
+				keepStaging = true
+				return i18n.Errorf(ctx, "clearing the previous backup failed (%v), and its recovery copy could not be restored; staging files remain at %s: %w", err, stagingDir, restoreErr)
+			}
+			return i18n.Errorf(ctx, "clearing the previous backup %s: %w", path, err)
+		}
+	}
+
+	// Preserve the SQLite file and its journals as one logical database. A
+	// committed transaction may still live only in -wal; keeping only the main
+	// file would make rollback lose data even though the file rename succeeded.
+	pairs := [][2]string{
+		{livePath, previous},
+		{livePath + "-wal", previousWAL},
+		{livePath + "-shm", previousSHM},
+	}
+	movedAside := make([]bool, len(pairs))
+	for i, pair := range pairs {
+		if err := renameIfExists(pair[0], pair[1]); err != nil {
+			if rollbackErr := restorePrevious(livePath, pairs, movedAside); rollbackErr != nil {
+				keepStaging = true
+				return i18n.Errorf(ctx, "setting the current database aside failed (%v), and its previous files could not be restored; recovery copy remains at %s: %w", err, stagingDir, rollbackErr)
+			}
+			if recoveryErr := restoreStagedPrevious(); recoveryErr != nil {
+				keepStaging = true
+				return i18n.Errorf(ctx, "setting the current database aside failed (%v), and the previous recovery copy could not be restored; staging files remain at %s: %w", err, stagingDir, recoveryErr)
+			}
 			return i18n.Errorf(ctx, "setting the current database aside: %w", err)
 		}
-	}
-	for _, suffix := range []string{"-wal", "-shm"} {
-		if err := os.Remove(livePath + suffix); err != nil && !errors.Is(err, os.ErrNotExist) {
-			return i18n.Errorf(ctx, "clearing %s: %w", livePath+suffix, err)
+		if _, err := os.Stat(pair[1]); err == nil {
+			movedAside[i] = true
 		}
 	}
+
+	// rollback undoes a half-finished install. The live path is either absent
+	// or holds a partial copy; either way the database that was moved aside is
+	// the only complete one, so it goes back. This is what keeps a failed
+	// restore from leaving the panel with no database at all (A3-001).
+	rollback := func(cause error) error {
+		if err := restorePrevious(livePath, pairs, movedAside); err != nil {
+			keepStaging = true
+			return i18n.Errorf(ctx,
+				"the install failed (%v) and the previous database could not be restored; recovery copy remains at %s: %w", cause, stagingDir, err)
+		}
+		if err := restoreStagedPrevious(); err != nil {
+			keepStaging = true
+			return i18n.Errorf(ctx,
+				"the install failed (%v) and the previous recovery copy could not be restored; staging files remain at %s: %w", cause, stagingDir, err)
+		}
+		return cause
+	}
+
 	if err := os.Rename(uploaded, livePath); err != nil {
 		// Rename fails across filesystems; the upload may be in a temp
 		// directory on another mount, so fall back to a copy.
 		if copyErr := copyFile(uploaded, livePath); copyErr != nil {
-			return i18n.Errorf(ctx, "putting the uploaded database in place: %w", copyErr)
+			return rollback(i18n.Errorf(ctx, "putting the uploaded database in place: %w", copyErr))
 		}
 		os.Remove(uploaded) //nolint:errcheck // best effort
 	}
-	return os.Chmod(livePath, 0o600)
+	if err := chmod(livePath, 0o600); err != nil {
+		return rollback(i18n.Errorf(ctx, "setting permissions on the restored database: %w", err))
+	}
+	return nil
+}
+
+func removeIfExists(path string) error {
+	if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	return nil
+}
+
+func renameIfExists(from, to string) error {
+	if _, err := os.Stat(from); errors.Is(err, os.ErrNotExist) {
+		return nil
+	} else if err != nil {
+		return err
+	}
+	return os.Rename(from, to)
+}
+
+func restorePrevious(livePath string, pairs [][2]string, movedAside []bool) error {
+	for _, path := range []string{livePath, livePath + "-wal", livePath + "-shm"} {
+		if err := removeIfExists(path); err != nil {
+			return err
+		}
+	}
+	for i, pair := range pairs {
+		if i >= len(movedAside) || !movedAside[i] {
+			continue
+		}
+		if err := os.Rename(pair[1], pair[0]); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func copyFile(from, to string) error {

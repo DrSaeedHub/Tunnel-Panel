@@ -16,6 +16,7 @@ import (
 	"github.com/drs/gre-panel/internal/persist"
 	"github.com/drs/gre-panel/internal/rules"
 	"github.com/drs/gre-panel/internal/safety"
+	"github.com/drs/gre-panel/internal/sourcelist"
 	"github.com/drs/gre-panel/internal/validate"
 )
 
@@ -89,6 +90,10 @@ type Deps struct {
 	Tunnels    TunnelSource
 	Settings   Settings
 	Log        *slog.Logger
+	// SourceLists reads the shared address lists, which a preview needs to
+	// fill the records it builds from a request: a stored rule is read with
+	// its lists, and the preview has to render from the same shape.
+	SourceLists *sourcelist.Repo
 	// Mutation is the global mutation lock (§16), shared with the tunnel
 	// service: both reconfigure the same kernel.
 	Mutation     *lock.Mutation
@@ -97,20 +102,21 @@ type Deps struct {
 
 // Service carries out forwarding rule operations.
 type Service struct {
-	repo       *Repo
-	backend    rules.Backend
-	preview    rules.Backend
-	runner     exec.Runner
-	renderer   *persist.Renderer
-	store      *persist.Store
-	validator  *validate.RouteValidator
-	guard      *safety.RouteGuard
-	forwarding *Forwarding
-	counters   CounterStore
-	settings   Settings
-	log        *slog.Logger
-	planner    *planner
-	mutation   *lock.Mutation
+	repo        *Repo
+	backend     rules.Backend
+	preview     rules.Backend
+	runner      exec.Runner
+	renderer    *persist.Renderer
+	store       *persist.Store
+	validator   *validate.RouteValidator
+	guard       *safety.RouteGuard
+	forwarding  *Forwarding
+	counters    CounterStore
+	settings    Settings
+	log         *slog.Logger
+	planner     *planner
+	mutation    *lock.Mutation
+	sourcelists *sourcelist.Repo
 
 	// appliedMu guards the payload a rollback restores. It is its own lock
 	// because a rollback has to be able to read it while an apply is in flight.
@@ -146,6 +152,10 @@ func New(d Deps) *Service {
 	if renderer == nil {
 		renderer = persist.NewRenderer("", "", "")
 	}
+	sourcelists := d.SourceLists
+	if sourcelists == nil && d.Repo != nil {
+		sourcelists = sourcelist.NewRepo(d.Repo.db)
+	}
 
 	sysctlPath := persist.SysctlPath
 	if d.Forwarding != nil {
@@ -155,7 +165,7 @@ func New(d Deps) *Service {
 		repo: d.Repo, backend: backend, preview: preview, runner: d.Runner,
 		renderer: renderer, store: d.Store, validator: d.Validator, guard: d.Guard,
 		forwarding: d.Forwarding, counters: d.Counters, settings: d.Settings,
-		tunnels: d.Tunnels, log: log, mutation: mutation,
+		tunnels: d.Tunnels, log: log, mutation: mutation, sourcelists: sourcelists,
 		planner: &planner{
 			backend: backend, renderer: renderer, store: d.Store,
 			systemctlBin: d.SystemctlBin, sysctlPath: sysctlPath,
@@ -303,6 +313,10 @@ func (s *Service) PreviewCreate(ctx context.Context, req Request) (Preview, erro
 	}
 	rec := RecordFrom(in)
 	rec.RouteRuleID = nextPreviewID(desired)
+	rec, err = s.withSourceLists(ctx, rec)
+	if err != nil {
+		return Preview{}, err
+	}
 	return s.previewOf(ctx, OpCreate, append(desired, rec), desired, &rec, warnings)
 }
 
@@ -324,6 +338,10 @@ func (s *Service) PreviewUpdate(ctx context.Context, id int64, req Request) (Pre
 	}
 	desired := RecordFrom(in)
 	desired.RouteRuleID = id
+	desired, err = s.withSourceLists(ctx, desired)
+	if err != nil {
+		return Preview{}, err
+	}
 	return s.previewOf(ctx, OpUpdate, replaceRecord(stored, desired), stored, &desired, warnings)
 }
 
@@ -364,6 +382,43 @@ func (s *Service) previewOf(ctx context.Context, operation string, desired, prev
 		}
 	}
 	return out, nil
+}
+
+// withSourceLists loads the shared lists a preview record allows, the way a
+// stored rule is read with them: the preview then renders from the same shape
+// the apply does, and a rule that allows a list previews as a match on the
+// declared set rather than as an open relay. The ranges are folded in with it,
+// because a set declared without them would admit nobody.
+func (s *Service) withSourceLists(ctx context.Context, rec Record) (Record, error) {
+	if len(rec.SourceListIDs) == 0 || s.sourcelists == nil {
+		return rec, nil
+	}
+	all, err := s.sourcelists.List(ctx)
+	if err != nil {
+		return Record{}, err
+	}
+	known := make(map[int64]sourcelist.Record, len(all))
+	for _, list := range all {
+		known[list.SourceListID] = list
+	}
+	seen := map[string]bool{}
+	for _, id := range rec.SourceListIDs {
+		list, ok := known[id]
+		if !ok {
+			// The list is gone or belongs to another panel; a stored rule is
+			// read through its links, and a link to nothing carries nothing.
+			continue
+		}
+		rec.SourceLists = append(rec.SourceLists, list.SourceList)
+		for _, entry := range list.Entries {
+			if seen[entry.Cidr] {
+				continue
+			}
+			seen[entry.Cidr] = true
+			rec.SourceRanges = append(rec.SourceRanges, entry.Cidr)
+		}
+	}
+	return rec, nil
 }
 
 // nextPreviewID returns an identifier no stored rule uses.
@@ -455,6 +510,14 @@ func (s *Service) Create(ctx context.Context, req Request) (Result, error) {
 	}
 	defer release()
 
+	// State-dependent validation must be repeated after acquiring the global
+	// mutation lock: another request may have installed a conflicting listener
+	// while this one was waiting.
+	warnings, err = s.validate(ctx, &in)
+	if err != nil {
+		return Result{}, err
+	}
+
 	trace := audit.NewTrace()
 	ctx = audit.WithTrace(ctx, trace)
 
@@ -496,6 +559,16 @@ func (s *Service) Update(ctx context.Context, id int64, req Request) (Result, er
 		return Result{}, err
 	}
 	defer release()
+
+	// Refresh and revalidate under the lock so the stored update is checked
+	// against the ruleset that will actually be replaced.
+	if _, err := s.repo.ByID(ctx, id); err != nil {
+		return Result{}, err
+	}
+	warnings, err = s.validate(ctx, &in)
+	if err != nil {
+		return Result{}, err
+	}
 
 	trace := audit.NewTrace()
 	ctx = audit.WithTrace(ctx, trace)
@@ -759,7 +832,18 @@ func (s *Service) Duplicate(ctx context.Context, id int64, req Request) (Result,
 }
 
 // freeTitle finds a name the copy can have.
+//
+// The names in use are read once rather than probed one candidate at a time:
+// a title that has gathered copies otherwise costs a query per try.
 func (s *Service) freeTitle(ctx context.Context, original string) (string, error) {
+	records, err := s.repo.List(ctx)
+	if err != nil {
+		return "", err
+	}
+	taken := make(map[string]bool, len(records))
+	for _, rec := range records {
+		taken[rec.RouteRuleTitle] = true
+	}
 	for i := 2; i < 100; i++ {
 		candidate := fmt.Sprintf("%s (copy %d)", original, i)
 		if i == 2 {
@@ -768,11 +852,7 @@ func (s *Service) freeTitle(ctx context.Context, original string) (string, error
 		if len(candidate) > validate.MaxRouteTitleLength {
 			candidate = candidate[:validate.MaxRouteTitleLength]
 		}
-		taken, err := s.repo.TitleExists(ctx, candidate, 0)
-		if err != nil {
-			return "", err
-		}
-		if !taken {
+		if !taken[candidate] {
 			return candidate, nil
 		}
 	}
@@ -1165,8 +1245,15 @@ func (s *Service) appliedPayload() *rules.Payload {
 // re-enabling it should not look like the traffic never happened.
 func (s *Service) retiredCounters(ctx context.Context, known []Record) []int64 {
 	live, err := s.backend.Counters(ctx)
-	if err != nil || len(live) == 0 {
+	if len(live) == 0 {
+		if err != nil && s.log != nil {
+			s.log.Debug("no route traffic counters could be read", "error", err)
+		}
 		return nil
+	}
+	if err != nil && s.log != nil {
+		// One family was unreadable but the rest is enough to retire counters.
+		s.log.Debug("only part of the route traffic counters could be read", "error", err)
 	}
 	stored := make(map[int64]bool, len(known))
 	for _, rec := range known {

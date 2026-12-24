@@ -12,7 +12,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
 import { useTranslation } from 'react-i18next'
 
 import { api } from '@/lib/api'
-import type { UpdateStatus } from '@/lib/types'
+import type { UpdateRelease, UpdateReleasesResponse, UpdateStatus } from '@/lib/types'
 import { useToast } from './ToastProvider'
 import { UpdateDialog } from '@/components/system/UpdateDialog'
 
@@ -42,6 +42,10 @@ interface UpdateContextValue {
   startError: unknown
   /** True from the moment the update is started until it resolves. */
   applying: boolean
+  /** The repository's releases, newest first, for the rollback picker. */
+  releases: UpdateRelease[]
+  /** Whether the release list is being fetched. */
+  isLoadingReleases: boolean
   open: () => void
   close: () => void
   isOpen: boolean
@@ -105,6 +109,17 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
 
   const status = statusQuery.data
   const stage = status?.state.stage
+
+  // The release list is only fetched while the dialog is open: it is a list an
+  // operator reads when they open the rollback picker, not something the
+  // dashboard needs on every load.
+  const releasesQuery = useQuery({
+    queryKey: ['system', 'update', 'releases'],
+    queryFn: () => api.get<UpdateReleasesResponse>('/system/update/releases'),
+    enabled: isOpen,
+    retry: false,
+    staleTime: 5 * 60 * 1000,
+  })
 
   const checkMutation = useMutation({
     mutationFn: () => api.post<UpdateStatus>('/system/update/check'),
@@ -178,6 +193,8 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
       isStarting: startMutation.isPending,
       startError: startMutation.error,
       applying: applying || stage === 'running',
+      releases: releasesQuery.data?.releases ?? [],
+      isLoadingReleases: releasesQuery.isLoading,
       open,
       close,
       isOpen,
@@ -192,6 +209,8 @@ export function UpdateProvider({ children }: { children: ReactNode }) {
       startMutation.error,
       applying,
       stage,
+      releasesQuery.data,
+      releasesQuery.isLoading,
       open,
       close,
       isOpen,

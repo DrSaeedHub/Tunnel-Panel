@@ -79,6 +79,14 @@ func TestCreateListGetAndDeleteATunnel(t *testing.T) {
 
 	created := createTunnel(t, c, api, nil)
 	id := tunnelID(t, created)
+	createdTunnel, ok := created["tunnel"].(map[string]any)
+	if !ok {
+		t.Fatalf("the create response carries no tunnel: %+v", created)
+	}
+	createdKey, ok := createdTunnel["ikey"].(float64)
+	if !ok || createdKey == 0 {
+		t.Fatalf("the new GRE tunnel carries no generated key: %+v", createdTunnel["ikey"])
+	}
 
 	// The response carries the plan and the verification report, not just "ok".
 	if _, ok := created["plan"]; !ok {
@@ -917,9 +925,11 @@ func TestCapabilitiesReportTheLiveLinkManager(t *testing.T) {
 	}
 	var caps struct {
 		TunnelTypes []struct {
-			TunnelTypeID int64  `json:"tunnel_type_id"`
-			Supported    bool   `json:"supported"`
-			LinkManager  string `json:"link_manager"`
+			TunnelTypeID int64    `json:"tunnel_type_id"`
+			Supported    bool     `json:"supported"`
+			LinkManager  string   `json:"link_manager"`
+			Candidates   []string `json:"candidates"`
+			State        string   `json:"state"`
 		} `json:"tunnel_types"`
 		Persistence []struct {
 			PersistenceTypeID int64 `json:"persistence_type_id"`
@@ -933,12 +943,15 @@ func TestCapabilitiesReportTheLiveLinkManager(t *testing.T) {
 	if !caps.Complete {
 		t.Fatal("with the link manager wired the capabilities must be a live probe")
 	}
-	if len(caps.TunnelTypes) != 4 {
+	if len(caps.TunnelTypes) != 8 {
 		t.Fatalf("tunnel types = %+v", caps.TunnelTypes)
 	}
 	for _, tt := range caps.TunnelTypes {
-		if !tt.Supported || tt.LinkManager == "" {
+		if !tt.Supported || tt.LinkManager == "" || tt.State != link.CapabilitySupported {
 			t.Fatalf("every type must be attributed to a manager: %+v", tt)
+		}
+		if len(tt.Candidates) == 0 {
+			t.Fatalf("every tunnel type must report its possible managers: %+v", tt)
 		}
 	}
 	// Runtime persistence is always available; it configures the kernel only.
@@ -1020,6 +1033,14 @@ func TestPartialUpdateChangesOnlyWhatItMentions(t *testing.T) {
 	c, api := session(t, h)
 	created := createTunnel(t, c, api, nil)
 	id := tunnelID(t, created)
+	createdTunnel, ok := created["tunnel"].(map[string]any)
+	if !ok {
+		t.Fatalf("the create response carries no tunnel: %+v", created)
+	}
+	createdKey, ok := createdTunnel["ikey"].(float64)
+	if !ok || createdKey == 0 {
+		t.Fatalf("the new GRE tunnel carries no generated key: %+v", createdTunnel["ikey"])
+	}
 
 	resp, body := c.request(http.MethodPatch, api+"/tunnels/"+id, map[string]any{"mtu": 1400})
 	if resp.StatusCode != http.StatusOK {
@@ -1058,7 +1079,7 @@ func TestPartialUpdateChangesOnlyWhatItMentions(t *testing.T) {
 	if out.Tunnel.Mtu != 1400 {
 		t.Fatalf("mtu = %d, want 1400", out.Tunnel.Mtu)
 	}
-	if out.Tunnel.Ttl != 255 || out.Tunnel.IKey == nil || *out.Tunnel.IKey != 2749365187 {
+	if out.Tunnel.Ttl != 255 || out.Tunnel.IKey == nil || *out.Tunnel.IKey != int64(createdKey) {
 		t.Fatalf("an unmentioned field changed: ttl %d, ikey %v", out.Tunnel.Ttl, out.Tunnel.IKey)
 	}
 	if out.Tunnel.TunnelNumber == nil || *out.Tunnel.TunnelNumber != 1 {

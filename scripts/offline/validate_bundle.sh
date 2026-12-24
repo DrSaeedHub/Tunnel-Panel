@@ -82,6 +82,10 @@ BINARY="$ROOT/dist/release/$M_VERSION/gre-panel-linux-$M_ARCH"
 CLI="$ROOT/dist/release/$M_VERSION/tnp-linux-$M_ARCH"
 [[ -f "$BINARY" && -f "$BINARY.sha256" && -f "$CLI" && -f "$CLI.sha256" ]] ||
   fail "the release artefacts or their per-file checksums are missing."
+(
+  cd "$(dirname "$BINARY")"
+  sha256sum --check "$(basename "$BINARY").sha256" "$(basename "$CLI").sha256"
+)
 pass "release artefacts and per-file checksums are present"
 
 bash -n "$ROOT/scripts/install_offline.sh"

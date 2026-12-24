@@ -137,6 +137,12 @@ type Accounting struct {
 	destVolumes map[destVolumeKey]*DestVolume
 	destDirty   map[destVolumeKey]bool
 
+	// forgotten holds the identifiers of rules whose accounting Forget has
+	// dropped. Identifiers are never reused, so a sample or a write that
+	// still carries one of them belongs to a rule that is gone and must not
+	// start its accounting again.
+	forgotten map[int64]bool
+
 	conn         *conntrackState
 	lastSampleAt time.Time
 	lastConnAt   time.Time
@@ -346,18 +352,35 @@ func (a *Accounting) aggregateInterval() time.Duration {
 // ---------------------------------------------------------------- sampling
 
 // Sample takes one reading of the byte counters and folds it in.
+//
+// The read and the fold happen under one lock. Read separately, two parallel
+// samples can apply in the opposite order to the one they read: an older
+// snapshot is then compared against a higher LastRaw and mistaken for a reset,
+// adding traffic that was already counted. Serialising the read with the fold
+// keeps snapshots in the order they were taken.
 func (a *Accounting) Sample(ctx context.Context) []Traffic {
 	if a.backend == nil {
 		return nil
 	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+
 	raw, err := a.backend.Counters(ctx)
-	if err != nil {
+	if raw == nil {
 		// A host whose counters cannot be read is not a host with no traffic,
 		// so nothing is recorded and the previous figures stand.
-		a.log.Debug("reading the route traffic counters failed", "error", err)
+		if err != nil {
+			a.log.Debug("reading the route traffic counters failed", "error", err)
+		}
 		return nil
 	}
-	return a.Observe(raw, time.Now())
+	if err != nil {
+		// One family could not be read while the others could. The figures that
+		// did arrive are still real traffic and must be folded in; only the
+		// unread family is missing.
+		a.log.Debug("only part of the route traffic counters could be read", "error", err)
+	}
+	return a.observe(raw, time.Now())
 }
 
 // Observe folds a set of raw readings into the running totals and returns the
@@ -371,7 +394,11 @@ func (a *Accounting) Sample(ctx context.Context) []Traffic {
 func (a *Accounting) Observe(raw map[int64]rules.Counter, now time.Time) []Traffic {
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	return a.observe(raw, now)
+}
 
+// observe is Observe's body. The caller holds the lock.
+func (a *Accounting) observe(raw map[int64]rules.Counter, now time.Time) []Traffic {
 	elapsed := 0.0
 	if !a.lastSampleAt.IsZero() {
 		elapsed = now.Sub(a.lastSampleAt).Seconds()
@@ -584,10 +611,15 @@ func (a *Accounting) Flush(ctx context.Context) error {
 
 	if err := a.repo.Save(ctx, pending); err != nil {
 		// The figures stay dirty so the next flush tries again rather than
-		// losing them.
+		// losing them. The destination totals were taken with them and stay
+		// dirty just the same: a failure storing the rule counters must not
+		// cost the per-destination accounting.
 		a.mu.Lock()
 		for _, v := range pending {
 			a.dirty[v.RouteRuleID] = true
+		}
+		for _, v := range pendingDest {
+			a.destDirty[destVolumeKey{routeRuleID: v.RouteRuleID, address: v.Address, port: v.Port}] = true
 		}
 		a.mu.Unlock()
 		return err
@@ -604,12 +636,15 @@ func (a *Accounting) Flush(ctx context.Context) error {
 }
 
 // WriteAggregates closes the pending buckets and stores them as history rows.
+// The buckets are only dropped from memory once the write succeeded: a failed
+// database write must not silently cost the interval's history.
 func (a *Accounting) WriteAggregates(ctx context.Context) {
 	if a.repo == nil {
 		return
 	}
 	a.mu.Lock()
 	samples := make([]Sample, 0, len(a.pending))
+	taken := make(map[int64]*bucket, len(a.pending))
 	for id, pending := range a.pending {
 		if pending == nil || pending.samples == 0 {
 			continue
@@ -629,6 +664,7 @@ func (a *Accounting) WriteAggregates(ctx context.Context) {
 			ActiveConnections: pending.activeConnections,
 			NewConnections:    pending.newConns,
 		})
+		taken[id] = pending
 		delete(a.pending, id)
 	}
 	a.mu.Unlock()
@@ -638,8 +674,37 @@ func (a *Accounting) WriteAggregates(ctx context.Context) {
 	}
 	sort.Slice(samples, func(i, j int) bool { return samples[i].RouteRuleID < samples[j].RouteRuleID })
 	if err := a.repo.WriteSamples(ctx, samples); err != nil {
+		// Put the buckets back so the next attempt tries again rather than
+		// losing them. A sample may have arrived while the write was running, so
+		// merge into what is there now instead of overwriting it.
+		a.mu.Lock()
+		for id, pending := range taken {
+			if current, ok := a.pending[id]; ok {
+				mergeBucket(current, pending)
+			} else {
+				a.pending[id] = pending
+			}
+		}
+		a.mu.Unlock()
 		a.log.Error("storing the route traffic history failed", "error", err, "rows", len(samples))
 	}
+}
+
+// mergeBucket folds a bucket that could not be written back into one that has
+// been opened since, so a failed write does not discard either.
+func mergeBucket(dst, src *bucket) {
+	if src.start.Before(dst.start) {
+		dst.start = src.start
+	}
+	dst.rxBytes += src.rxBytes
+	dst.txBytes += src.txBytes
+	dst.rxPackets += src.rxPackets
+	dst.txPackets += src.txPackets
+	dst.newConns += src.newConns
+	if src.activeConnections > dst.activeConnections {
+		dst.activeConnections = src.activeConnections
+	}
+	dst.samples += src.samples
 }
 
 // Prune drops history past the retention window.
@@ -666,13 +731,26 @@ func (a *Accounting) Forget(ctx context.Context, routeRuleID int64) error {
 	delete(a.pending, routeRuleID)
 	delete(a.counts, routeRuleID)
 	delete(a.titles, routeRuleID)
+	for key := range a.destVolumes {
+		if key.routeRuleID == routeRuleID {
+			delete(a.destVolumes, key)
+		}
+	}
+	for key := range a.destDirty {
+		if key.routeRuleID == routeRuleID {
+			delete(a.destDirty, key)
+		}
+	}
 	a.conn.forget(routeRuleID)
 	a.mu.Unlock()
 
 	if a.repo == nil {
 		return nil
 	}
-	return a.repo.Forget(ctx, routeRuleID)
+	if err := a.repo.Forget(ctx, routeRuleID); err != nil {
+		return err
+	}
+	return a.repo.ForgetDestinationVolumes(ctx, routeRuleID)
 }
 
 // ---------------------------------------------------------------- reading

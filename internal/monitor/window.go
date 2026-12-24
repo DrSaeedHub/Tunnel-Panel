@@ -117,6 +117,19 @@ func (w *Window) Sent(sequence int, sentAt time.Time, timeout time.Duration) {
 	w.trim()
 }
 
+// SentAt returns when the probe with this sequence was sent. The receiver uses
+// it as a fallback when the echoed timestamp is a little ahead of the local
+// clock: clock skew within the allowed band must not turn a reply into a loss.
+func (w *Window) SentAt(sequence int) (time.Time, bool) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	e, ok := w.entries[sequence]
+	if !ok {
+		return time.Time{}, false
+	}
+	return e.sentAt, true
+}
+
 // Reply records an answer.
 //
 // A reply that arrives after its timeout still counts: it overrides the loss

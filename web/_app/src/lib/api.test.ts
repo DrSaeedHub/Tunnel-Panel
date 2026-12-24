@@ -15,7 +15,7 @@ function answer(status: number, body: string, contentType = 'application/json') 
   )
 }
 
-const t = i18n.t.bind(i18n) as (key: string, options?: Record<string, unknown>) => string
+const t = i18n.t.bind(i18n)
 
 /**
  * What a failed request turns into on screen.
@@ -82,6 +82,65 @@ describe('a failed request', () => {
     const error = await api.get('/tunnels').catch((caught) => caught)
     expect(error).toBeInstanceOf(NetworkError)
     expect(describeError(error, t).message).toBe(t('errors.network'))
+  })
+})
+
+describe('a successful response with no usable body', () => {
+  it('rejects a response declared larger than the maximum without reading it', async () => {
+    let cancelled = false
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new TextEncoder().encode('{}'))
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response(body, {
+        status: 200,
+        headers: { 'Content-Length': String(10 * 1024 * 1024 + 1) },
+      })),
+    )
+
+    const error: unknown = await api.get('/tunnels').catch((caught) => caught)
+    expect(error).toBeInstanceOf(ApiError)
+    expect((error as ApiError).code).toBe('RESPONSE_TOO_LARGE')
+    expect(cancelled).toBe(true)
+  })
+
+  it('is an INVALID_RESPONSE failure, not an empty success', async () => {
+    answer(200, '{"tunnels": [')
+
+    const error: unknown = await api.get('/tunnels').catch((caught) => caught)
+    expect(error).toBeInstanceOf(ApiError)
+    expect((error as ApiError).status).toBe(200)
+    expect((error as ApiError).code).toBe('INVALID_RESPONSE')
+  })
+
+  it('enforces the response size limit when the server omits Content-Length', async () => {
+    let cancelled = false
+    const body = new ReadableStream<Uint8Array>({
+      start(controller) {
+        controller.enqueue(new Uint8Array(10 * 1024 * 1024))
+        controller.enqueue(new Uint8Array(1))
+      },
+      cancel() {
+        cancelled = true
+      },
+    })
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(body, { status: 200 })))
+
+    const error: unknown = await api.get('/tunnels').catch((caught) => caught)
+    expect(error).toBeInstanceOf(ApiError)
+    expect((error as ApiError).code).toBe('RESPONSE_TOO_LARGE')
+    expect(cancelled).toBe(true)
+  })
+
+  it('still accepts an empty body, which is how 204 is delivered', async () => {
+    answer(200, '')
+    await expect(api.get('/tunnels')).resolves.toBeUndefined()
   })
 })
 

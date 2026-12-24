@@ -197,6 +197,13 @@ func SpecOf(rec Record) link.TunnelSpec {
 		limit := int(*rec.EncapLimit)
 		spec.EncapLimit = &limit
 	}
+	spec.ErspanVersion = intPtr(rec.ErspanVersion)
+	spec.ErspanIndex = intPtr(rec.ErspanIndex)
+	spec.ErspanDirection = derefString(rec.ErspanDirection)
+	spec.ErspanHardwareID = intPtr(rec.ErspanHardwareID)
+	spec.BareUDPPort = intPtr(rec.BareUDPPort)
+	spec.BareUDPSrcPort = intPtr(rec.BareUDPSrcPort)
+	spec.BareUDPEtherType = derefString(rec.BareUDPEtherType)
 	return spec
 }
 
@@ -273,6 +280,13 @@ func recordFromInput(in validate.TunnelInput) model.Tunnel {
 		TxQueueLength:      in.TxQueueLength,
 		HopLimit:           in.HopLimit,
 		EncapLimit:         in.EncapLimit,
+		ErspanVersion:      in.ErspanVersion,
+		ErspanIndex:        in.ErspanIndex,
+		ErspanDirection:    stringPtr(in.ErspanDirection),
+		ErspanHardwareID:   in.ErspanHardwareID,
+		BareUDPPort:        in.BareUDPPort,
+		BareUDPSrcPort:     in.BareUDPSrcPort,
+		BareUDPEtherType:   stringPtr(in.BareUDPEtherType),
 		AddressPoolID:      in.AddressPoolID,
 		IsEnabled:          in.IsEnabled,
 		IsManaged:          true,
@@ -328,6 +342,15 @@ func stringPtr(s string) *string {
 		return nil
 	}
 	return &s
+}
+
+// intPtr converts a stored *int64 to the link layer's *int, or nil.
+func intPtr(v *int64) *int {
+	if v == nil {
+		return nil
+	}
+	n := int(*v)
+	return &n
 }
 
 // KeepaliveFor describes the keepalive unit a tunnel would get, or reports that
@@ -698,6 +721,13 @@ func DiffTunnel(current Record, desired validate.TunnelInput) []Diff {
 	add("tx_queue_length", optInt(current.TxQueueLength), optInt(desired.TxQueueLength))
 	add("hop_limit", optInt(current.HopLimit), optInt(desired.HopLimit))
 	add("encap_limit", optInt(current.EncapLimit), optInt(desired.EncapLimit))
+	add("erspan_version", optInt(current.ErspanVersion), optInt(desired.ErspanVersion))
+	add("erspan_index", optInt(current.ErspanIndex), optInt(desired.ErspanIndex))
+	add("erspan_direction", derefString(current.ErspanDirection), desired.ErspanDirection)
+	add("erspan_hardware_id", optInt(current.ErspanHardwareID), optInt(desired.ErspanHardwareID))
+	add("bareudp_port", optInt(current.BareUDPPort), optInt(desired.BareUDPPort))
+	add("bareudp_src_port", optInt(current.BareUDPSrcPort), optInt(desired.BareUDPSrcPort))
+	add("bareudp_ethertype", derefString(current.BareUDPEtherType), desired.BareUDPEtherType)
 	add("addresses", addressText(AddressesOf(current)), addressText(AddressesOfInput(desired)))
 	add("is_enabled", boolText(current.IsEnabled), boolText(desired.IsEnabled))
 	return diffs

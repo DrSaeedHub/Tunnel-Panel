@@ -37,7 +37,6 @@ func newTestStore(t *testing.T) (context.Context, *db.DB, *Store) {
 // a key that is missing and a key that was invented both fail.
 var specifiedKeys = []string{
 	"tunnel.default_type",
-	"tunnel.default_key",
 	"tunnel.default_mtu",
 	"tunnel.default_ttl",
 	"tunnel.default_tos",
@@ -98,6 +97,11 @@ var specifiedKeys = []string{
 	"security.refresh_ttl_days",
 	"security.login_rate_limit_per_minute",
 	"security.login_lockout_minutes",
+	"security.login_ip_attempt_limit",
+	"security.login_ip_window_minutes",
+	"security.login_ip_block_minutes",
+	"security.login_honeypot_usernames",
+	"security.trusted_proxies",
 	"security.allowed_origins",
 
 	"system.reconcile_interval_seconds",
@@ -151,6 +155,20 @@ var additionalKeys = []string{
 	"routes.monitor_timeout_seconds",
 	"routes.monitor_failure_threshold",
 	"routes.monitor_recovery_threshold",
+
+	// Telegram notifications. Every value is policy: whether to send at all,
+	// where to send, and which events are worth a message. The bot token is a
+	// write-only secret so it is never handed back to a client.
+	"notifications.telegram.enabled",
+	"notifications.telegram.bot_token",
+	"notifications.telegram.chat_id",
+	"notifications.telegram.api_base",
+	"notifications.telegram.template",
+	"notifications.telegram.on_tunnel_down",
+	"notifications.telegram.on_tunnel_recovery",
+	"notifications.telegram.on_quota",
+	"notifications.telegram.on_route_down",
+	"notifications.telegram.on_route_recovery",
 }
 
 func TestEverySpecifiedKeyIsDeclared(t *testing.T) {
@@ -258,12 +276,13 @@ func TestEveryDefinitionIsComplete(t *testing.T) {
 	validKinds := map[Kind]bool{
 		KindBool: true, KindInt: true, KindFloat: true,
 		KindString: true, KindEnum: true, KindJSON: true, KindLookup: true,
+		KindSecret: true,
 	}
 	validCategories := map[string]bool{
 		CategoryTunnel: true, CategoryAddressing: true, CategoryKeepalive: true,
 		CategoryMonitor: true, CategoryDiagnostics: true, CategoryMetrics: true,
 		CategoryDisplay: true, CategorySecurity: true, CategorySystem: true,
-		CategoryRoutes: true,
+		CategoryRoutes: true, CategoryNotifications: true,
 	}
 
 	for _, d := range Definitions() {
@@ -360,7 +379,6 @@ func TestDefaultsMatchTheSpecification(t *testing.T) {
 
 	expectInt := map[string]int64{
 		"tunnel.default_type":                  model.TunnelTypeGRE,
-		"tunnel.default_key":                   2749365187,
 		"tunnel.default_mtu":                   1472,
 		"tunnel.default_ttl":                   255,
 		"tunnel.default_persistence":           model.PersistenceTypeSystemd,
@@ -380,6 +398,9 @@ func TestDefaultsMatchTheSpecification(t *testing.T) {
 		"security.refresh_ttl_days":            30,
 		"security.login_rate_limit_per_minute": 5,
 		"security.login_lockout_minutes":       15,
+		"security.login_ip_attempt_limit":      5,
+		"security.login_ip_window_minutes":     15,
+		"security.login_ip_block_minutes":      15,
 		"system.reconcile_interval_seconds":    300,
 		"system.audit_retention_days":          90,
 	}
@@ -474,7 +495,6 @@ func TestUpdateSurvivesAReload(t *testing.T) {
 		"tunnel.naming_template":   "tun{number}",
 		"tunnel.side_labels":       map[string]any{"a": "one", "b": "two"},
 		"security.allowed_origins": []any{"https://panel.example.org"},
-		"tunnel.default_key":       nil,
 	}
 	changed, err := store.Update(ctx, updates, nil)
 	if err != nil {
@@ -505,11 +525,6 @@ func TestUpdateSurvivesAReload(t *testing.T) {
 	}
 	if got := reloaded.StringSlice("security.allowed_origins"); !reflect.DeepEqual(got, []string{"https://panel.example.org"}) {
 		t.Errorf("security.allowed_origins = %v after reload, want the configured origin", got)
-	}
-	// A nullable setting explicitly set to null must come back as null, not as
-	// its non-null default.
-	if got := reloaded.IntPtr("tunnel.default_key"); got != nil {
-		t.Errorf("tunnel.default_key = %v after reload, want null", *got)
 	}
 }
 
@@ -800,4 +815,56 @@ func TestRenderNamingTemplate(t *testing.T) {
 
 func containsFold(haystack, needle string) bool {
 	return strings.Contains(strings.ToLower(haystack), strings.ToLower(needle))
+}
+
+// A secret is write-only: reads never carry it, the schema shows a fixed mask
+// once one is stored, and sending that mask (or nothing) keeps the stored value
+// rather than erasing it.
+func TestSecretIsWriteOnlyAndMasked(t *testing.T) {
+	ctx, _, store := newTestStore(t)
+	const key = "notifications.telegram.bot_token"
+
+	schemaValue := func() any {
+		for _, entry := range store.Schema() {
+			if entry.Definition.Key == key {
+				return entry.Value
+			}
+		}
+		t.Fatalf("schema has no entry for %s", key)
+		return nil
+	}
+
+	if got := schemaValue(); got != "" {
+		t.Errorf("an unset secret reads as %v in the schema, want empty", got)
+	}
+
+	if _, err := store.Update(ctx, map[string]any{key: "SECRET123"}, nil); err != nil {
+		t.Fatalf("storing the secret failed: %v", err)
+	}
+	if v, _ := store.Get(key); v != "" {
+		t.Errorf("Get returned the secret %v, want it masked", v)
+	}
+	if got := store.Secret(key); got != "SECRET123" {
+		t.Errorf("Secret = %q, want the stored token", got)
+	}
+	if got := schemaValue(); got != SecretMask {
+		t.Errorf("a stored secret reads as %v in the schema, want the mask %q", got, SecretMask)
+	}
+
+	// The mask and the empty string both mean "keep the stored one".
+	for _, keep := range []any{SecretMask, ""} {
+		if _, err := store.Update(ctx, map[string]any{key: keep}, nil); err != nil {
+			t.Fatalf("update with %v failed: %v", keep, err)
+		}
+		if got := store.Secret(key); got != "SECRET123" {
+			t.Errorf("update with %v changed the token to %q", keep, got)
+		}
+	}
+
+	if _, err := store.Update(ctx, map[string]any{key: "NEWTOKEN"}, nil); err != nil {
+		t.Fatalf("rotating the secret failed: %v", err)
+	}
+	if got := store.Secret(key); got != "NEWTOKEN" {
+		t.Errorf("after rotation Secret = %q, want NEWTOKEN", got)
+	}
 }

@@ -5,6 +5,7 @@ import { useTranslation } from 'react-i18next'
 import { Dialog, DialogBody, DialogContent, DialogHeader, DialogTitle } from '../ui/overlay'
 
 const SHORTCUTS = [
+  { keys: ['Ctrl', 'K'], labelKey: 'shortcuts.palette' },
   { keys: ['/'], labelKey: 'shortcuts.search' },
   { keys: ['c'], labelKey: 'shortcuts.create' },
   { keys: ['g', 'd'], labelKey: 'shortcuts.dashboard' },
@@ -21,7 +22,13 @@ const SHORTCUTS = [
  * not open the create form, and they are discoverable through the overlay
  * rather than being folklore.
  */
-export function useShortcuts({ onShowShortcuts }: { onShowShortcuts: () => void }) {
+export function useShortcuts({
+  onShowShortcuts,
+  onShowQuickActions,
+}: {
+  onShowShortcuts: () => void
+  onShowQuickActions: () => void
+}) {
   const navigate = useNavigate()
 
   useEffect(() => {
@@ -36,6 +43,11 @@ export function useShortcuts({ onShowShortcuts }: { onShowShortcuts: () => void 
     }
 
     const handler = (event: KeyboardEvent) => {
+      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+        event.preventDefault()
+        onShowQuickActions()
+        return
+      }
       if (event.metaKey || event.ctrlKey || event.altKey) return
       if (isTyping(event.target)) return
 
@@ -97,7 +109,7 @@ export function useShortcuts({ onShowShortcuts }: { onShowShortcuts: () => void 
       window.removeEventListener('keydown', handler)
       if (pendingTimer) window.clearTimeout(pendingTimer)
     }
-  }, [navigate, onShowShortcuts])
+  }, [navigate, onShowQuickActions, onShowShortcuts])
 }
 
 export function ShortcutsDialog({
